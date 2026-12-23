@@ -49,6 +49,7 @@ extern "C" volatile uint32_t native_ufs_dpu_state __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_ufs_gate_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_dpu_smmu_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_dpu_vblank_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vsync_idle_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_wifi_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_wifi_bar0_dump[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_wifi_wmi_hist[16] __attribute__((weak_import));
@@ -1115,6 +1116,13 @@ static void emit_dpu_probe(UsbCdcContext *c)
                      enuma_dpu_vblank_diag[2], enuma_dpu_vblank_diag[3],
                      enuma_dpu_vblank_diag[4], enuma_dpu_vblank_diag[5],
                      enuma_dpu_vblank_diag[6], enuma_dpu_vblank_diag[7]);
+            tx_enqueue_str(c, line);
+        }
+        if (&enuma_vsync_idle_diag) {
+            snprintf(line, sizeof(line),
+                     "DPU_IDLE hz=%u ramp_us=%u drops=%u sw120=%u\r\n",
+                     enuma_vsync_idle_diag[0], enuma_vsync_idle_diag[1],
+                     enuma_vsync_idle_diag[2], enuma_vsync_idle_diag[3]);
             tx_enqueue_str(c, line);
         }
     }

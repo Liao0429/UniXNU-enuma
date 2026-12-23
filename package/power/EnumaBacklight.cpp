@@ -175,13 +175,16 @@ bool EnumaBacklight::impersonate()
 
 void EnumaBacklight::publishCalibration()
 {
-    int32_t table[20] = {};
-    for (uint32_t i = 0; i < 20u; ++i) {
-        const uint32_t nits = ENUMA_BL_MIN_NITS +
-            ((ENUMA_BL_MAX_NITS - ENUMA_BL_MIN_NITS) * i * i) / (19u * 19u);
-        table[i] = static_cast<int32_t>(nits << 16);
-    }
-    if (OSData *marketing = OSData::withBytes(table, sizeof(table))) {
+    // CIE 1976 L* perceptual lightness curve mapped to 2..420 nits (fixed 16.16):
+    // L*<=8: Y/Yn = L*/903.296, L*>8: Y/Yn = ((L*+16)/116)^3 (50% ~79.3 nits, 70% ~172 nits).
+    // Verified KTZ8866 cfg1=0x33 linear mode on v140.
+    static const int32_t kCieLstarNitsFx16[20] = {
+        0x00020000, 0x00046f7f, 0x0006ff99, 0x000a9a61, 0x000f9f62,
+        0x00164a92, 0x001ed7eb, 0x00298364, 0x003688f6, 0x00462499,
+        0x00589245, 0x006e0df3, 0x0086d39b, 0x00a31f36, 0x00c32cba,
+        0x00e73822, 0x010f7d64, 0x013c387a, 0x016da55b, 0x01a40000,
+    };
+    if (OSData *marketing = OSData::withBytes(kCieLstarNitsFx16, sizeof(kCieLstarNitsFx16))) {
         setProperty("backlight-marketing-table", marketing);
         marketing->release();
     }
