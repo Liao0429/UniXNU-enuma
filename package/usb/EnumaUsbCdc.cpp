@@ -38,6 +38,7 @@ extern "C" volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_batt_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_batt_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
+extern "C" void enuma_backlight_set_level(uint32_t level) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
@@ -2589,6 +2590,24 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         handle_tap_cmd(c, cmd + 4);
     } else if (strncmp(cmd, "swipe ", 6u) == 0) {
         handle_swipe_cmd(c, cmd + 6);
+    } else if (strncmp(cmd, "bl ", 3u) == 0) {
+        char line[96];
+        if (&enuma_backlight_set_level) {
+            uint32_t lvl = 0u;
+            const char *p = cmd + 3;
+            while (*p == ' ') p++;
+            while (*p >= '0' && *p <= '9') {
+                lvl = lvl * 10u + static_cast<uint32_t>(*p - '0');
+                p++;
+            }
+            if (lvl > 2047u) lvl = 2047u;
+            enuma_backlight_set_level(lvl);
+            snprintf(line, sizeof(line), "BL_SET req=%u\r\n", lvl);
+            tx_enqueue_str(c, line);
+        } else {
+            tx_enqueue_str(c, "BL_SET not linked\r\n");
+        }
+        tx_enqueue_str(c, "=== END BL ===\r\n");
     } else if (strncmp(cmd, "key ", 4u) == 0) {
         handle_key_cmd(c, cmd + 4);
     } else if (strcmp(cmd, "snap") == 0) {
