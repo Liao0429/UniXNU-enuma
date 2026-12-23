@@ -24,3 +24,9 @@ When resuming SLPI FastRPC to bring accel/gyro/ALS online, ALSO wire end-to-end 
 - Control Center rotation-lock toggle UI
 - Settings -> Display & Brightness -> Auto-Brightness switch & live ALS response
 - `CoreMotion` / `backboardd` live sensor consumption verification (not only `COM4` telemetry)
+
+## `v146`–`v148` EL1 SMMU Stop-Loss Evidence (2026-12-24)
+- **`v146`**: `SENSOR st=10 err=-102 rdy=1 frpc=1(0) qrtr=1(14) frpc_err=-102 att=0/0 smmu=0x0/0x0/0x0 persist=1` — read-only ext4 `persist` mount succeeded; failure pinned to `setupSlpiSmmuAndDma()`.
+- **`v147`**: `smmu=0xe0000049/0x2a61650c/0x0` — hardcoded `lastBank=73 (0x49)` had `sctlr=0x2a61650c, cbar=0x0`.
+- **`v148`**: scanned ALL banks `9..73` -> `smmu=0xe000004a/0x2a61650c/0x0` (`banks=74`, none ready/free for EL1).
+- **Root cause & exact resume step**: SM8250 `apps_smmu@15000000` banks are HYP-locked / pre-configured by UEFI/ABL. Next step: configure CB9 bypass for SLPI SIDs `0x541..0x543` inside `uefi-enuma` `ArmSmmuDetachLib` (pre-HLOS), NOT from EL1 XNU.

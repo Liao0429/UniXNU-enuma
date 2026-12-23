@@ -382,7 +382,7 @@
         },
         {
           "path": "profiles/enuma/store-ufs.py",
-          "sha256": "25e851c5581136ebb06fc318584e35fe81a5d162a0d276d6e2c70f88a43e5348",
+          "sha256": "c6916b62ee35244ca108bbfaf138ae94715901e75514832d141c273144f38656",
           "kind": "source"
         },
         {
@@ -405,7 +405,7 @@
         },
         {
           "path": "candidates/enuma-data-store-20261201/live.py",
-          "sha256": "9073f4bc0b48b0bca8f1652a2a7ff4166611138fc09980b4db07181cdf55d0f5",
+          "sha256": "1a2f843216aff97f993cd96d64be45e1f4000de69f88e88d7c7ec80440712c10",
           "kind": "source"
         },
         {
@@ -516,7 +516,7 @@
         },
         {
           "path": "candidates/enuma-data-store-20261201/live.py",
-          "sha256": "9073f4bc0b48b0bca8f1652a2a7ff4166611138fc09980b4db07181cdf55d0f5",
+          "sha256": "1a2f843216aff97f993cd96d64be45e1f4000de69f88e88d7c7ec80440712c10",
           "kind": "source"
         },
         {
@@ -787,7 +787,7 @@
         },
         {
           "path": "candidates/enuma-data-store-20261201/live.py",
-          "sha256": "9073f4bc0b48b0bca8f1652a2a7ff4166611138fc09980b4db07181cdf55d0f5",
+          "sha256": "1a2f843216aff97f993cd96d64be45e1f4000de69f88e88d7c7ec80440712c10",
           "kind": "source"
         },
         {

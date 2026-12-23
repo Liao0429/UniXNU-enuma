@@ -128,7 +128,7 @@ def stage_ram(text, one):
                "static bool (*const ml_static_mfree_prepare)(vm_offset_t, vm_size_t) = nullptr;\n")
     text = one(text,
                "int native_ufs_store_readv(const NativeUfsStoreRun *, uint32_t) __attribute__((weak_import));\n",
-               "")
+               "int native_ufs_store_readv(const NativeUfsStoreRun *, uint32_t);\n")
     text = one(text,
                "int native_ufs_store_write_cached(uint64_t, uint32_t, const void *) __attribute__((weak_import));\n",
                "int native_ufs_store_write_cached(uint64_t, uint32_t, const void *);\n")
@@ -159,6 +159,15 @@ def stage_ram(text, one):
       return ok;
     }
     bool readv(const DirectRun *runs, unsigned count) {
+      if (count <= 1 + kDirectMaxExtra) {
+        NativeUfsStoreRun out[1 + kDirectMaxExtra];
+        uint32_t blocks = 0;
+        for (unsigned k = 0; k < count; ++k) { out[k] = {runs[k].block, runs[k].count, runs[k].dst}; blocks += runs[k].count; }
+        __atomic_fetch_add(&native_data_persist_loaded, blocks, __ATOMIC_RELAXED);
+        const bool ok = track(native_ufs_store_readv(out, count) != 0);
+        readOK |= ok;
+        return ok;
+      }
       for (unsigned k = 0; k < count; ++k) if (!read(runs[k].block, runs[k].count, runs[k].dst)) return false;
       return true;
     }

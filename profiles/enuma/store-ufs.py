@@ -131,6 +131,199 @@ extern "C" int native_ufs_part_read (uint32_t lun, uint64_t lba, uint32_t blocks
     return replace_once(text, anchor, part_code + "\n" + anchor)
 
 
+def patch_ufs_readv_4slot(text, replace_once):
+    """Add 4-slot concurrent UTP READ(10) pipeline native_ufs_store_readv (slots 1..4)."""
+    readv_code = r'''
+// ---- 4-slot concurrent UTP READ(10) pipeline (slots 1..4; slot 0 stays dedicated to hostSubmit) ----
+struct NativeUfsStoreRun { uint64_t rel; uint32_t blocks; void *dst; };
+extern "C" volatile uint32_t native_ufs_readv_enabled = 1;
+extern "C" volatile uint32_t native_ufs_readv_ops = 0;
+extern "C" volatile uint32_t native_ufs_readv_batches = 0;
+
+enum : uint32_t {
+  kReadvSlots = 4,
+  kReadvUcdBytes = 1024,          // 4 x 1024B inside gHost.virt + kUcdOffset (4096..8191)
+  kReadvRspOff = 64,              // 512B response at 64..575
+  kReadvPrdtOff = 576,            // 16B PRDT at 576..591
+  kReadvSlotDataBytes = 131072,   // 4 x 128 KiB == kDataMax (512 KiB) inside gHost.virt + kDataOffset
+};
+
+static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32_t *blocks,
+                                  void *const *dsts, uint32_t count)
+{
+  if (!count || count > kReadvSlots) return kIOReturnBadArgument;
+  StoreTransportGuard guard (publishedStoreLock ());
+  if (!guard || !gStoreGeometry.valid || !gStoreGeometry.ownerVerified ||
+      !gHost.ready || gHost.poisoned || !gHost.virt || !gHost.phys) {
+    return kIOReturnNotReady;
+  }
+  if (read32 (gHost.hc, 0x58) != 0) {
+    gHost.poisoned = true; gHost.ready = false;
+    return recordTransport (kIOReturnBusy, 15);
+  }
+  if (read32 (gHost.hc, 0x20) & kUfsFatalStatus) {
+    gHost.poisoned = true; gHost.ready = false;
+    return recordTransport (kIOReturnIOError, 15);
+  }
+
+  uint32_t mask = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t slot = i + 1u; // UTRD slots 1..4
+    const uint32_t dataBytes = blocks[i] * 4096U;
+    if (!blocks[i] || dataBytes > kReadvSlotDataBytes || !dsts[i] ||
+        lbas[i] > 0xffffffffULL - (blocks[i] - 1)) {
+      return kIOReturnBadArgument;
+    }
+    uint8_t *ucd = gHost.virt + kUcdOffset + i * kReadvUcdBytes;
+    const uint64_t ucdPhys = gHost.phys + kUcdOffset + i * kReadvUcdBytes;
+    const uint64_t dataPhys = gHost.phys + kDataOffset + i * kReadvSlotDataBytes;
+    bzero (ucd, 640);
+
+    ucd[0] = 0x01;   // COMMAND UPIU
+    ucd[1] = 0x40;   // R: data in
+    ucd[2] = lun;
+    ucd[3] = static_cast<uint8_t> (slot); // task tag = slot
+    putBe32 (ucd + 12, dataBytes);
+    ucd[16] = 0x28;  // READ(10)
+    ucd[18] = static_cast<uint8_t> (lbas[i] >> 24);
+    ucd[19] = static_cast<uint8_t> (lbas[i] >> 16);
+    ucd[20] = static_cast<uint8_t> (lbas[i] >> 8);
+    ucd[21] = static_cast<uint8_t> (lbas[i]);
+    ucd[23] = static_cast<uint8_t> (blocks[i] >> 8);
+    ucd[24] = static_cast<uint8_t> (blocks[i]);
+
+    uint32_t *prd = reinterpret_cast<uint32_t *> (ucd + kReadvPrdtOff);
+    prd[0] = static_cast<uint32_t> (dataPhys);
+    prd[1] = static_cast<uint32_t> (dataPhys >> 32);
+    prd[2] = 0;
+    prd[3] = dataBytes - 1u;
+
+    uint32_t *utrd = reinterpret_cast<uint32_t *> (gHost.virt + slot * 32u);
+    for (unsigned w = 0; w < 8; ++w) utrd[w] = 0;
+    utrd[0] = 0x10000000U | (2U << 25); // SCSI, device -> host
+    utrd[2] = 0x0fU;
+    utrd[4] = static_cast<uint32_t> (ucdPhys);
+    utrd[5] = static_cast<uint32_t> (ucdPhys >> 32);
+    utrd[6] = (512U >> 2) | ((kReadvRspOff >> 2) << 16);
+    utrd[7] = 1U | ((kReadvPrdtOff >> 2) << 16);
+
+    cacheCivac (ucd, 640);
+    mask |= (1u << slot);
+  }
+  cacheCivac (gHost.virt, 256); // UTRD slots 0..7
+  hostWrite (0x20, 1);          // ack completion only
+  uint64_t deadline = 0, spinUntil = 0;
+  clock_interval_to_deadline (1000000, kMicrosecondScale, &deadline);
+  clock_interval_to_deadline (250, kMicrosecondScale, &spinUntil);
+  hostWrite (0x58, mask);       // ring all N slots at once!
+
+  uint32_t db = mask;
+  while (db) {
+    const uint32_t is = read32 (gHost.hc, 0x20);
+    if (is & kUfsFatalStatus) {
+      gHost.poisoned = true; gHost.ready = false;
+      return recordTransport (kIOReturnIOError, 15);
+    }
+    db = read32 (gHost.hc, 0x58) & mask;
+    if (!db) break;
+    if (mach_absolute_time () >= deadline) {
+      gHost.poisoned = true; gHost.ready = false;
+      return recordTransport (kIOReturnTimeout, 15);
+    }
+    if (mach_absolute_time () < spinUntil) {
+      __asm__ volatile ("yield" ::: "memory");
+    } else {
+      IODelay (20);
+    }
+  }
+
+  cacheInvalidate (gHost.virt, 256);
+  IOReturn rc = kIOReturnSuccess;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t slot = i + 1u;
+    const uint32_t ocs = *reinterpret_cast<volatile uint32_t *> (gHost.virt + slot * 32u + 8u) & 0xffu;
+    uint8_t *ucd = gHost.virt + kUcdOffset + i * kReadvUcdBytes;
+    const uint8_t *rsp = ucd + kReadvRspOff;
+    cacheInvalidate (rsp, 512);
+    if (ocs != 0 || rsp[0] != 0x21 || rsp[2] != lun || rsp[3] != static_cast<uint8_t> (slot)) {
+      gRootDiagnostic.ocs = ocs;
+      rc = kIOReturnIOError;
+      continue;
+    }
+    const uint32_t scsi = (uint32_t (rsp[6]) << 8) | rsp[7];
+    const uint32_t residual = loadBe32 (rsp + 12);
+    if (scsi != 0 || (rsp[1] & 0x60) || residual != 0) {
+      gRootDiagnostic.scsi = scsi;
+      gRootDiagnostic.residual = residual;
+      rc = kIOReturnIOError;
+      continue;
+    }
+    const uint32_t dataBytes = blocks[i] * 4096U;
+    uint8_t *src = gHost.virt + kDataOffset + i * kReadvSlotDataBytes;
+    cacheInvalidate (src, dataBytes);
+    memcpy (dsts[i], src, dataBytes);
+  }
+  __atomic_fetch_add (&native_ufs_readv_batches, 1u, __ATOMIC_RELAXED);
+  __atomic_fetch_add (&native_ufs_readv_ops, count, __ATOMIC_RELAXED);
+  return rc;
+}
+
+extern "C" int native_ufs_store_readv (const NativeUfsStoreRun *runs, uint32_t count)
+{
+  if (!gStoreRegionBlocks || !runs || !count || count > 16) return 0;
+  if (!__atomic_load_n (&native_ufs_readv_enabled, __ATOMIC_ACQUIRE) || count == 1) {
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!native_ufs_store_read (runs[i].rel, runs[i].blocks, runs[i].dst)) return 0;
+    }
+    return 1;
+  }
+
+  // Split runs into <=128 KiB (32-block) sub-reads and issue up to 4 concurrently per batch.
+  uint64_t lbas[kReadvSlots];
+  uint32_t blks[kReadvSlots];
+  void *dsts[kReadvSlots];
+  uint32_t n = 0;
+  const uint32_t maxChunk = kReadvSlotDataBytes / 4096U;
+
+  for (uint32_t i = 0; i < count; ++i) {
+    uint64_t rel = runs[i].rel;
+    uint32_t rem = runs[i].blocks;
+    uint8_t *dst = static_cast<uint8_t *> (runs[i].dst);
+    if (!dst || !rem || rel >= gStoreRegionBlocks || rem > gStoreRegionBlocks - rel) return 0;
+    while (rem) {
+      const uint32_t chunk = (rem > maxChunk) ? maxChunk : rem;
+      lbas[n] = gStoreRegionFirst + rel;
+      blks[n] = chunk;
+      dsts[n] = dst;
+      n++;
+      if (n == kReadvSlots) {
+        if (hostRead4kBatch (0, lbas, blks, dsts, n) != kIOReturnSuccess) {
+          // Fallback once serially before failing if batch setup had transient NO_MEMORY.
+          for (uint32_t j = 0; j < n; ++j) {
+            if (!native_ufs_store_read (lbas[j] - gStoreRegionFirst, blks[j], dsts[j])) return 0;
+          }
+        }
+        n = 0;
+      }
+      rel += chunk;
+      dst += chunk * 4096ULL;
+      rem -= chunk;
+    }
+  }
+  if (n > 0) {
+    if (hostRead4kBatch (0, lbas, blks, dsts, n) != kIOReturnSuccess) {
+      for (uint32_t j = 0; j < n; ++j) {
+        if (!native_ufs_store_read (lbas[j] - gStoreRegionFirst, blks[j], dsts[j])) return 0;
+      }
+    }
+  }
+  return 1;
+}
+'''
+    anchor = 'extern "C" int native_ufs_store_write_cached (uint64_t rel, uint32_t blocks, const void *src)'
+    return replace_once(text, anchor, readv_code + "\n" + anchor)
+
+
 def stage(source):
     candidate = runpy.run_path(str(STORE / "build.py"))
     live = runpy.run_path(str(STORE / "live.py"))
@@ -139,6 +332,7 @@ def stage(source):
     native_text = live["stage_ufs"](candidate["stage"](native.read_text()),
                                     candidate["replace_once"])
     native_text = patch_ufs_part_readonly(native_text, candidate["replace_once"])
+    native_text = patch_ufs_readv_4slot(native_text, candidate["replace_once"])
     native.write_text(native_text)
     commands.write_text(patch_ufs_poll_spin(
         candidate["stage_commands"](commands.read_text()),

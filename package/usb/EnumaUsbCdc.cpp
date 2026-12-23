@@ -38,6 +38,8 @@ extern "C" volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_batt_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_batt_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
@@ -1014,10 +1016,12 @@ static void emit_status_line(UsbCdcContext *c)
     tx_enqueue_str(c, line);
     if (&enuma_ufs_gate_diag) {
         snprintf(line, sizeof(line),
-                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x\r\n",
+                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x rv=%u/%u\r\n",
                  enuma_ufs_gate_diag[0], enuma_ufs_gate_diag[1],
                  enuma_ufs_gate_diag[2], enuma_ufs_gate_diag[3],
-                 enuma_ufs_gate_diag[4], enuma_ufs_gate_diag[5]);
+                 enuma_ufs_gate_diag[4], enuma_ufs_gate_diag[5],
+                 (&native_ufs_readv_ops) ? native_ufs_readv_ops : 0u,
+                 (&native_ufs_readv_batches) ? native_ufs_readv_batches : 0u);
         tx_enqueue_str(c, line);
     }
 }
