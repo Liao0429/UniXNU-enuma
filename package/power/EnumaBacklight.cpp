@@ -34,7 +34,7 @@ extern "C" {
 #define KTZ8866_REG_FULL_CUR    0x15u
 #define KTZ8866_BL_EN_BIT       (1u << 6)
 
-#define ENUMA_BL_MIN_LEVEL      48u     // visible ~10 nits floor for any non-zero CoreBrightness goal (0 still blanks BL_EN)
+#define ENUMA_BL_MIN_LEVEL      2u      // matches stock fdt-live.dts min-level = 2
 #define ENUMA_BL_MAX_LEVEL      0x7FFu  // 2047
 #define ENUMA_BL_INIT_LEVEL     0x19Au  // 410
 #define ENUMA_BL_MIN_NITS       2u
@@ -144,7 +144,6 @@ public:
     virtual void stop(IOService *provider) override;
     virtual IOReturn setProperties(OSObject *properties) override;
     void setPower(bool on, uint32_t milliseconds = 0u);
-    void setManualLevel(uint32_t level);
 };
 
 // Present the service as AppleARMBacklight via getMetaClass() so IOObjectConformsTo()
@@ -604,24 +603,6 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
         }
     }
     return kIOReturnSuccess;
-}
-
-void EnumaBacklight::setManualLevel(uint32_t level)
-{
-    if (level > ENUMA_BL_MAX_LEVEL)
-        level = ENUMA_BL_MAX_LEVEL;
-    __atomic_store_n(&enuma_bl_diag[5], level, __ATOMIC_RELAXED);
-    __atomic_store_n(&enuma_bl_diag[6], 0u, __ATOMIC_RELAXED);
-    scheduleLevel(level, 0u);
-    publishDisplayParameters(level);
-}
-
-extern "C" void enuma_backlight_set_level(uint32_t level)
-{
-    EnumaBacklight *bl = __atomic_load_n(&gActiveBacklight, __ATOMIC_ACQUIRE);
-    if (!bl)
-        return;
-    bl->setManualLevel(level);
 }
 
 extern "C" void enuma_backlight_set_power(bool on)
