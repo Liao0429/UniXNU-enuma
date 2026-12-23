@@ -120,6 +120,7 @@ def build_board(output, record, headers):
     require(ath11k_lib.is_file(), f"missing ath11k archive: {ath11k_lib}")
     for hdr in ("nw_abi.h", "nw_control.h", "nw_control_endpoint.h"):
         shutil.copyfile(ath11k_inc / hdr, out / hdr)
+    shutil.copyfile(audio_dir / "BoleroTxMacro.h", out / "BoleroTxMacro.h")
     shutil.copyfile(audio_dir / "Cs35l41Amp.h", out / "Cs35l41Amp.h")
     shutil.copyfile(audio_dir / "J716fFat16.h", out / "J716fFat16.h")
     shutil.copyfile(audio_dir / "Sm8250LpassAudio.h", out / "Sm8250LpassAudio.h")
@@ -212,6 +213,7 @@ def build_board(output, record, headers):
     compile_c(record, usb_dir / "EnumaAutotestCore.c", out / "EnumaAutotestCore.o", (out,), call)
     compile_c(record, wifi_dir / "Sm8250Pcie.c", out / "Sm8250Pcie.o", (out,), call)
     compile_c(record, wifi_dir / "Qca6390Wifi.c", out / "Qca6390Wifi.o", (out,), call)
+    compile_c(record, audio_dir / "BoleroTxMacro.c", out / "BoleroTxMacro.o", (out,), call)
     compile_c(record, audio_dir / "Cs35l41Amp.c", out / "Cs35l41Amp.o", (out,), call)
     compile_c(record, audio_dir / "J716fFat16.c", out / "J716fFat16.o", (out,), call)
     compile_c(record, audio_dir / "Sm8250LpassAudio.c", out / "Sm8250LpassAudio.o", (out,), call)
@@ -284,6 +286,7 @@ def build_board(output, record, headers):
                           out / "EnumaAth11kStack.o", ath_net_late,
                           *ath11k_objs,
                           out / "EnumaAudioDriver.o", audio_hal_late, audio_bind_obj,
+                          out / "BoleroTxMacro.o",
                           out / "Cs35l41Amp.o", out / "J716fFat16.o", out / "Sm8250LpassAudio.o",
                           out / "EnumaBasebandDriver.o", out / "coachz_baseband.o",
                           out / "Sm8250Pcie2Modem.o", out / "Sdx55Mhi.o", out / "Sdx55Rmtfs.o",

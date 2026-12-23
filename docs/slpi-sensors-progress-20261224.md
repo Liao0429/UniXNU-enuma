@@ -17,3 +17,10 @@
 1. Add `frpc_last_err`, `smmu_gfsr`, and `persist_mounted` fields directly into `struct enuma_sensor_telemetry` / `COM4 sensor` output (immune to `klog` ring rollover).
 2. Capture `INIT_ATTACH(PD=2)` `rc`/`dspRet` and `GFSR`/`GFSYNR0`/`GFSYNR1` on live hardware (check `sid_pos`/CB9 SMMU bypass in `uefi-enuma/Silicon/Qualcomm/QcomPkg/Library/ArmSmmuDetachLib/ArmSmmuDetachLib.c` if HYP rejects EL1 writes).
 3. Add `sensorMode=4` ALS (`0x20/0x41` lux) + verify Control Center Rotation Lock / Settings Auto-Brightness MobileGestalt/ADT flags once streaming is live.
+
+## UI / Gestalt / Control Center Requirement (2026-12-24)
+When resuming SLPI FastRPC to bring accel/gyro/ALS online, ALSO wire end-to-end iPadOS UI exposure:
+- ADT / MobileGestalt capabilities: `accelerometer`, `gyroscope`, `ambient-light-sensor`
+- Control Center rotation-lock toggle UI
+- Settings -> Display & Brightness -> Auto-Brightness switch & live ALS response
+- `CoreMotion` / `backboardd` live sensor consumption verification (not only `COM4` telemetry)

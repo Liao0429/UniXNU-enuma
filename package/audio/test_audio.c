@@ -206,8 +206,8 @@ static void test_cs35l41_octa_probe_and_config(void)
         assert((mock_chip_rd(c, CS35L41_REG_BSTCVRT_PEAK_CUR) & CS35L41_BST_IPK_MASK) == 0x40u);
         assert(mock_chip_rd(c, CS35L41_REG_BSTCVRT_COEFF) == ((0x24u << 8) | 0x24u));
         assert(mock_chip_rd(c, CS35L41_REG_BSTCVRT_SLOPE_LBST) == (0x75u << 8));
-        assert(mock_chip_rd(c, CS35L41_REG_BSTCVRT_VCTRL1) == 0u);
-        assert((mock_chip_rd(c, CS35L41_REG_PWR_CTRL3) & CS35L41_CLASS_H_EN_BIT) != 0u);
+        assert(mock_chip_rd(c, CS35L41_REG_BSTCVRT_VCTRL1) == 0x6Eu);
+        assert((mock_chip_rd(c, CS35L41_REG_PWR_CTRL3) & CS35L41_CLASS_H_EN_BIT) == 0u);
         assert((mock_chip_rd(c, CS35L41_REG_GLOBAL_CLK_CTRL) & CS35L41_GLOBAL_FS_MASK) == 0x03u);
         assert(mock_chip_rd(c, CS35L41_REG_TST_FS_MON0) == ((0x24u << 12) | 0x10u));
         uint32_t pll_ctrl = mock_chip_rd(c, CS35L41_REG_PLL_CLK_CTRL);
@@ -222,7 +222,7 @@ static void test_cs35l41_octa_probe_and_config(void)
         assert((mock_chip_rd(c, CS35L41_REG_ASP_DATA_CONTROL1) & 0x3Fu) == 16u);
         assert((mock_chip_rd(c, CS35L41_REG_ASP_DATA_CONTROL5) & 0x3Fu) == 16u);
         assert(mock_chip_rd(c, CS35L41_REG_AMP_GAIN_CTRL) ==
-               ((0x03u << 5) | CS35L41_AMP_GAIN_ZC_BIT));
+               ((0x02u << 5) | CS35L41_AMP_GAIN_ZC_BIT));
         assert(amps[i].otp_id == 0x08u);
         assert(amps[i].otp_trimmed == 1u);
         assert((mock_chip_rd(c, CS35L41_REG_TRIM_OSC) & (CS35L41_TRIM_OSC_DONE_BIT | 0xFu)) ==
@@ -1577,9 +1577,10 @@ static void test_bolero_tx_macro_dmic4(void)
     assert(tx_mmio.regs[CDC_TX_TOP_CSR_DMIC1_CTL / 4u] == (2u << CDC_TX_DMIC_CTL_CLK_DIV_SHIFT));
 
     for (uint8_t d = 0u; d < 4u; ++d) {
-        assert(tx_mmio.regs[CDC_TX_INP_MUX_ADC_MUX_CFG0(d) / 4u] == d);
-        assert(tx_mmio.regs[CDC_TX_INP_MUX_ADC_MUX_CFG1(d) / 4u] == 0u); // DMIC mode
+        assert(tx_mmio.regs[CDC_TX_INP_MUX_ADC_MUX_CFG0(d) / 4u] == ((uint32_t)(d + 1u) << 4));
+        assert(tx_mmio.regs[CDC_TX_INP_MUX_ADC_MUX_CFG1(d) / 4u] == 0u); // MSM_DMIC mode
         assert((tx_mmio.regs[CDC_TX_PATH_CFG0(d) / 4u] & CDC_TX_PATH_CFG0_ADC_DMIC_SEL) != 0u);
+        assert((tx_mmio.regs[CDC_TX_PATH_SEC7(d) / 4u] & CDC_TX_PATH_SEC7_MASK) == CDC_TX_PATH_SEC7_DFL_VAL);
         assert(tx_mmio.regs[CDC_TX_PATH_CTL(d) / 4u] == (4u | CDC_TX_PATH_CTL_PGA_MUTE)); // 48kHz, muted
     }
 
@@ -1592,9 +1593,9 @@ static void test_bolero_tx_macro_dmic4(void)
     assert(bolero_tx_macro_set_gain_db(&tx, 2u, -120) == BOLERO_OK);
     assert(tx.gain_db[2] == -84);
 
-    // Start: configures LPI TLMM GPIO 6..9 active, enables DMIC clocks, unmutes DEC0..3
+    // Start: configures LPI TLMM GPIO 6..9 active, enables DMIC clocks, toggles SEC2 HPF zero-gate, unmutes DEC0..3
     assert(bolero_tx_macro_start(&tx) == BOLERO_OK);
-    assert(tx.active == 1u && tx_mmio.delay_calls == 1u);
+    assert(tx.active == 1u && tx_mmio.delay_calls >= 5u);
     assert((tx_mmio.regs[CDC_TX_TOP_CSR_DMIC_CFG / 4u] & CDC_TX_DMIC_CFG_CLK_EN) != 0u);
     assert((tx_mmio.regs[CDC_TX_TOP_CSR_DMIC0_CTL / 4u] & CDC_TX_DMIC_CTL_CLK_EN) != 0u);
     assert((tx_mmio.regs[CDC_TX_TOP_CSR_DMIC1_CTL / 4u] & CDC_TX_DMIC_CTL_CLK_EN) != 0u);
@@ -1632,11 +1633,13 @@ static void test_bolero_tx_macro_dmic4(void)
 }
 
 struct mock_tx_apr_ctx {
-    uint32_t opcodes[16];
+    uint32_t opcodes[32];
     uint32_t tx_count;
     uint32_t last_read_size;
     uint64_t last_read_phys;
-    uint8_t pending_adm_rsp;
+    uint32_t pending_rsp_opcode;
+    uint32_t pending_rsp_cmd;
+    uint8_t pending_rsp_svc;
 };
 
 static int mock_tx_send_apr(void *ctx, const uint8_t *pkt, size_t len)
@@ -1644,24 +1647,38 @@ static int mock_tx_send_apr(void *ctx, const uint8_t *pkt, size_t len)
     struct mock_tx_apr_ctx *m = (struct mock_tx_apr_ctx *)ctx;
     struct apr_pkt_hdr hdr;
     assert(apr_decode_header(pkt, len, &hdr) == LPASS_OK);
-    if (m->tx_count < 16u) {
+    if (m->tx_count < 32u) {
         m->opcodes[m->tx_count] = hdr.opcode;
     }
     m->tx_count++;
-    if (hdr.opcode == ADM_CMD_DEVICE_OPEN_V5) {
-        // Verify TX mode (2) and port TX_CDC_DMA_TX_3 (0xB037)
+    m->pending_rsp_svc = hdr.dest_svc;
+    m->pending_rsp_cmd = hdr.opcode;
+    if (hdr.opcode == AFE_SVC_CMD_HW_VOTE) {
+        m->pending_rsp_opcode = AFE_SVC_CMDRSP_HW_VOTE;
+    } else if (hdr.opcode == ADM_CMD_DEVICE_OPEN_V5) {
+        // Verify TX mode (2), port TX_CDC_DMA_TX_3 (0xB037), and ep2 = 0xFFFF
         assert(get_le16(&pkt[APR_HDR_SIZE + 2u]) == ADM_CMD_DEVICE_OPEN_MODE_TX);
         assert(get_le16(&pkt[APR_HDR_SIZE + 4u]) == AFE_PORT_ID_TX_CODEC_DMA_TX_3);
-        m->pending_adm_rsp = 1u;
-    }
-    if (hdr.opcode == ADM_CMD_MATRIX_MAP_ROUTINGS_V5) {
+        assert(get_le16(&pkt[APR_HDR_SIZE + 6u]) == 0xFFFFu);
+        m->pending_rsp_opcode = ADM_CMDRSP_DEVICE_OPEN_V5;
+    } else if (hdr.opcode == ASM_CMD_SHARED_MEM_MAP_REGIONS) {
+        m->pending_rsp_opcode = ASM_CMDRSP_SHARED_MEM_MAP_REGIONS;
+    } else if (hdr.opcode == ADM_CMD_MATRIX_MAP_ROUTINGS_V5) {
         assert(get_le32(&pkt[APR_HDR_SIZE + 0u]) == ADM_MATRIX_ID_AUDIO_TX);
         assert(get_le16(&pkt[APR_HDR_SIZE + 12u]) == 0x0042u); // copp_id from ADM response
-    }
-    if (hdr.opcode == ASM_DATA_CMD_READ_V2) {
+        m->pending_rsp_opcode = APR_BASIC_RSP_RESULT;
+    } else if (hdr.opcode == ASM_DATA_CMD_READ_V2) {
         m->last_read_phys = (uint64_t)get_le32(&pkt[APR_HDR_SIZE + 0u]) |
                             ((uint64_t)get_le32(&pkt[APR_HDR_SIZE + 4u]) << 32);
         m->last_read_size = get_le32(&pkt[APR_HDR_SIZE + 12u]);
+        m->pending_rsp_opcode = 0u;
+    } else if (hdr.opcode == ASM_STREAM_CMD_PAUSE ||
+               hdr.opcode == ASM_STREAM_CMD_CLOSE ||
+               hdr.opcode == ADM_CMD_DEVICE_CLOSE_V5 ||
+               hdr.opcode == AFE_PORT_CMD_DEVICE_STOP) {
+        m->pending_rsp_opcode = 0u;
+    } else {
+        m->pending_rsp_opcode = APR_BASIC_RSP_RESULT;
     }
     return 0;
 }
@@ -1669,20 +1686,38 @@ static int mock_tx_send_apr(void *ctx, const uint8_t *pkt, size_t len)
 static int mock_tx_recv_apr(void *ctx, uint8_t *buf, size_t cap, size_t *out_len)
 {
     struct mock_tx_apr_ctx *m = (struct mock_tx_apr_ctx *)ctx;
-    if (!m->pending_adm_rsp) {
+    if (m->pending_rsp_opcode == 0u) {
         *out_len = 0u;
         return LPASS_ERR_NOENT;
     }
-    m->pending_adm_rsp = 0u;
+    uint32_t op = m->pending_rsp_opcode;
+    uint32_t cmd = m->pending_rsp_cmd;
+    uint8_t svc = m->pending_rsp_svc;
+    m->pending_rsp_opcode = 0u;
     struct apr_pkt_hdr hdr;
     memset(&hdr, 0, sizeof(hdr));
     hdr.hdr_field = apr_make_hdr_field(APR_MSG_TYPE_CMD_RSP, APR_HDR_SIZE);
-    hdr.opcode = ADM_CMDRSP_DEVICE_OPEN_V5;
+    hdr.src_svc = svc;
+    hdr.src_domain = APR_DOMAIN_ADSP;
+    hdr.dest_svc = svc;
+    hdr.dest_domain = APR_DOMAIN_APPS;
+    hdr.opcode = op;
     uint8_t pl[8];
     memset(pl, 0, sizeof(pl));
-    put_le32(&pl[0], 0u);      // status OK
-    put_le16(&pl[4], 0x0042u); // tx_adm_copp_id
-    return apr_encode_packet(buf, cap, &hdr, pl, sizeof(pl), out_len);
+    size_t plen = 8u;
+    if (op == ADM_CMDRSP_DEVICE_OPEN_V5) {
+        put_le32(&pl[0], 0u);      // status OK
+        put_le16(&pl[4], 0x0042u); // tx_adm_copp_id
+    } else if (op == ASM_CMDRSP_SHARED_MEM_MAP_REGIONS) {
+        put_le32(&pl[0], 0xBEEF1234u);
+        plen = 4u;
+    } else if (op == AFE_SVC_CMDRSP_HW_VOTE) {
+        put_le32(&pl[0], 0u);
+    } else {
+        put_le32(&pl[0], cmd);
+        put_le32(&pl[4], 0u);
+    }
+    return apr_encode_packet(buf, cap, &hdr, pl, plen, out_len);
 }
 
 static void test_lpass_tx_capture_open_read_v3(void)
@@ -1739,19 +1774,27 @@ static void test_lpass_tx_capture_open_read_v3(void)
     assert(sm8250_lpass_audio_start_tx_capture(&lpass, AFE_PORT_ID_TX_CODEC_DMA_TX_3,
                                                48000u, 4u, 16u, 0x0Fu) == LPASS_ERR_STATE);
     lpass.state = LPASS_STATE_APR_READY;
-    lpass.tx_mem_map_handle = 0xBEEFu;
+    lpass.mem_map_handle = 0xAAAA0001u;
+    lpass.adm_copp_id = 0x0011u;
 
+    assert(sm8250_lpass_audio_map_tx_buffer(&lpass, 0x92000000ULL, 65536u) == LPASS_OK);
+    assert(lpass.tx_mem_map_handle == 0xBEEF1234u);
+    assert(lpass.mem_map_handle == 0xAAAA0001u); // RX handle untouched!
+
+    mctx.tx_count = 0u;
     assert(sm8250_lpass_audio_start_tx_capture(&lpass, AFE_PORT_ID_TX_CODEC_DMA_TX_3,
                                                48000u, 4u, 16u, 0x0Fu) == LPASS_OK);
     assert(lpass.tx_active == 1u);
     assert(lpass.tx_adm_copp_id == 0x0042u);
-    assert(mctx.tx_count == 6u);
-    assert(mctx.opcodes[0] == AFE_PORT_CMD_SET_PARAM_V2);
-    assert(mctx.opcodes[1] == AFE_PORT_CMD_DEVICE_START);
-    assert(mctx.opcodes[2] == ASM_STREAM_CMD_OPEN_READ_V3);
-    assert(mctx.opcodes[3] == ADM_CMD_DEVICE_OPEN_V5);
-    assert(mctx.opcodes[4] == ADM_CMD_MATRIX_MAP_ROUTINGS_V5);
-    assert(mctx.opcodes[5] == ASM_SESSION_CMD_RUN_V2);
+    assert(lpass.adm_copp_id == 0x0011u); // RX COPP untouched!
+    assert(mctx.tx_count == 13u); // 2 HW votes + 4 Bolero clocks + CDC_DMA + START + OPEN_READ + ENC_CFG + ADM_OPEN + MATRIX_MAP + RUN_V2
+    assert(mctx.opcodes[6] == AFE_PORT_CMD_SET_PARAM_V2);
+    assert(mctx.opcodes[7] == AFE_PORT_CMD_DEVICE_START);
+    assert(mctx.opcodes[8] == ASM_STREAM_CMD_OPEN_READ_V3);
+    assert(mctx.opcodes[9] == ASM_STREAM_CMD_SET_ENCDEC_PARAM);
+    assert(mctx.opcodes[10] == ADM_CMD_DEVICE_OPEN_V5);
+    assert(mctx.opcodes[11] == ADM_CMD_MATRIX_MAP_ROUTINGS_V5);
+    assert(mctx.opcodes[12] == ASM_SESSION_CMD_RUN_V2);
 
     // Submit capture buffer & handle ASM_DATA_EVENT_READ_DONE_V2
     assert(sm8250_lpass_audio_submit_capture_buf(&lpass, 0x92001000ULL, 3840u) == LPASS_OK);
@@ -2273,10 +2316,10 @@ static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
 {
     // 1. Perceptual 17-point volume curve: endpoints, monotonicity, round-trip, NaN/clamp safety
     assert(enuma_volume_to_db(0.0f) == -72.0f);
-    assert(enuma_volume_to_db(0.5f) == -13.0f);
+    assert(enuma_volume_to_db(0.5f) == -20.0f);
     assert(enuma_volume_to_db(1.0f) == 0.0f);
     assert(enuma_volume_to_scalar(-72.0f) == 0.0f);
-    assert(enuma_volume_to_scalar(-13.0f) == 0.5f);
+    assert(enuma_volume_to_scalar(-20.0f) == 0.5f);
     assert(enuma_volume_to_scalar(0.0f) == 1.0f);
 
     const float nan_f = test_bits_to_f32(0x7FC00000u);
@@ -2358,7 +2401,7 @@ static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
         int32_t al = (l < 0) ? -(int32_t)l : (int32_t)l;
         int32_t ar = (r < 0) ? -(int32_t)r : (int32_t)r;
         assert(al <= ENUMA_LIMITER_CEILING_S16 && ar <= ENUMA_LIMITER_CEILING_S16);
-        assert(al > 28000 && ar > 6800 && ar < 7600); // stereo-linked 4:1 ratio preserved
+        assert(al > 20000 && ar > 4900 && ar < 5400); // stereo-linked 4:1 ratio preserved at -4.0 dBFS ceiling
         if (i & 1u) {
             assert(l < 0 && r < 0);
         } else {
@@ -2400,7 +2443,7 @@ static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
         const struct mock_cs35l41_chip *c =
             &world.chips[amps[i].board.bus_id][amps[i].board.i2c_addr - 0x40u];
         assert(mock_chip_rd(c, CS35L41_REG_AMP_GAIN_CTRL) ==
-               ((0x03u << 5) | CS35L41_AMP_GAIN_ZC_BIT));
+               ((0x02u << 5) | CS35L41_AMP_GAIN_ZC_BIT));
     }
 
     assert(cs35l41_set_volume_db_q8(&amps[0], (int16_t)(1 * 256)) == CS35L41_OK);

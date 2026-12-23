@@ -72,6 +72,8 @@ extern "C" int enuma_audio_retry_lpass(void) __attribute__((weak_import));
 extern "C" int enuma_audio_play_test_tone(uint32_t freq_hz, uint32_t duration_ms) __attribute__((weak_import));
 extern "C" int enuma_audio_test_amp_power(int enable) __attribute__((weak_import));
 extern "C" int enuma_audio_test_pcm_only(uint32_t freq_hz, uint32_t duration_ms, uint32_t *out_done) __attribute__((weak_import));
+extern "C" int enuma_audio_mic_test(uint32_t dmic_idx, uint32_t duration_ms) __attribute__((weak_import));
+extern volatile uint32_t enuma_audio_mic_diag[16] __attribute__((weak_import));
 extern "C" void enuma_audio_get_pil_diag(uint32_t out_pil[4]) __attribute__((weak_import));
 extern "C" void enuma_audio_get_apr_diag(uint32_t out_apr[6]) __attribute__((weak_import));
 extern "C" void enuma_audio_get_glink_diag(uint32_t out_glink[11]) __attribute__((weak_import));
@@ -2209,6 +2211,37 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             tx_enqueue_str(c, "AUDIO_AMP_ON not linked\r\n");
         }
         tx_enqueue_str(c, "=== END AUDIO-AMP-ON ===\r\n");
+    } else if (strncmp(cmd, "audio-mic", 9u) == 0 && (cmd[9] == '\0' || cmd[9] == ' ')) {
+        char line[192];
+        if (&enuma_audio_mic_test && enuma_audio_mic_diag) {
+            uint32_t dmic = 0u, ms = 400u;
+            const char *p = cmd + 9;
+            while (*p == ' ') p++;
+            if (*p >= '0' && *p <= '3') {
+                dmic = static_cast<uint32_t>(*p - '0');
+                while (*p && *p != ' ') p++;
+                while (*p == ' ') p++;
+            }
+            if (*p >= '0' && *p <= '9') {
+                uint32_t v = 0u;
+                while (*p >= '0' && *p <= '9') { v = v * 10u + static_cast<uint32_t>(*p - '0'); p++; }
+                if (v >= 50u && v <= 2000u) ms = v;
+            }
+            const int rc = enuma_audio_mic_test(dmic, ms);
+            snprintf(line, sizeof(line),
+                     "AUDIO_MIC rc=%d st=%u tsub=%u dmic=%u sub=%u done=%u bytes=%u fr=%u peak=%u nz=%u mean=%u map=0x%x copp=%u s01=0x%08x op=0x%x ast=0x%x\r\n",
+                     rc, enuma_audio_mic_diag[1], enuma_audio_mic_diag[15], enuma_audio_mic_diag[2],
+                     enuma_audio_mic_diag[3], enuma_audio_mic_diag[4],
+                     enuma_audio_mic_diag[5], enuma_audio_mic_diag[6],
+                     enuma_audio_mic_diag[7], enuma_audio_mic_diag[8],
+                     enuma_audio_mic_diag[9], enuma_audio_mic_diag[10],
+                     enuma_audio_mic_diag[11], enuma_audio_mic_diag[12],
+                     enuma_audio_mic_diag[13], enuma_audio_mic_diag[14]);
+            tx_enqueue_str(c, line);
+        } else {
+            tx_enqueue_str(c, "AUDIO_MIC not linked\r\n");
+        }
+        tx_enqueue_str(c, "=== END AUDIO-MIC ===\r\n");
     } else if (strncmp(cmd, "fw-open ", 8u) == 0) {
         handle_fw_open(c, cmd + 8);
     } else if (strncmp(cmd, "fw-hex ", 7u) == 0) {

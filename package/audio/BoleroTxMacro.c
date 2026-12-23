@@ -104,6 +104,17 @@ int bolero_tx_macro_init(struct bolero_tx_macro *ctx,
     return BOLERO_OK;
 }
 
+void bolero_tx_macro_set_va_io(struct bolero_tx_macro *ctx,
+                               const struct bolero_tx_io *va_io)
+{
+    if (!ctx) return;
+    if (va_io) {
+        ctx->va_io = *va_io;
+    } else {
+        memset(&ctx->va_io, 0, sizeof(ctx->va_io));
+    }
+}
+
 int bolero_tx_macro_configure_dmic4(struct bolero_tx_macro *ctx,
                                     uint32_t sample_rate,
                                     uint32_t dmic_clk_hz,
@@ -128,13 +139,35 @@ int bolero_tx_macro_configure_dmic4(struct bolero_tx_macro *ctx,
     ctx->dmic_clk_hz = dmic_clk_hz;
     ctx->mic_mask = mic_mask;
 
-    // 1. Enable Bolero TX macro core MCLK and FS counter.
+    // 1. Enable Bolero TX macro core MCLK, FS counter, and FREQ_MCLK=9.6 MHz (TX + 0x0090 bit 0).
     uint32_t mclk = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_CLK_RST_CTRL_MCLK_CONTROL);
     ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_CLK_RST_CTRL_MCLK_CONTROL,
                     mclk | CDC_TX_MCLK_EN | CDC_TX_MCLK2_EN);
     uint32_t fs_cnt = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_CLK_RST_CTRL_FS_CNT_CONTROL);
     ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_CLK_RST_CTRL_FS_CNT_CONTROL,
                     fs_cnt | CDC_TX_FS_CNT_EN);
+    uint32_t dmic2 = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_TOP_CSR_DMIC2_CTL);
+    ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_TOP_CSR_DMIC2_CTL,
+                    dmic2 | CDC_TX_DMIC2_CTL_FREQ_MCLK_EN);
+
+    // Optional VA macro (0x03370000) fs-gen & DMIC clock setup when mapped.
+    if (ctx->va_io.rd32 && ctx->va_io.wr32) {
+        uint32_t va_mclk = ctx->va_io.rd32(ctx->va_io.ctx, CDC_VA_CLK_RST_CTRL_MCLK_CONTROL);
+        ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_CLK_RST_CTRL_MCLK_CONTROL, va_mclk | 1u);
+        uint32_t va_fs = ctx->va_io.rd32(ctx->va_io.ctx, CDC_VA_CLK_RST_CTRL_FS_CNT_CONTROL);
+        ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_CLK_RST_CTRL_FS_CNT_CONTROL, va_fs & ~1u);
+        ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_CLK_RST_CTRL_FS_CNT_CONTROL, va_fs | 1u);
+        uint32_t va_top = ctx->va_io.rd32(ctx->va_io.ctx, CDC_VA_TOP_CSR_TOP_CFG0);
+        ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_TOP_CSR_TOP_CFG0, va_top | 2u);
+        uint32_t va_dbg = ctx->va_io.rd32(ctx->va_io.ctx, CDC_VA_TOP_CSR_DEBUG_BUS);
+        ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_TOP_CSR_DEBUG_BUS, va_dbg & ~(1u << 7));
+        if ((mic_mask & 0x03u) != 0u) {
+            ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_TOP_CSR_DMIC0_CTL, 0x5u);
+        }
+        if ((mic_mask & 0x0Cu) != 0u) {
+            ctx->va_io.wr32(ctx->va_io.ctx, CDC_VA_TOP_CSR_DMIC1_CTL, 0x5u);
+        }
+    }
 
     // 2. Program DMIC clock divider for DMIC0/1 and DMIC2/3 (clock enabled on start).
     uint32_t div_bits = (dmic_clk_to_div_code(dmic_clk_hz) << CDC_TX_DMIC_CTL_CLK_DIV_SHIFT) &
@@ -146,15 +179,19 @@ int bolero_tx_macro_configure_dmic4(struct bolero_tx_macro *ctx,
         ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_TOP_CSR_DMIC1_CTL, div_bits);
     }
 
-    // 3. Route DEC0..3 -> DMIC0..3 (DMIC mode, CFG1=0) and configure decimators.
+    // 3. Route DEC0..3 -> DMIC0..3 (CFG0 bits[7:4] = dmic_idx + 1, CFG1[1:0] = 0 for MSM_DMIC).
     for (uint8_t d = 0u; d < BOLERO_TX_MAX_DECIMATORS; ++d) {
         if ((mic_mask & (uint8_t)(1u << d)) == 0u) {
             continue;
         }
-        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_INP_MUX_ADC_MUX_CFG0(d), (uint32_t)d);
-        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_INP_MUX_ADC_MUX_CFG1(d), 0u); // 0 = DMIC
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_INP_MUX_ADC_MUX_CFG0(d),
+                        ((uint32_t)(d + 1u) << 4));
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_INP_MUX_ADC_MUX_CFG1(d), 0u); // 0 = MSM_DMIC
         ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_CFG0(d),
                         CDC_TX_PATH_CFG0_ADC_DMIC_SEL | CDC_TX_PATH_CFG0_HPF_CUT_DEFAULT);
+        uint32_t sec7 = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_PATH_SEC7(d));
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_SEC7(d),
+                        (sec7 & ~CDC_TX_PATH_SEC7_MASK) | CDC_TX_PATH_SEC7_DFL_VAL);
         ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_VOL_CTL(d),
                         (uint32_t)(uint8_t)ctx->gain_db[d]);
         // Program PCM rate with PGA muted until start().
@@ -227,19 +264,32 @@ int bolero_tx_macro_start(struct bolero_tx_macro *ctx)
         ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_TOP_CSR_DMIC1_CTL, v | CDC_TX_DMIC_CTL_CLK_EN);
     }
 
-    // Enable decimator clocks and unmute active channels.
+    // Enable decimator clocks, perform HPF zero-gate toggle (SEC2), and unmute active channels.
     for (uint8_t d = 0u; d < BOLERO_TX_MAX_DECIMATORS; ++d) {
         if ((ctx->mic_mask & (uint8_t)(1u << d)) == 0u) {
             continue;
         }
         uint32_t ctl = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_PATH_CTL(d));
         ctl |= CDC_TX_PATH_CTL_CLK_EN;
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_CTL(d), ctl);
+
+        // HPF zero-gate sequence: bit0=0 -> delay 1.5 ms -> bits[1:0]=0x2 -> 0x0 -> 0x1 -> settle 6 ms
+        uint32_t sec2 = ctx->tx_io.rd32(ctx->tx_io.ctx, CDC_TX_PATH_SEC2(d));
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_SEC2(d), sec2 & ~1u);
+        if (ctx->tx_io.delay_us) {
+            ctx->tx_io.delay_us(ctx->tx_io.ctx, 1500u);
+        }
+        uint32_t sec2_base = sec2 & ~CDC_TX_PATH_SEC2_HPF_ZERO_GATE_MASK;
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_SEC2(d), sec2_base | 0x2u);
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_SEC2(d), sec2_base | 0x0u);
+        ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_SEC2(d), sec2_base | 0x1u);
+
         ctl &= ~CDC_TX_PATH_CTL_PGA_MUTE;
         ctx->muted[d] = 0u;
         ctx->tx_io.wr32(ctx->tx_io.ctx, CDC_TX_PATH_CTL(d), ctl);
     }
     if (ctx->tx_io.delay_us) {
-        ctx->tx_io.delay_us(ctx->tx_io.ctx, 1000u);
+        ctx->tx_io.delay_us(ctx->tx_io.ctx, 6000u);
     }
     ctx->active = 1u;
     return BOLERO_OK;

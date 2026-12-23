@@ -29,6 +29,7 @@
 #include <string.h>
 
 extern "C" {
+#include "BoleroTxMacro.h"
 #include "EnumaGeniI2c.h"
 #include "Cs35l41Amp.h"
 #include "EnumaAudioAbi.h"
@@ -78,6 +79,11 @@ volatile uint32_t enuma_audio_diag[8] = {};
 volatile uint32_t enuma_audio_uc_diag[6] = {};
 // [0] = otp_ok_count, [1] = first_otp_id, [2] = amps_powered (0/1), [3] = io_active_count
 volatile uint32_t enuma_audio_otp_diag[4] = {};
+// Mic TX capture diag layout:
+// [0]=rc, [1]=stage, [2]=dmic_idx, [3]=sub, [4]=done, [5]=read_bytes, [6]=read_frames,
+// [7]=peak_abs, [8]=nonzero, [9]=mean_abs, [10]=tx_map_handle, [11]=tx_copp,
+// [12]=s0_s1, [13]=last_op, [14]=last_st, [15]=runs
+volatile uint32_t enuma_audio_mic_diag[16] = {};
 extern volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));
 char enuma_audio_adsp_crash[128] = {};
 vm_offset_t phystokv(uint64_t pa);
@@ -165,6 +171,26 @@ static void clean_dcache_range(const void *addr, size_t len)
         uintptr_t end = reinterpret_cast<uintptr_t>(addr) + len;
         for (; p < end; p += line) {
             __asm__ volatile("dc cvac, %0" :: "r"(p) : "memory");
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+#else
+    (void)addr;
+    (void)len;
+#endif
+}
+
+static void clean_inv_dcache_range(void *addr, size_t len)
+{
+#ifdef __aarch64__
+    if (addr && len > 0u) {
+        uint64_t ctr = 0;
+        __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+        size_t line = static_cast<size_t>(4u) << ((ctr >> 16) & 15u);
+        uintptr_t p = reinterpret_cast<uintptr_t>(addr) & ~static_cast<uintptr_t>(line - 1u);
+        uintptr_t end = reinterpret_cast<uintptr_t>(addr) + len;
+        for (; p < end; p += line) {
+            __asm__ volatile("dc civac, %0" :: "r"(p) : "memory");
         }
     }
     __asm__ volatile("dsb sy" ::: "memory");
@@ -1076,6 +1102,7 @@ public:
     int playTestTone(uint32_t freq_hz, uint32_t duration_ms);
     int testAmpPower(bool enable);
     int testPcmOnly(uint32_t freq_hz, uint32_t duration_ms, uint32_t *out_done);
+    int testMicCapture(uint32_t dmic_idx, uint32_t duration_ms);
     int tryBringupLpass();
     void submitStereoPcm(const int16_t *stereo_in, uint32_t frames);
     IOBufferMemoryDescriptor *retainSharedMemory(UInt32 type);
@@ -2369,6 +2396,193 @@ extern "C" int enuma_audio_test_pcm_only(uint32_t freq_hz, uint32_t duration_ms,
 {
     if (!g_enumaAudioInstance) return -19;
     return g_enumaAudioInstance->testPcmOnly(freq_hz, duration_ms, out_done);
+}
+
+int EnumaAudioDriver::testMicCapture(uint32_t dmic_idx, uint32_t duration_ms)
+{
+    if (dmic_idx >= BOLERO_TX_MAX_DECIMATORS) dmic_idx = 0u;
+    if (duration_ms < 50u) duration_ms = 50u;
+    if (duration_ms > 2000u) duration_ms = 2000u;
+
+    uint32_t runs = enuma_audio_mic_diag[15] + 1u;
+    for (unsigned i = 0u; i < 15u; ++i) enuma_audio_mic_diag[i] = 0u;
+    enuma_audio_mic_diag[15] = runs;
+    enuma_audio_mic_diag[2] = dmic_idx;
+
+    if (!m_lock || m_lpass.state < LPASS_STATE_APR_READY) {
+        enuma_audio_mic_diag[1] = 1u;
+        enuma_audio_mic_diag[0] = static_cast<uint32_t>(LPASS_ERR_STATE);
+        return LPASS_ERR_STATE;
+    }
+
+    // 1. FIRST enable Bolero clocks & HW votes via ADSP Q6AFE BEFORE touching Bolero MMIO!
+    // Accessing 0x03220000 / 0x03370000 while LPASS macro clocks are gated causes an SError/reboot.
+    IOLockLock(m_lock);
+    int clk_rc = sm8250_lpass_audio_enable_bolero_clocks(&m_lpass, AFE_PORT_ID_TX_CODEC_DMA_TX_3);
+    IOLockUnlock(m_lock);
+    if (clk_rc != LPASS_OK) {
+        enuma_audio_mic_diag[1] = 2u;
+        enuma_audio_mic_diag[0] = static_cast<uint32_t>(clk_rc);
+        enuma_audio_mic_diag[13] = m_lpass.last_rx_opcode;
+        enuma_audio_mic_diag[14] = m_lpass.last_rsp_status;
+        return clk_rc;
+    }
+
+    IOMemoryDescriptor *txDesc = nullptr, *vaDesc = nullptr, *lpiDesc = nullptr;
+    IOMemoryMap *txMap = nullptr, *vaMap = nullptr, *lpiMap = nullptr;
+    void *txVa = nullptr, *vaVa = nullptr, *lpiVa = nullptr;
+    if (!audio_map_mmio(BOLERO_TX_MACRO_PHYS, BOLERO_TX_MACRO_SIZE, &txDesc, &txMap, &txVa) ||
+        !audio_map_mmio(BOLERO_VA_MACRO_PHYS, BOLERO_VA_MACRO_SIZE, &vaDesc, &vaMap, &vaVa) ||
+        !audio_map_mmio(SM8250_LPI_TLMM_PHYS, SM8250_LPI_TLMM_SIZE, &lpiDesc, &lpiMap, &lpiVa)) {
+        OSSafeReleaseNULL(lpiMap); OSSafeReleaseNULL(lpiDesc);
+        OSSafeReleaseNULL(vaMap);  OSSafeReleaseNULL(vaDesc);
+        OSSafeReleaseNULL(txMap);  OSSafeReleaseNULL(txDesc);
+        enuma_audio_mic_diag[1] = 2u;
+        enuma_audio_mic_diag[0] = static_cast<uint32_t>(LPASS_ERR_IO);
+        return LPASS_ERR_IO;
+    }
+
+    struct bolero_tx_io tx_io  = { txVa,  audio_mmio_rd, audio_mmio_wr, audio_delay_us };
+    struct bolero_tx_io va_io  = { vaVa,  audio_mmio_rd, audio_mmio_wr, audio_delay_us };
+    struct bolero_tx_io lpi_io = { lpiVa, audio_mmio_rd, audio_mmio_wr, nullptr };
+    struct bolero_tx_macro bolero;
+    int rc = bolero_tx_macro_init(&bolero, &tx_io, &lpi_io);
+    if (rc == BOLERO_OK) {
+        bolero_tx_macro_set_va_io(&bolero, &va_io);
+        rc = bolero_tx_macro_configure_dmic4(&bolero, ENUMA_AUDIO_SAMPLE_RATE,
+                                             BOLERO_TX_DMIC_CLK_DEFAULT_HZ,
+                                             static_cast<uint8_t>(1u << dmic_idx));
+    }
+    if (rc == BOLERO_OK) {
+        rc = bolero_tx_macro_set_gain_db(&bolero, static_cast<uint8_t>(dmic_idx), 12);
+    }
+    if (rc == BOLERO_OK) {
+        rc = bolero_tx_macro_start(&bolero);
+    }
+    if (rc != BOLERO_OK) {
+        OSSafeReleaseNULL(lpiMap); OSSafeReleaseNULL(lpiDesc);
+        OSSafeReleaseNULL(vaMap);  OSSafeReleaseNULL(vaDesc);
+        OSSafeReleaseNULL(txMap);  OSSafeReleaseNULL(txDesc);
+        enuma_audio_mic_diag[1] = 3u;
+        enuma_audio_mic_diag[0] = static_cast<uint32_t>(rc);
+        return rc;
+    }
+
+    // Separate 64 KiB physically contiguous <4 GiB TX DMA buffer (never shares RX speaker buffer).
+    constexpr size_t kTxDmaBytes = 65536u;
+    constexpr uint32_t kTxChunkBytes = 3840u; // 40 ms @ 48 kHz mono 16-bit
+    IOBufferMemoryDescriptor *txBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
+        kTxDmaBytes, 0x00000000FFFFF000ULL);
+    if (!txBuf || txBuf->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        (void)bolero_tx_macro_stop(&bolero);
+        OSSafeReleaseNULL(txBuf);
+        OSSafeReleaseNULL(lpiMap); OSSafeReleaseNULL(lpiDesc);
+        OSSafeReleaseNULL(vaMap);  OSSafeReleaseNULL(vaDesc);
+        OSSafeReleaseNULL(txMap);  OSSafeReleaseNULL(txDesc);
+        enuma_audio_mic_diag[1] = 4u;
+        enuma_audio_mic_diag[0] = static_cast<uint32_t>(LPASS_ERR_NOMEM);
+        return LPASS_ERR_NOMEM;
+    }
+
+    uint8_t *txDmaVa = static_cast<uint8_t *>(txBuf->getBytesNoCopy());
+    uint64_t txDmaPa = txBuf->getPhysicalSegment(0u, nullptr);
+    memset(txDmaVa, 0, kTxDmaBytes);
+    clean_inv_dcache_range(txDmaVa, kTxDmaBytes);
+
+    IOLockLock(m_lock);
+    const uint32_t base_sub = m_lpass.tx_frames_submitted;
+    const uint32_t base_done = m_lpass.tx_frames_completed;
+
+    rc = sm8250_lpass_audio_map_tx_buffer(&m_lpass, txDmaPa, kTxDmaBytes);
+    if (rc != LPASS_OK) {
+        enuma_audio_mic_diag[1] = 5u;
+        goto out_unlock;
+    }
+    enuma_audio_mic_diag[10] = m_lpass.tx_mem_map_handle;
+
+    rc = sm8250_lpass_audio_start_tx_capture(&m_lpass, AFE_PORT_ID_TX_CODEC_DMA_TX_3,
+                                             ENUMA_AUDIO_SAMPLE_RATE, 1u, 16u,
+                                             (1u << dmic_idx));
+    if (rc != LPASS_OK) {
+        enuma_audio_mic_diag[1] = 6u;
+        goto out_unmap;
+    }
+    enuma_audio_mic_diag[11] = m_lpass.tx_adm_copp_id;
+
+    {
+        uint32_t target_bufs = (duration_ms + 39u) / 40u;
+        if (target_bufs > 16u) target_bufs = 16u;
+        uint32_t peak = 0u, nonzero = 0u;
+        uint64_t sum_abs = 0u, total_samples = 0u;
+        for (uint32_t b = 0u; b < target_bufs; ++b) {
+            uint32_t off = (b & 7u) * 4096u;
+            memset(txDmaVa + off, 0, kTxChunkBytes);
+            clean_inv_dcache_range(txDmaVa + off, kTxChunkBytes);
+            uint32_t before = m_lpass.tx_frames_completed;
+            int src = sm8250_lpass_audio_submit_capture_buf(&m_lpass, txDmaPa + off, kTxChunkBytes);
+            if (src != LPASS_OK) {
+                rc = src;
+                break;
+            }
+            for (unsigned poll = 0u; poll < 250u && m_lpass.tx_frames_completed == before; ++poll) {
+                pollGlinkResponses(8u);
+                if (m_lpass.tx_frames_completed == before) IOSleep(2u);
+            }
+            if (m_lpass.tx_frames_completed == before) {
+                rc = LPASS_ERR_IO;
+                break;
+            }
+            clean_inv_dcache_range(txDmaVa + off, kTxChunkBytes);
+            const int16_t *pcm = reinterpret_cast<const int16_t *>(txDmaVa + off);
+            uint32_t nsamp = kTxChunkBytes / 2u;
+            if (b == 0u && nsamp >= 2u) {
+                enuma_audio_mic_diag[12] =
+                    static_cast<uint32_t>(static_cast<uint16_t>(pcm[0])) |
+                    (static_cast<uint32_t>(static_cast<uint16_t>(pcm[1])) << 16);
+            }
+            for (uint32_t s = 0u; s < nsamp; ++s) {
+                int32_t v = pcm[s];
+                uint32_t av = static_cast<uint32_t>(v < 0 ? -v : v);
+                if (av > 0u) nonzero++;
+                if (av > peak) peak = av;
+                sum_abs += av;
+                total_samples++;
+            }
+        }
+        enuma_audio_mic_diag[3] = m_lpass.tx_frames_submitted - base_sub;
+        enuma_audio_mic_diag[4] = m_lpass.tx_frames_completed - base_done;
+        enuma_audio_mic_diag[5] = m_lpass.tx_last_read_bytes;
+        enuma_audio_mic_diag[6] = m_lpass.tx_last_read_frames;
+        enuma_audio_mic_diag[7] = peak;
+        enuma_audio_mic_diag[8] = nonzero;
+        enuma_audio_mic_diag[9] = total_samples ? static_cast<uint32_t>(sum_abs / total_samples) : 0u;
+        enuma_audio_mic_diag[1] = (rc == LPASS_OK && nonzero > 0u) ? 7u : 8u;
+    }
+
+    (void)sm8250_lpass_audio_stop_tx_capture(&m_lpass);
+out_unmap:
+    (void)sm8250_lpass_audio_unmap_tx_buffer(&m_lpass);
+out_unlock:
+    enuma_audio_mic_diag[0] = static_cast<uint32_t>(rc);
+    enuma_audio_mic_diag[13] = m_lpass.last_rx_opcode;
+    enuma_audio_mic_diag[14] = m_lpass.last_rsp_status;
+    enuma_audio_mic_diag[15] = m_lpass.tx_substep;
+    IOLockUnlock(m_lock);
+
+    txBuf->complete(kIODirectionInOut);
+    OSSafeReleaseNULL(txBuf);
+    (void)bolero_tx_macro_stop(&bolero);
+    OSSafeReleaseNULL(lpiMap); OSSafeReleaseNULL(lpiDesc);
+    OSSafeReleaseNULL(vaMap);  OSSafeReleaseNULL(vaDesc);
+    OSSafeReleaseNULL(txMap);  OSSafeReleaseNULL(txDesc);
+    return rc;
+}
+
+extern "C" int enuma_audio_mic_test(uint32_t dmic_idx, uint32_t duration_ms)
+{
+    if (!g_enumaAudioInstance) return -19;
+    return g_enumaAudioInstance->testMicCapture(dmic_idx, duration_ms);
 }
 
 extern "C" int enuma_audio_retry_lpass(void)

@@ -4775,6 +4775,14 @@
           "kind": "source"
         },
         {
+          "path": "package/audio/BoleroTxMacro.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/audio/BoleroTxMacro.c",
+          "kind": "source"
+        },
+        {
           "path": "package/audio/Cs35l41Amp.h",
           "kind": "source"
         },

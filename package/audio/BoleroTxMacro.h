@@ -70,8 +70,17 @@ extern "C" {
 
 #define CDC_TX_PATH_CTL(n)                  (0x0400u + 0x80u * (uint32_t)(n))
 #define CDC_TX_PATH_CFG0(n)                 (0x0404u + 0x80u * (uint32_t)(n))
-#define CDC_TX_VOL_CTL(n)                   (0x0408u + 0x80u * (uint32_t)(n))
-#define CDC_TX_PATH_SEC7(n)                 (0x043Cu + 0x80u * (uint32_t)(n))
+#define CDC_TX_VOL_CTL(n)                   (0x040Cu + 0x80u * (uint32_t)(n))
+#define CDC_TX_PATH_SEC2(n)                 (0x0418u + 0x80u * (uint32_t)(n))
+#define CDC_TX_PATH_SEC7(n)                 (0x042Cu + 0x80u * (uint32_t)(n))
+
+// Bolero VA Macro register offsets (relative to 0x03370000)
+#define CDC_VA_CLK_RST_CTRL_MCLK_CONTROL    0x0000u
+#define CDC_VA_CLK_RST_CTRL_FS_CNT_CONTROL  0x0004u
+#define CDC_VA_TOP_CSR_TOP_CFG0             0x0080u
+#define CDC_VA_TOP_CSR_DMIC0_CTL            0x0084u
+#define CDC_VA_TOP_CSR_DMIC1_CTL            0x0088u
+#define CDC_VA_TOP_CSR_DEBUG_BUS            0x0094u
 
 // Register bit definitions
 #define CDC_TX_MCLK_EN                      (1u << 0)
@@ -81,13 +90,17 @@ extern "C" {
 #define CDC_TX_DMIC_CTL_CLK_EN              (1u << 0)
 #define CDC_TX_DMIC_CTL_CLK_DIV_SHIFT       1u
 #define CDC_TX_DMIC_CTL_CLK_DIV_MASK        0x0Eu
+#define CDC_TX_DMIC2_CTL_FREQ_MCLK_EN       (1u << 0)
 
 #define CDC_TX_PATH_CTL_PCM_RATE_MASK       0x0Fu
-#define CDC_TX_PATH_CTL_CLK_EN              (1u << 4)
-#define CDC_TX_PATH_CTL_PGA_MUTE            (1u << 5)
+#define CDC_TX_PATH_CTL_PGA_MUTE            (1u << 4)
+#define CDC_TX_PATH_CTL_CLK_EN              (1u << 5)
 #define CDC_TX_PATH_CFG0_ADC_DMIC_SEL       (1u << 7)
 #define CDC_TX_PATH_CFG0_HPF_CUT_SHIFT      4u
 #define CDC_TX_PATH_CFG0_HPF_CUT_DEFAULT    (1u << 4) // 4 Hz HPF
+#define CDC_TX_PATH_SEC2_HPF_ZERO_GATE_MASK 0x03u
+#define CDC_TX_PATH_SEC7_DFL_VAL            0x0Au
+#define CDC_TX_PATH_SEC7_MASK               0x3Fu
 
 // Error codes (aligned with Sm8250LpassAudio.h)
 #define BOLERO_OK                           0
@@ -103,6 +116,7 @@ struct bolero_tx_io {
 
 struct bolero_tx_macro {
     struct bolero_tx_io tx_io;
+    struct bolero_tx_io va_io;
     struct bolero_tx_io lpi_io;
     uint32_t sample_rate;
     uint32_t dmic_clk_hz;
@@ -120,6 +134,8 @@ int bolero_lpi_tlmm_config_dmic03(const struct bolero_tx_io *lpi_io, int active)
 int bolero_tx_macro_init(struct bolero_tx_macro *ctx,
                          const struct bolero_tx_io *tx_io,
                          const struct bolero_tx_io *lpi_io);
+void bolero_tx_macro_set_va_io(struct bolero_tx_macro *ctx,
+                               const struct bolero_tx_io *va_io);
 int bolero_tx_macro_configure_dmic4(struct bolero_tx_macro *ctx,
                                     uint32_t sample_rate,
                                     uint32_t dmic_clk_hz,
