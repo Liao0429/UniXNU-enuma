@@ -2413,21 +2413,26 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             uint32_t fastrpc_reqs, qrtr_rx;
             int32_t accel_mg[3], gyro_mdps[3], als_mlux;
             uint32_t orient, hid_accel_cnt, hid_orient_cnt, hid_als_cnt;
-            int32_t err;
+            int32_t err, frpc_last_err, attach_rc, attach_dsp_ret;
+            uint32_t smmu_gfsr, smmu_gfsynr0, smmu_gfsynr1;
+            int8_t persist_mounted; uint8_t pad_tail[3];
         } st = {};
         if (&enuma_sensors_get_telemetry) {
             enuma_sensors_get_telemetry(&st);
-            char line[256];
+            char line[320];
             snprintf(line, sizeof(line),
                      "SENSOR st=%d err=%d rdy=%u frpc=%u(%u) qrtr=%u(%u) "
                      "accel=%d,%d,%d gyro=%d,%d,%d als_mlux=%d orient=%u "
-                     "hid=%u/%u/%u\r\n",
+                     "hid=%u/%u/%u frpc_err=%d att=%d/%d smmu=0x%x/0x%x/0x%x persist=%d\r\n",
                      st.state, st.err, st.slpi_ready, st.fastrpc_open, st.fastrpc_reqs,
                      st.qrtr_open, st.qrtr_rx,
                      st.accel_mg[0], st.accel_mg[1], st.accel_mg[2],
                      st.gyro_mdps[0], st.gyro_mdps[1], st.gyro_mdps[2],
                      st.als_mlux, st.orient,
-                     st.hid_accel_cnt, st.hid_orient_cnt, st.hid_als_cnt);
+                     st.hid_accel_cnt, st.hid_orient_cnt, st.hid_als_cnt,
+                     st.frpc_last_err, st.attach_rc, st.attach_dsp_ret,
+                     st.smmu_gfsr, st.smmu_gfsynr0, st.smmu_gfsynr1,
+                     (int)st.persist_mounted);
             tx_enqueue_str(c, line);
         } else {
             tx_enqueue_str(c, "SENSOR not linked\r\n");

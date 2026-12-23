@@ -2454,7 +2454,7 @@ int EnumaAudioDriver::testMicCapture(uint32_t dmic_idx, uint32_t duration_ms)
                                              static_cast<uint8_t>(1u << dmic_idx));
     }
     if (rc == BOLERO_OK) {
-        rc = bolero_tx_macro_set_gain_db(&bolero, static_cast<uint8_t>(dmic_idx), 12);
+        rc = bolero_tx_macro_set_gain_db(&bolero, static_cast<uint8_t>(dmic_idx), 24);
     }
     if (rc == BOLERO_OK) {
         rc = bolero_tx_macro_start(&bolero);

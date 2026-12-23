@@ -104,6 +104,14 @@ struct enuma_sensor_telemetry {
     uint32_t hid_orient_cnt; /* HID orientation reports pushed */
     uint32_t hid_als_cnt;    /* HID ambient-light reports pushed */
     int32_t  err;            /* last error code (0 = ok) */
+    int32_t  frpc_last_err;  /* dedicated FastRPC error (not masked by lastErr) */
+    int32_t  attach_rc;      /* INIT_ATTACH(PD=2) transport rc */
+    int32_t  attach_dsp_ret; /* INIT_ATTACH(PD=2) DSP return code */
+    uint32_t smmu_gfsr;      /* apps_smmu GFSR snapshot */
+    uint32_t smmu_gfsynr0;   /* apps_smmu GFSYNR0 snapshot */
+    uint32_t smmu_gfsynr1;   /* apps_smmu GFSYNR1 snapshot */
+    int8_t   persist_mounted;/* 0=uninit, 1=mounted RO, -1=unavailable */
+    uint8_t  pad_tail[3];
 };
 
 #ifdef __cplusplus

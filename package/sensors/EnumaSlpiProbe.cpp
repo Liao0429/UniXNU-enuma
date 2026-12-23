@@ -873,6 +873,11 @@ struct SlpiState {
     uint32_t frpcPd = ENUMA_FRPC_PD_SENSORS;
     uint32_t frpcReqs = 0u;
     int32_t frpcLastErr = 0;
+    int32_t attachRc = 0;
+    int32_t attachDspRet = 0;
+    uint32_t smmuGfsr = 0;
+    uint32_t smmuGfsynr0 = 0;
+    uint32_t smmuGfsynr1 = 0;
 
     EnumaQrtrState qrtr = {};
     uint16_t qmiTxnSeq = 1u;
@@ -1965,43 +1970,95 @@ int verifyOrConfigureSidBypassLocked(uint16_t sid, uint64_t dmaPa, uint64_t dmaB
     }
 
     if (freeSlot == 0xFFFFFFFFu) {
+        g.smmuGfsr = 0xDF000000u | (numSmr & 0xFFu);
+        g.smmuGfsynr0 = sid;
         IOLog("[enuma slpi] SMMU no free SMR slot for SID 0x%x\n", sid);
         return -102;
     }
 
-    /* Explicit fallback (enuma-sensors-smmu-write=1): verify lastBank is free/bypass before touching */
-    const uint32_t sctlr = winRd32(g.smmuW, lastCbOff);
-    const uint32_t cbar  = winRd32(g.smmuW, 0x1000u + lastBank * 4u);
-    const uint32_t cba2r = winRd32(g.smmuW, 0x1800u + lastBank * 4u);
-    const bool bankReady = ((sctlr & 1u) == 0u) && (cbar == 0x10000u) && ((cba2r & 1u) != 0u);
-    const bool bankFree  = (sharing == 0u) && ((sctlr & 1u) == 0u) &&
-                           (((cbar >> 16) & 3u) == 1u || ((cbar >> 16) & 3u) == 2u);
-    if (!bankReady && !bankFree) {
-        IOLog("[enuma slpi] SMMU bank %u in use/non-bypass (sctlr=0x%x cbar=0x%x sharing=%u)\n",
-              lastBank, sctlr, cbar, sharing);
+    /* Explicit fallback (enuma-sensors-smmu-write=1): scan from banks-1 down to 9
+     * for a bank that is either already configured as VA64 bypass (ready) or free & unused.
+     * Avoids hardcoding bank 73 which has cbar=0 on enuma SM8250-AC. */
+    uint32_t chosenBank = 0xFFFFFFFFu;
+    bool bankReady = false;
+    uint32_t chosenSctlr = 0u, chosenCbar = 0u;
+    for (int32_t bi = static_cast<int32_t>(banks) - 1; bi >= 9; --bi) {
+        const uint32_t b = static_cast<uint32_t>(bi);
+        const uint32_t cbOff = (pages + b) * pg;
+        const uint32_t bsctlr = winRd32(g.smmuW, cbOff);
+        const uint32_t bcbar  = winRd32(g.smmuW, 0x1000u + b * 4u);
+        const uint32_t bcba2r = winRd32(g.smmuW, 0x1800u + b * 4u);
+        const bool isReady = ((bsctlr & 1u) == 0u) && (bcbar == 0x10000u) && ((bcba2r & 1u) != 0u);
+        if (isReady) {
+            chosenBank = b;
+            bankReady = true;
+            chosenSctlr = bsctlr;
+            chosenCbar = bcbar;
+            break;
+        }
+        uint32_t bshare = 0u;
+        for (uint32_t i = 0u; i < numSmr; ++i) {
+            const uint32_t smr  = winRd32(g.smmuW, 0x800u + i * 4u);
+            const uint32_t s2cr = winRd32(g.smmuW, 0xC00u + i * 4u);
+            const bool valid = exids ? ((s2cr & (1u << 10)) != 0u) : ((smr & (1u << 31)) != 0u);
+            if (valid && ((s2cr >> 16) & 3u) == 0u && (s2cr & 0xFFu) == b) {
+                ++bshare;
+            }
+        }
+        const bool isFree = (bshare == 0u) && ((bsctlr & 1u) == 0u) &&
+                            (((bcbar >> 16) & 3u) == 1u || ((bcbar >> 16) & 3u) == 2u);
+        if (isFree && chosenBank == 0xFFFFFFFFu) {
+            chosenBank = b;
+            bankReady = false;
+            chosenSctlr = bsctlr;
+            chosenCbar = bcbar;
+        }
+    }
+    if (chosenBank == 0xFFFFFFFFu) {
+        g.smmuGfsr    = 0xE0000000u | (banks & 0xFFu);
+        g.smmuGfsynr0 = winRd32(g.smmuW, lastCbOff);
+        g.smmuGfsynr1 = winRd32(g.smmuW, 0x1000u + lastBank * 4u);
+        IOLog("[enuma slpi] SMMU no ready/free bypass bank (banks=%u)\n", banks);
         return -102;
     }
+    const uint32_t useBank = chosenBank;
+    const uint32_t useCbOff = (pages + useBank) * pg;
+    (void)sharing;
+    (void)chosenSctlr;
+    (void)chosenCbar;
     if (!bankReady) {
-        winWr32(g.smmuW, lastCbOff, 0u);
-        winWr32(g.smmuW, 0x1800u + lastBank * 4u, 1u);
-        winWr32(g.smmuW, 0x1000u + lastBank * 4u, 0x10000u);
-        if (winRd32(g.smmuW, lastCbOff) != 0u ||
-            (winRd32(g.smmuW, 0x1800u + lastBank * 4u) & 1u) == 0u ||
-            winRd32(g.smmuW, 0x1000u + lastBank * 4u) != 0x10000u) {
-            IOLog("[enuma slpi] SMMU bank %u readback failed (HYP-protected)\n", lastBank);
+        winWr32(g.smmuW, useCbOff, 0u);
+        winWr32(g.smmuW, 0x1800u + useBank * 4u, 1u);
+        winWr32(g.smmuW, 0x1000u + useBank * 4u, 0x10000u);
+        const uint32_t rbSctlr = winRd32(g.smmuW, useCbOff);
+        const uint32_t rbCba2r = winRd32(g.smmuW, 0x1800u + useBank * 4u);
+        const uint32_t rbCbar  = winRd32(g.smmuW, 0x1000u + useBank * 4u);
+        if (rbSctlr != 0u || (rbCba2r & 1u) == 0u || rbCbar != 0x10000u) {
+            g.smmuGfsr    = 0xE1000000u | (useBank & 0xFFu);
+            g.smmuGfsynr0 = rbSctlr;
+            g.smmuGfsynr1 = rbCbar;
+            IOLog("[enuma slpi] SMMU bank %u readback failed (HYP-protected)\n", useBank);
             return -102;
         }
     }
 
-    const uint32_t s2crVal = lastBank | (exids ? (1u << 10) : 0u);
+    const uint32_t s2crVal = useBank | (exids ? (1u << 10) : 0u);
     const uint32_t smrVal  = (exids ? 0u : (1u << 31)) | static_cast<uint32_t>(sid);
     winWr32(g.smmuW, 0xC00u + freeSlot * 4u, s2crVal);
-    if (winRd32(g.smmuW, 0xC00u + freeSlot * 4u) != s2crVal) {
+    const uint32_t rbS2cr = winRd32(g.smmuW, 0xC00u + freeSlot * 4u);
+    if (rbS2cr != s2crVal) {
+        g.smmuGfsr    = 0xE2000000u | (freeSlot & 0xFFu);
+        g.smmuGfsynr0 = rbS2cr;
+        g.smmuGfsynr1 = s2crVal;
         IOLog("[enuma slpi] SMMU S2CR[%u] readback failed for SID 0x%x\n", freeSlot, sid);
         return -102;
     }
     winWr32(g.smmuW, 0x800u + freeSlot * 4u, smrVal);
-    if (winRd32(g.smmuW, 0x800u + freeSlot * 4u) != smrVal) {
+    const uint32_t rbSmr = winRd32(g.smmuW, 0x800u + freeSlot * 4u);
+    if (rbSmr != smrVal) {
+        g.smmuGfsr    = 0xE3000000u | (freeSlot & 0xFFu);
+        g.smmuGfsynr0 = rbSmr;
+        g.smmuGfsynr1 = smrVal;
         IOLog("[enuma slpi] SMMU SMR[%u] readback failed for SID 0x%x\n", freeSlot, sid);
         return -102;
     }
@@ -2521,6 +2578,8 @@ void slpiListenerThread(void *, wait_result_t) {
         rc = frpcInvokeSync(0, ENUMA_FRPC_HANDLE_INIT,
                             enuma_frpc_scalars(ENUMA_FRPC_RMID_INIT_ATTACH, 1u, 0u),
                             attachArgs, 3000u, &dspRet);
+        g.attachRc = rc;
+        g.attachDspRet = dspRet;
         if (rc == 0 && dspRet == 0) {
             IOLog("[enuma slpi] FastRPC INIT_ATTACH(PD=2) OK on attempt %u\n", attempt + 1u);
             break;
@@ -2533,8 +2592,11 @@ void slpiListenerThread(void *, wait_result_t) {
     }
     if (rc != 0 || dspRet != 0) {
         if (g.smmuW.va) {
+            g.smmuGfsr    = winRd32(g.smmuW, 0x48u);
+            g.smmuGfsynr0 = winRd32(g.smmuW, 0x50u);
+            g.smmuGfsynr1 = winRd32(g.smmuW, 0x54u);
             IOLog("[enuma slpi] SMMU GFSR=0x%x GFSYNR0=0x%x GFSYNR1=0x%x\n",
-                  winRd32(g.smmuW, 0x48u), winRd32(g.smmuW, 0x50u), winRd32(g.smmuW, 0x54u));
+                  g.smmuGfsr, g.smmuGfsynr0, g.smmuGfsynr1);
         }
         g.frpcLastErr = rc ? rc : dspRet;
         IOLog("[enuma slpi] FastRPC INIT_ATTACH(PD=2) failed rc=%d dsp=%d\n", rc, dspRet);
@@ -3300,6 +3362,13 @@ void enuma_sensors_get_telemetry(struct enuma_sensor_telemetry *out) {
     if (g.telemLock) IOLockUnlock(g.telemLock);
 
     out->err = g.lastErr ? g.lastErr : g.frpcLastErr;
+    out->frpc_last_err   = g.frpcLastErr;
+    out->attach_rc       = g.attachRc;
+    out->attach_dsp_ret  = g.attachDspRet;
+    out->smmu_gfsr       = g.smmuGfsr;
+    out->smmu_gfsynr0    = g.smmuGfsynr0;
+    out->smmu_gfsynr1    = g.smmuGfsynr1;
+    out->persist_mounted = gPersistMounted;
 }
 
 } // extern "C"

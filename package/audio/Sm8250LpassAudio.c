@@ -2025,21 +2025,21 @@ int q6asm_build_enc_cfg_pcm_v2(uint8_t *out, size_t cap, uint32_t token,
         (bits_per_sample != 16u && bits_per_sample != 24u && bits_per_sample != 32u)) {
         return LPASS_ERR_PARAM;
     }
-    // asm_stream_cmd_set_encdec_param (8B) + enc_cfg_blk_v2 (8B) +
-    // fmt_blk_size (4B) + multi_channel_pcm_enc_cfg_v2 (20B) = 40B
-    uint8_t payload[40];
+    // Exact 36B wire layout verified against gts7xlwifi T970Apr.c:248-257:
+    // param_id(4), param_size=28(4), frames_per_buf=0(4), enc_cfg_blk_size=20(4),
+    // num_channels(2), bits_per_sample(2), sample_rate(4), is_signed=1(2), reserved=0(2), ch_map[8].
+    uint8_t payload[36];
     memset(payload, 0, sizeof(payload));
     put_le32(&payload[0], ASM_PARAM_ID_ENCDEC_ENC_CFG_BLK_V2);
-    put_le32(&payload[4], 32u); // param_size
-    put_le32(&payload[8], 0u);  // frames_per_buf = 0 (default)
-    put_le32(&payload[12], ASM_MEDIA_FMT_MULTI_CHANNEL_PCM_V2);
-    put_le32(&payload[16], 20u); // enc_cfg_blk_size
-    put_le16(&payload[20], channels);
-    put_le16(&payload[22], bits_per_sample);
-    put_le32(&payload[24], sample_rate);
-    put_le16(&payload[28], 1u); // is_signed = 1
-    put_le16(&payload[30], 0u); // reserved = 0
-    q6dsp_fill_channel_map(&payload[32], channels);
+    put_le32(&payload[4], 28u); // param_size
+    put_le32(&payload[8], 0u);  // frames_per_buf = 0
+    put_le32(&payload[12], 20u); // enc_cfg_blk_size = 20
+    put_le16(&payload[16], channels);
+    put_le16(&payload[18], bits_per_sample);
+    put_le32(&payload[20], sample_rate);
+    put_le16(&payload[24], 1u); // is_signed = 1
+    put_le16(&payload[26], 0u); // reserved = 0
+    q6dsp_fill_channel_map(&payload[28], channels);
     uint16_t port = make_asm_port(session_id, stream_id);
     struct apr_pkt_hdr hdr = make_adsp_hdr(APR_SVC_ADSP_ASM, port, port,
                                            token, ASM_STREAM_CMD_SET_ENCDEC_PARAM);
