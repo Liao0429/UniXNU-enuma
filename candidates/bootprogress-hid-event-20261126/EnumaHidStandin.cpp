@@ -28,9 +28,6 @@ extern "C" void enuma_audio_start(void) __attribute__((weak_import));
 extern "C" void enuma_baseband_start(void) __attribute__((weak_import));
 extern "C" void enuma_camera_start(void) __attribute__((weak_import));
 extern "C" void enuma_sensors_start(void) __attribute__((weak_import));
-extern "C" IOService *native_hid_sensor_allocate(void) __attribute__((weak_import));
-extern "C" IOService *native_hid_gyro_allocate(void) __attribute__((weak_import));
-extern "C" IOService *native_hid_orient_allocate(void) __attribute__((weak_import));
 
 extern "C" {
 void native_hid_input_observed(unsigned, int) {}
@@ -157,24 +154,6 @@ extern "C" void enuma_hid_standin_start(void)
         if (&enuma_audio_start) enuma_audio_start();
         if (&enuma_baseband_start) enuma_baseband_start();
         if (&enuma_camera_start) enuma_camera_start();
-        if (&native_hid_sensor_allocate) {
-            IOService *sd = native_hid_sensor_allocate();
-            const bool ok = sd && sd->metaCast("IOHIDDevice") && sd->init() && sd->attach(resource) && sd->start(resource);
-            printf("enuma HID stand-in: SLPI accel start=%d\n", ok);
-            if (!ok) OSSafeReleaseNULL(sd);
-        }
-        if (&native_hid_gyro_allocate) {
-            IOService *gd = native_hid_gyro_allocate();
-            const bool ok = gd && gd->metaCast("IOHIDDevice") && gd->init() && gd->attach(resource) && gd->start(resource);
-            printf("enuma HID stand-in: SLPI gyro start=%d\n", ok);
-            if (!ok) OSSafeReleaseNULL(gd);
-        }
-        if (&native_hid_orient_allocate) {
-            IOService *od = native_hid_orient_allocate();
-            const bool ok = od && od->metaCast("IOHIDDevice") && od->init() && od->attach(resource) && od->start(resource);
-            printf("enuma HID stand-in: SLPI orient start=%d\n", ok);
-            if (!ok) OSSafeReleaseNULL(od);
-        }
         if (&enuma_sensors_start) enuma_sensors_start();
     }
     OSSafeReleaseNULL(resource);

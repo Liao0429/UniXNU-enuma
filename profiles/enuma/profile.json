@@ -3862,11 +3862,6 @@
         {
           "path": "package/power/EnumaGeniI2c.h",
           "kind": "source"
-        },
-        {
-          "path": "package/sensors/NativeHidInput.cpp",
-          "kind": "source",
-          "sha256": "129d4eaac7fa1f87bce023849cfb2ef4e3f92db8faa557e96a1bc8549e044663"
         }
       ],
       "outputs": [
