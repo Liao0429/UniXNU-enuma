@@ -18,6 +18,7 @@
 #define ENUMA_AUDIO_VERSION        1u
 #define ENUMA_AUDIO_RATE           48000u
 #define ENUMA_AUDIO_OUT_CHANNELS   2u
+#define ENUMA_AUDIO_IN_CHANNELS    1u
 #define ENUMA_AUDIO_PERIOD_FRAMES  480u        /* 10 ms @ 48 kHz */
 #define ENUMA_AUDIO_RING_FRAMES    32768u      /* 682.7 ms */
 #define ENUMA_AUDIO_LEAD_FRAMES    (ENUMA_AUDIO_PERIOD_FRAMES * 3u) /* 30 ms */
@@ -27,6 +28,16 @@
 enum {
     EnumaAudioMemoryControl = 0u,
     EnumaAudioMemoryOutput  = 1u,
+};
+
+enum {
+    kEnumaAudioSelStartIO      = 0u,
+    kEnumaAudioSelStopIO       = 1u,
+    kEnumaAudioSelWritePcmS16  = 2u,
+    kEnumaAudioSelSetHostClock = 3u,
+    kEnumaAudioSelStartInputIO = 4u,
+    kEnumaAudioSelStopInputIO  = 5u,
+    kEnumaAudioSelReadInputPcm = 6u,
 };
 
 typedef struct EnumaAudioControl {

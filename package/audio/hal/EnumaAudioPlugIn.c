@@ -448,7 +448,8 @@ enum {
 enum {
     // Apple CoreAudio AudioServerPlugIn.h: kAudioServerPlugInIOOperationWriteMix = 'rite'
     // ('mix ' is ProcessMix, NOT WriteMix — using 'mix ' caused audiomxd to skip DoIOOperation!)
-    kAudioServerPlugInIOOperationWriteMix = FOURCC('r','i','t','e'),
+    kAudioServerPlugInIOOperationReadInput = FOURCC('r','e','a','d'),
+    kAudioServerPlugInIOOperationWriteMix  = FOURCC('r','i','t','e'),
 };
 
 // ---------------------------------------------------------------------------
@@ -461,6 +462,8 @@ enum {
     kObjectID_Stream_Output        = 3u,
     kObjectID_Volume_Output_Master = 4u,
     kObjectID_Mute_Output_Master   = 5u,
+    kObjectID_MicDevice            = 6u,
+    kObjectID_MicStream_Input      = 7u,
 };
 
 #define ENUMA_SAMPLE_RATE        48000.0
@@ -470,6 +473,9 @@ enum {
 #define ENUMA_DEVICE_UID         "EnumaSpeaker_UID"
 #define ENUMA_MODEL_UID          "EnumaSpeaker_ModelUID"
 #define ENUMA_DEVICE_NAME        "iPad Speakers"
+#define ENUMA_MIC_UID            "DigitalMic"
+#define ENUMA_MIC_MODEL_UID      "EnumaMic_ModelUID"
+#define ENUMA_MIC_NAME           "iPad Microphone"
 #define ENUMA_MANUFACTURER       "Xiaomi"
 
 // ---------------------------------------------------------------------------
@@ -484,6 +490,12 @@ static UInt32   gIOClientCount = 0;
 static UInt64   gAnchorHostTime = 0;
 static UInt64   gTimestampSeed = 1;
 static Float64  gHostTicksPerFrame = 0.0;
+
+static UInt32   gMicIOClientCount = 0;
+static UInt64   gMicAnchorHostTime = 0;
+static UInt64   gMicTimestampSeed = 1;
+static Boolean  gMicStreamActive = 1;
+static int16_t  gMicPcmScratch[2048];
 
 static Float32  gVolumeScalar = 0.75f;  // -5.0 dB default (17-point perceptual curve)
 static Boolean  gMuted = 0;
@@ -690,6 +702,37 @@ static void kernel_sync_mute_locked(Boolean muted)
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+static AudioStreamBasicDescription make_float32_mono_asbd(void)
+{
+    AudioStreamBasicDescription d;
+    memset(&d, 0, sizeof(d));
+    d.mSampleRate       = ENUMA_SAMPLE_RATE;
+    d.mFormatID         = kAudioFormatLinearPCM;
+    d.mFormatFlags      = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    d.mBytesPerPacket   = sizeof(Float32);
+    d.mFramesPerPacket  = 1u;
+    d.mBytesPerFrame    = sizeof(Float32);
+    d.mChannelsPerFrame = 1u;
+    d.mBitsPerChannel   = 32u;
+    return d;
+}
+
+static void kernel_mic_read_s16(int16_t *dst, uint32_t frames)
+{
+    if (!dst || frames == 0u) return;
+    io_connect_t conn = __atomic_load_n(&gKernelAudioConn, __ATOMIC_ACQUIRE);
+    if (conn == 0) {
+        memset(dst, 0, frames * sizeof(int16_t));
+        return;
+    }
+    size_t outSz = (size_t)frames * sizeof(int16_t);
+    kern_return_t kr = IOConnectCallStructMethod(conn, kEnumaAudioSelReadInputPcm,
+                                                 NULL, 0u, dst, &outSz);
+    if (kr != 0) {
+        memset(dst, 0, frames * sizeof(int16_t));
+    }
+}
 
 static AudioStreamBasicDescription make_float32_stereo_asbd(void)
 {
@@ -999,6 +1042,46 @@ static Boolean has_mute_property(const AudioObjectPropertyAddress *addr)
     }
 }
 
+static Boolean has_mic_device_property(const AudioObjectPropertyAddress *addr)
+{
+    switch (addr->mSelector) {
+    case kAudioObjectPropertyBaseClass:
+    case kAudioObjectPropertyClass:
+    case kAudioObjectPropertyOwner:
+    case kAudioObjectPropertyName:
+    case kAudioObjectPropertyModelName:
+    case kAudioObjectPropertyManufacturer:
+    case kAudioObjectPropertyOwnedObjects:
+    case kAudioObjectPropertyControlList:
+    case kAudioObjectPropertyTapList:
+    case kAudioObjectPropertyCustomPropertyInfoList:
+    case kAudioDevicePropertyDeviceUID:
+    case kAudioDevicePropertyModelUID:
+    case kAudioDevicePropertyTransportType:
+    case kAudioDevicePropertyRelatedDevices:
+    case kAudioDevicePropertyClockDomain:
+    case kAudioDevicePropertyClockAlgorithm:
+    case kAudioDevicePropertyDeviceIsAlive:
+    case kAudioDevicePropertyDeviceIsRunning:
+    case kAudioDevicePropertyStreams:
+    case kAudioDevicePropertyNominalSampleRate:
+    case kAudioDevicePropertyAvailableNominalSampleRates:
+    case kAudioDevicePropertyIsHidden:
+    case kAudioDevicePropertyZeroTimeStampPeriod:
+    case kAudioDevicePropertyClockIsStable:
+    case kAudioDevicePropertyAccs:
+    case kAudioDevicePropertyAuto:
+        return 1;
+    case kAudioDevicePropertyDeviceCanBeDefaultDevice:
+    case kAudioDevicePropertyJackIsConnected:
+    case kAudioDevicePropertyLatency:
+    case kAudioDevicePropertySafetyOffset:
+        return (addr->mScope != kAudioObjectPropertyScopeOutput) ? 1 : 0;
+    default:
+        return 0;
+    }
+}
+
 static Boolean Enuma_HasProperty(AudioServerPlugInDriverRef inDriver,
                                  AudioObjectID inObjectID,
                                  pid_t inClientProcessID,
@@ -1012,6 +1095,8 @@ static Boolean Enuma_HasProperty(AudioServerPlugInDriverRef inDriver,
     case kObjectID_Stream_Output:        return has_stream_property(inAddress);
     case kObjectID_Volume_Output_Master: return has_volume_property(inAddress);
     case kObjectID_Mute_Output_Master:   return has_mute_property(inAddress);
+    case kObjectID_MicDevice:            return has_mic_device_property(inAddress);
+    case kObjectID_MicStream_Input:      return has_stream_property(inAddress);
     default:                             return 0;
     }
 }
@@ -1035,10 +1120,10 @@ static OSStatus Enuma_IsPropertySettable(AudioServerPlugInDriverRef inDriver,
     } else if (inObjectID == kObjectID_Mute_Output_Master &&
                inAddress->mSelector == kAudioBooleanControlPropertyValue) {
         *outIsSettable = 1;
-    } else if (inObjectID == kObjectID_Device &&
+    } else if ((inObjectID == kObjectID_Device || inObjectID == kObjectID_MicDevice) &&
                inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) {
         *outIsSettable = 1;
-    } else if (inObjectID == kObjectID_Stream_Output &&
+    } else if ((inObjectID == kObjectID_Stream_Output || inObjectID == kObjectID_MicStream_Input) &&
                (inAddress->mSelector == kAudioStreamPropertyIsActive ||
                 inAddress->mSelector == kAudioStreamPropertyVirtualFormat ||
                 inAddress->mSelector == kAudioStreamPropertyPhysicalFormat)) {
@@ -1072,6 +1157,7 @@ static OSStatus Enuma_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver,
         case kAudioObjectPropertyOwner:
         case kAudioObjectPropertyOwnedObjects:
         case kAudioPlugInPropertyDeviceList:
+            *outDataSize = 2u * sizeof(AudioObjectID); return kAudioHardwareNoError;
         case kAudioPlugInPropertyTranslateUIDToDevice:
             *outDataSize = sizeof(AudioObjectID); return kAudioHardwareNoError;
         case kAudioPlugInPropertyBoxList:
@@ -1152,6 +1238,52 @@ static OSStatus Enuma_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver,
             return kAudioHardwareUnknownPropertyError;
         }
 
+    case kObjectID_MicDevice:
+        switch (inAddress->mSelector) {
+        case kAudioObjectPropertyBaseClass:
+        case kAudioObjectPropertyClass:
+            *outDataSize = sizeof(AudioClassID); return kAudioHardwareNoError;
+        case kAudioObjectPropertyOwner:
+        case kAudioDevicePropertyRelatedDevices:
+            *outDataSize = sizeof(AudioObjectID); return kAudioHardwareNoError;
+        case kAudioObjectPropertyCustomPropertyInfoList:
+        case kAudioObjectPropertyTapList:
+        case kAudioObjectPropertyControlList:
+            *outDataSize = 0u; return kAudioHardwareNoError;
+        case kAudioObjectPropertyName:
+        case kAudioObjectPropertyModelName:
+        case kAudioObjectPropertyManufacturer:
+        case kAudioDevicePropertyDeviceUID:
+        case kAudioDevicePropertyModelUID:
+            *outDataSize = sizeof(CFStringRef); return kAudioHardwareNoError;
+        case kAudioObjectPropertyOwnedObjects:
+        case kAudioDevicePropertyStreams:
+            *outDataSize = (inAddress->mScope == kAudioObjectPropertyScopeOutput) ? 0u : sizeof(AudioObjectID);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyTransportType:
+        case kAudioDevicePropertyClockDomain:
+        case kAudioDevicePropertyClockAlgorithm:
+        case kAudioDevicePropertyDeviceIsAlive:
+        case kAudioDevicePropertyDeviceIsRunning:
+        case kAudioDevicePropertyDeviceCanBeDefaultDevice:
+        case kAudioDevicePropertyJackIsConnected:
+        case kAudioDevicePropertyLatency:
+        case kAudioDevicePropertySafetyOffset:
+        case kAudioDevicePropertyIsHidden:
+        case kAudioDevicePropertyZeroTimeStampPeriod:
+        case kAudioDevicePropertyClockIsStable:
+        case kAudioDevicePropertyAccs:
+        case kAudioDevicePropertyAuto:
+            *outDataSize = sizeof(UInt32); return kAudioHardwareNoError;
+        case kAudioDevicePropertyNominalSampleRate:
+            *outDataSize = sizeof(Float64); return kAudioHardwareNoError;
+        case kAudioDevicePropertyAvailableNominalSampleRates:
+            *outDataSize = sizeof(AudioValueRange); return kAudioHardwareNoError;
+        default:
+            return kAudioHardwareUnknownPropertyError;
+        }
+
+    case kObjectID_MicStream_Input:
     case kObjectID_Stream_Output:
         switch (inAddress->mSelector) {
         case kAudioObjectPropertyBaseClass:
@@ -1270,21 +1402,25 @@ static OSStatus Enuma_GetPropertyData(AudioServerPlugInDriverRef inDriver,
             *outDataSize = sizeof(CFStringRef);
             return kAudioHardwareNoError;
         case kAudioObjectPropertyOwnedObjects:
-        case kAudioPlugInPropertyDeviceList:
-            if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
-            *(AudioObjectID *)outData = kObjectID_Device;
-            *outDataSize = sizeof(AudioObjectID);
+        case kAudioPlugInPropertyDeviceList: {
+            if (inDataSize < 2u * sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
+            AudioObjectID *list = (AudioObjectID *)outData;
+            list[0] = kObjectID_Device;
+            list[1] = kObjectID_MicDevice;
+            *outDataSize = 2u * sizeof(AudioObjectID);
             return kAudioHardwareNoError;
+        }
         case kAudioPlugInPropertyTranslateUIDToDevice: {
             if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
             AudioObjectID dev = 0u;
             if (inQualifierDataSize == sizeof(CFStringRef) && inQualifierData) {
                 CFStringRef q = *(const CFStringRef *)inQualifierData;
-                CFStringRef expected = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_DEVICE_UID, kCFStringEncodingUTF8);
-                if (q && expected && CFEqual(q, expected)) {
-                    dev = kObjectID_Device;
-                }
-                if (expected) CFRelease(expected);
+                CFStringRef spk = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_DEVICE_UID, kCFStringEncodingUTF8);
+                CFStringRef mic = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MIC_UID, kCFStringEncodingUTF8);
+                if (q && spk && CFEqual(q, spk)) dev = kObjectID_Device;
+                else if (q && mic && CFEqual(q, mic)) dev = kObjectID_MicDevice;
+                if (spk) CFRelease(spk);
+                if (mic) CFRelease(mic);
             }
             *(AudioObjectID *)outData = dev;
             *outDataSize = sizeof(AudioObjectID);
@@ -1461,6 +1597,188 @@ static OSStatus Enuma_GetPropertyData(AudioServerPlugInDriverRef inDriver,
             cl->mChannelBitmap = 0u;
             cl->mNumberChannelDescriptions = 0u;
             *outDataSize = sz;
+            return kAudioHardwareNoError;
+        }
+        default:
+            return kAudioHardwareUnknownPropertyError;
+        }
+
+    case kObjectID_MicDevice:
+        switch (inAddress->mSelector) {
+        case kAudioObjectPropertyBaseClass:
+            if (inDataSize < sizeof(AudioClassID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioClassID *)outData = kAudioObjectClassID;
+            *outDataSize = sizeof(AudioClassID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyClass:
+            if (inDataSize < sizeof(AudioClassID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioClassID *)outData = kAudioDeviceClassID;
+            *outDataSize = sizeof(AudioClassID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyOwner:
+            if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioObjectID *)outData = kObjectID_PlugIn;
+            *outDataSize = sizeof(AudioObjectID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyName:
+            if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFStringRef *)outData = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MIC_NAME, kCFStringEncodingUTF8);
+            *outDataSize = sizeof(CFStringRef);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyModelName:
+            if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFStringRef *)outData = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MIC_NAME, kCFStringEncodingUTF8);
+            *outDataSize = sizeof(CFStringRef);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyManufacturer:
+            if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFStringRef *)outData = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MANUFACTURER, kCFStringEncodingUTF8);
+            *outDataSize = sizeof(CFStringRef);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyDeviceUID:
+            if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFStringRef *)outData = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MIC_UID, kCFStringEncodingUTF8);
+            *outDataSize = sizeof(CFStringRef);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyModelUID:
+            if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFStringRef *)outData = CFStringCreateWithCString(kCFAllocatorDefault, ENUMA_MIC_MODEL_UID, kCFStringEncodingUTF8);
+            *outDataSize = sizeof(CFStringRef);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyControlList:
+        case kAudioObjectPropertyCustomPropertyInfoList:
+        case kAudioObjectPropertyTapList:
+            *outDataSize = 0u;
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyOwnedObjects:
+        case kAudioDevicePropertyStreams:
+            if (inAddress->mScope == kAudioObjectPropertyScopeOutput) {
+                *outDataSize = 0u;
+                return kAudioHardwareNoError;
+            }
+            if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioObjectID *)outData = kObjectID_MicStream_Input;
+            *outDataSize = sizeof(AudioObjectID);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyRelatedDevices:
+            if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioObjectID *)outData = kObjectID_MicDevice;
+            *outDataSize = sizeof(AudioObjectID);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyTransportType:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = FOURCC('b','l','t','n');
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyClockDomain:
+        case kAudioDevicePropertyClockAlgorithm:
+        case kAudioDevicePropertyLatency:
+        case kAudioDevicePropertyIsHidden:
+        case kAudioDevicePropertyAccs:
+        case kAudioDevicePropertyAuto:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = 0u;
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyDeviceIsAlive:
+        case kAudioDevicePropertyClockIsStable:
+        case kAudioDevicePropertyDeviceCanBeDefaultDevice:
+        case kAudioDevicePropertyJackIsConnected:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = 1u;
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyDeviceIsRunning:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            pthread_mutex_lock(&gStateLock);
+            *(UInt32 *)outData = (gMicIOClientCount > 0u) ? 1u : 0u;
+            pthread_mutex_unlock(&gStateLock);
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertySafetyOffset:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = ENUMA_SAFETY_OFFSET;
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyZeroTimeStampPeriod:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = ENUMA_ZERO_TS_PERIOD;
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyNominalSampleRate:
+            if (inDataSize < sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
+            *(Float64 *)outData = ENUMA_SAMPLE_RATE;
+            *outDataSize = sizeof(Float64);
+            return kAudioHardwareNoError;
+        case kAudioDevicePropertyAvailableNominalSampleRates: {
+            if (inDataSize < sizeof(AudioValueRange)) return kAudioHardwareBadPropertySizeError;
+            AudioValueRange r = { ENUMA_SAMPLE_RATE, ENUMA_SAMPLE_RATE };
+            *(AudioValueRange *)outData = r;
+            *outDataSize = sizeof(AudioValueRange);
+            return kAudioHardwareNoError;
+        }
+        default:
+            return kAudioHardwareUnknownPropertyError;
+        }
+
+    case kObjectID_MicStream_Input:
+        switch (inAddress->mSelector) {
+        case kAudioObjectPropertyBaseClass:
+            if (inDataSize < sizeof(AudioClassID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioClassID *)outData = kAudioObjectClassID;
+            *outDataSize = sizeof(AudioClassID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyClass:
+            if (inDataSize < sizeof(AudioClassID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioClassID *)outData = kAudioStreamClassID;
+            *outDataSize = sizeof(AudioClassID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyOwner:
+            if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
+            *(AudioObjectID *)outData = kObjectID_MicDevice;
+            *outDataSize = sizeof(AudioObjectID);
+            return kAudioHardwareNoError;
+        case kAudioObjectPropertyTapList:
+            *outDataSize = 0u;
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyIsActive:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            pthread_mutex_lock(&gStateLock);
+            *(UInt32 *)outData = gMicStreamActive ? 1u : 0u;
+            pthread_mutex_unlock(&gStateLock);
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyDirection:
+        case kAudioStreamPropertyStartingChannel:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = 1u; // 1 = input
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyLatency:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = 0u;
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyTerminalType:
+            if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            *(UInt32 *)outData = FOURCC('m','i','c',' ');
+            *outDataSize = sizeof(UInt32);
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyVirtualFormat:
+        case kAudioStreamPropertyPhysicalFormat:
+            if (inDataSize < sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
+            *(AudioStreamBasicDescription *)outData = make_float32_mono_asbd();
+            *outDataSize = sizeof(AudioStreamBasicDescription);
+            return kAudioHardwareNoError;
+        case kAudioStreamPropertyAvailableVirtualFormats:
+        case kAudioStreamPropertyAvailablePhysicalFormats: {
+            if (inDataSize < sizeof(AudioStreamRangedDescription)) return kAudioHardwareBadPropertySizeError;
+            AudioStreamRangedDescription rd;
+            rd.mFormat = make_float32_mono_asbd();
+            rd.mSampleRateRange.mMinimum = ENUMA_SAMPLE_RATE;
+            rd.mSampleRateRange.mMaximum = ENUMA_SAMPLE_RATE;
+            *(AudioStreamRangedDescription *)outData = rd;
+            *outDataSize = sizeof(AudioStreamRangedDescription);
             return kAudioHardwareNoError;
         }
         default:
@@ -1705,6 +2023,30 @@ static OSStatus Enuma_SetPropertyData(AudioServerPlugInDriverRef inDriver,
             kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
         };
         numChanged = 1;
+    } else if (inObjectID == kObjectID_MicDevice &&
+               inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) {
+        if (inDataSize < sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
+        Float64 sr = *(const Float64 *)inData;
+        return (sr == ENUMA_SAMPLE_RATE) ? kAudioHardwareNoError : kAudioDeviceUnsupportedFormatError;
+    } else if (inObjectID == kObjectID_MicStream_Input &&
+               (inAddress->mSelector == kAudioStreamPropertyVirtualFormat ||
+                inAddress->mSelector == kAudioStreamPropertyPhysicalFormat)) {
+        if (inDataSize < sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
+        const AudioStreamBasicDescription *f = (const AudioStreamBasicDescription *)inData;
+        return (f->mSampleRate == ENUMA_SAMPLE_RATE && f->mChannelsPerFrame == 1u)
+                   ? kAudioHardwareNoError
+                   : kAudioDeviceUnsupportedFormatError;
+    } else if (inObjectID == kObjectID_MicStream_Input &&
+               inAddress->mSelector == kAudioStreamPropertyIsActive) {
+        if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+        pthread_mutex_lock(&gStateLock);
+        gMicStreamActive = (*(const UInt32 *)inData != 0u) ? 1 : 0;
+        host = gHost;
+        pthread_mutex_unlock(&gStateLock);
+        changed[0] = (AudioObjectPropertyAddress){
+            kAudioStreamPropertyIsActive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+        };
+        numChanged = 1;
     } else if (inObjectID == kObjectID_Device &&
                inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) {
         if (inDataSize < sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
@@ -1748,6 +2090,21 @@ static OSStatus Enuma_StartIO(AudioServerPlugInDriverRef inDriver,
                               UInt32 inClientID)
 {
     (void)inDriver; (void)inClientID;
+    if (inDeviceObjectID == kObjectID_MicDevice) {
+        pthread_mutex_lock(&gStateLock);
+        if (gMicIOClientCount == 0u) {
+            if (gHostTicksPerFrame <= 0.0) init_host_ticks_per_frame();
+            gMicAnchorHostTime = mach_absolute_time();
+            gMicTimestampSeed++;
+            io_connect_t conn = __atomic_load_n(&gKernelAudioConn, __ATOMIC_ACQUIRE);
+            if (conn != 0) {
+                (void)IOConnectCallStructMethod(conn, kEnumaAudioSelStartInputIO, NULL, 0u, NULL, NULL);
+            }
+        }
+        gMicIOClientCount++;
+        pthread_mutex_unlock(&gStateLock);
+        return kAudioHardwareNoError;
+    }
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
 
     pthread_mutex_lock(&gStateLock);
@@ -1772,6 +2129,20 @@ static OSStatus Enuma_StopIO(AudioServerPlugInDriverRef inDriver,
                              UInt32 inClientID)
 {
     (void)inDriver; (void)inClientID;
+    if (inDeviceObjectID == kObjectID_MicDevice) {
+        pthread_mutex_lock(&gStateLock);
+        if (gMicIOClientCount > 0u) {
+            gMicIOClientCount--;
+            if (gMicIOClientCount == 0u) {
+                io_connect_t conn = __atomic_load_n(&gKernelAudioConn, __ATOMIC_ACQUIRE);
+                if (conn != 0) {
+                    (void)IOConnectCallStructMethod(conn, kEnumaAudioSelStopInputIO, NULL, 0u, NULL, NULL);
+                }
+            }
+        }
+        pthread_mutex_unlock(&gStateLock);
+        return kAudioHardwareNoError;
+    }
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
 
     pthread_mutex_lock(&gStateLock);
@@ -1794,8 +2165,23 @@ static OSStatus Enuma_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver,
                                        UInt64 *outSeed)
 {
     (void)inDriver; (void)inClientID;
-    if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
     if (!outSampleTime || !outHostTime || !outSeed) return kAudioHardwareIllegalOperationError;
+    if (inDeviceObjectID == kObjectID_MicDevice) {
+        UInt64 now = mach_absolute_time();
+        pthread_mutex_lock(&gStateLock);
+        UInt64 anchor = gMicAnchorHostTime;
+        UInt64 seed = gMicTimestampSeed;
+        Float64 ticksPerFrame = gHostTicksPerFrame > 0.0 ? gHostTicksPerFrame : 400.0;
+        pthread_mutex_unlock(&gStateLock);
+        Float64 ticksPerCycle = ticksPerFrame * (Float64)ENUMA_ZERO_TS_PERIOD;
+        UInt64 elapsed = (now >= anchor) ? (now - anchor) : 0ULL;
+        UInt64 cycles = (UInt64)((Float64)elapsed / ticksPerCycle);
+        *outSampleTime = (Float64)(cycles * (UInt64)ENUMA_ZERO_TS_PERIOD);
+        *outHostTime   = anchor + (UInt64)((Float64)cycles * ticksPerCycle);
+        *outSeed       = seed;
+        return kAudioHardwareNoError;
+    }
+    if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
 
     UInt64 now = mach_absolute_time();
     EnumaAudioControl *ctrl = __atomic_load_n(&gAudioCtrl, __ATOMIC_ACQUIRE);
@@ -1839,8 +2225,13 @@ static OSStatus Enuma_WillDoIOOperation(AudioServerPlugInDriverRef inDriver,
                                         Boolean *outWillDoInPlace)
 {
     (void)inDriver; (void)inClientID;
-    if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
     if (!outWillDo || !outWillDoInPlace) return kAudioHardwareIllegalOperationError;
+    if (inDeviceObjectID == kObjectID_MicDevice) {
+        *outWillDo = (inOperationID == kAudioServerPlugInIOOperationReadInput) ? 1 : 0;
+        *outWillDoInPlace = 1;
+        return kAudioHardwareNoError;
+    }
+    if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
 
     if (inOperationID == kAudioServerPlugInIOOperationWriteMix) {
         *outWillDo = 1;
@@ -1874,8 +2265,25 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
                                     void *ioMainBuffer,
                                     void *ioSecondaryBuffer)
 {
-    (void)inDriver; (void)inDeviceObjectID; (void)inStreamObjectID;
+    (void)inDriver; (void)inStreamObjectID;
     (void)inClientID; (void)inIOCycleInfo; (void)ioSecondaryBuffer;
+    if (inDeviceObjectID == kObjectID_MicDevice) {
+        if (inOperationID == kAudioServerPlugInIOOperationReadInput &&
+            ioMainBuffer && inIOBufferFrameSize > 0u) {
+            Float32 *dst = (Float32 *)ioMainBuffer;
+            UInt32 done = 0u;
+            while (done < inIOBufferFrameSize) {
+                UInt32 chunk = inIOBufferFrameSize - done;
+                if (chunk > 2048u) chunk = 2048u;
+                kernel_mic_read_s16(gMicPcmScratch, chunk);
+                for (UInt32 i = 0u; i < chunk; ++i) {
+                    dst[done + i] = (Float32)gMicPcmScratch[i] * (1.0f / 32768.0f);
+                }
+                done += chunk;
+            }
+        }
+        return kAudioHardwareNoError;
+    }
     if (inOperationID != kAudioServerPlugInIOOperationWriteMix ||
         !ioMainBuffer || inIOBufferFrameSize == 0u) {
         return kAudioHardwareNoError;
