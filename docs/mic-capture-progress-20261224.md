@@ -11,4 +11,8 @@
 - **`v142` (Clock ordering fixed)**: Booted cleanly on first try (`AUDIO st=5 amps=8/8 lpass=5 AUDIO_OTP ok=8/8`). `COM4 audio-mic 0 400` ran **zero crash / zero reboot**:
   - `enable_bolero_clocks()` + Bolero TX/VA/LPI init + separate 64 KiB TX DMA buffer mapping **PASSED** (`map=0xb0fd51d8`, RX speaker `map=0xb0fc5ab8` untouched).
   - Returned: `AUDIO_MIC rc=-5 st=6 dmic=0 sub=0 done=0 bytes=0 fr=0 peak=0 nz=0 mean=0 map=0xb0fd51d8 copp=0 s01=0x00000000 op=0x110e8 ast=0x1`.
-- **`v143` (Built, packaged at `out/boot-v143.img`, 175 MiB)**: Added `tx_substep` (`tsub=2..8`) telemetry and deduplicated `enable_bolero_clocks()` inside `start_tx_capture()`. Pending USB reconnection of `<enuma-serial>` to read exact failing `tsub=` and continue to live non-zero PCM capture + `EnumaAudio.driver` HAL input wiring.
+- **`v143` / `v144` (Live-verified on `<enuma-serial>`, `out/boot-v144.img`, 175 MiB)**:
+  - Booted cleanly on first try (`GPU st=10 pub=1 ok=26 err=0`, `AUDIO st=5 amps=8/8 lpass=5 AUDIO_OTP ok=8/8`, `CRASH total=2`, `UFS s35=326/0 sense=0x0`).
+  - `COM4 audio-mic 0 400` returned: `AUDIO_MIC rc=-5 st=6 tsub=5 dmic=0 sub=0 done=0 bytes=0 fr=0 peak=0 nz=0 mean=0 map=0xb0fd51d8 copp=0 s01=0x00000000 op=0x110e8 ast=0x1`.
+  - **Steps 1–4 (`enable_bolero_clocks`, `CDC_DMA_CONFIG`, `AFE_PORT_CMD_DEVICE_START`, `OPEN_READ_V3`) ALL PASSED on real SM8250 hardware.**
+  - Exact single remaining blocker: **`tsub=5` (`q6asm_build_enc_cfg_pcm_v2` / `ASM_STREAM_CMD_SET_ENCDEC_PARAM = 0x00010C10`)** returned `ast=0x1` (`ADSP_EFAILED`). Next step: verify exact `struct asm_enc_cfg_blk_param_v2` field order (`frames_per_buf` vs `enc_cfg_blk_size` vs `enc_cfg_id`) in Linux `q6asm.c` (`apr_audio-v2.h`), fix those 8 bytes, retest `audio-mic 0..3 400`, and wire `EnumaAudio.driver` HAL input.
