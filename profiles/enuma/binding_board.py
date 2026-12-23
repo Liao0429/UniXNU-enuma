@@ -95,6 +95,7 @@ def build_board(output, record, headers):
     audio_dir = DEVICE / "package/audio"
     baseband_dir = DEVICE / "package/baseband"
     camera_dir = DEVICE / "package/camera"
+    sensors_dir = DEVICE / "package/sensors"
     qcom_bb_dir = BASE / "drivers/QcomBaseband/baseband"
     qcom_ipa_dir = BASE / "drivers/QcomBaseband/ipa"
     shutil.copyfile(power_dir / "EnumaGeniI2c.h", out / "EnumaGeniI2c.h")
@@ -125,6 +126,9 @@ def build_board(output, record, headers):
     shutil.copyfile(camera_dir / "Pm8008Regulator.h", out / "Pm8008Regulator.h")
     shutil.copyfile(camera_dir / "Sm8250Camss.h", out / "Sm8250Camss.h")
     shutil.copyfile(camera_dir / "EnumaCameraSensor.h", out / "EnumaCameraSensor.h")
+    for shdr in ("EnumaSlpiBoard.h", "EnumaFastRpcCore.h", "EnumaQrtrCore.h",
+                 "EnumaSensorsPack.h", "J716fExt4Ro.h"):
+        shutil.copyfile(sensors_dir / shdr, out / shdr)
     shutil.copyfile(audio_dir / "OriginalAudio2DeviceABI.h", out / "OriginalAudio2DeviceABI.h")
     shutil.copyfile(audio_dir / "EnumaAudioHal.h", out / "EnumaAudioHal.h")
     shutil.copyfile(baseband_dir / "Sm8250Pcie2Modem.h", out / "Sm8250Pcie2Modem.h")
@@ -160,6 +164,7 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, audio_dir / "EnumaAudioDriver.cpp", out / "EnumaAudioDriver.o", out, call)
     hid["compile_cxx"](record, baseband_dir / "EnumaBasebandDriver.cpp", out / "EnumaBasebandDriver.o", out, call)
     hid["compile_cxx"](record, camera_dir / "EnumaCameraDriver.cpp", out / "EnumaCameraDriver.o", out, call)
+    hid["compile_cxx"](record, sensors_dir / "EnumaSlpiProbe.cpp", out / "EnumaSlpiProbe.o", out, call)
     compile_cxx_relaxed(record, qcom_bb_dir / "coachz_baseband.cpp", out / "coachz_baseband.o",
                         (qcom_bb_dir, qcom_ipa_dir), call)
     audio_hal_obj = out / "EnumaAudioHal.o"
@@ -214,6 +219,7 @@ def build_board(output, record, headers):
     compile_c(record, camera_dir / "Pm8008Regulator.c", out / "Pm8008Regulator.o", (out,), call)
     compile_c(record, camera_dir / "Sm8250Camss.c", out / "Sm8250Camss.o", (out,), call)
     compile_c(record, camera_dir / "EnumaCameraSensor.c", out / "EnumaCameraSensor.o", (out,), call)
+    compile_c(record, sensors_dir / "J716fExt4Ro.c", out / "J716fExt4Ro.o", (out,), call)
     compile_c(record, baseband_dir / "Sdx55Mhi.c", out / "Sdx55Mhi.o", (out,), call)
     compile_c(record, baseband_dir / "Sdx55Rmtfs.c", out / "Sdx55Rmtfs.o", (out,), call)
     amss_bin = DEVICE / ".cache/firmware/ath11k/QCA6390/hw2.0/amss20.bin"
@@ -283,6 +289,7 @@ def build_board(output, record, headers):
                           out / "Sm8250Pcie2Modem.o", out / "Sdx55Mhi.o", out / "Sdx55Rmtfs.o",
                           out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",
                           out / "Sm8250Camss.o", out / "EnumaCameraSensor.o",
+                          out / "EnumaSlpiProbe.o", out / "J716fExt4Ro.o",
                           out / "EnumaGeniI2c.o", out / "Sm8250Dwc3.o",
                           out / "EnumaFrameTrace.o", out / "EnumaAutotestCore.o",
                           out / "Sm8250Pcie.o", out / "Qca6390Wifi.o", amss_obj,

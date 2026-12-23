@@ -62,6 +62,7 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) __attribute__((
 extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
+extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_uc_diag[6] __attribute__((weak_import));
 extern "C" uint32_t enuma_appsync_count __attribute__((weak_import));
@@ -2365,6 +2366,32 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             tx_enqueue_str(c, "BB not linked\r\n");
         }
         tx_enqueue_str(c, "=== END BB ===\r\n");
+    } else if (strcmp(cmd, "sensor") == 0) {
+        struct {
+            int32_t state; uint8_t slpi_ready, fastrpc_open, qrtr_open, reserved;
+            uint32_t fastrpc_reqs, qrtr_rx;
+            int32_t accel_mg[3], gyro_mdps[3], als_mlux;
+            uint32_t orient, hid_accel_cnt, hid_orient_cnt, hid_als_cnt;
+            int32_t err;
+        } st = {};
+        if (&enuma_sensors_get_telemetry) {
+            enuma_sensors_get_telemetry(&st);
+            char line[256];
+            snprintf(line, sizeof(line),
+                     "SENSOR st=%d err=%d rdy=%u frpc=%u(%u) qrtr=%u(%u) "
+                     "accel=%d,%d,%d gyro=%d,%d,%d als_mlux=%d orient=%u "
+                     "hid=%u/%u/%u\r\n",
+                     st.state, st.err, st.slpi_ready, st.fastrpc_open, st.fastrpc_reqs,
+                     st.qrtr_open, st.qrtr_rx,
+                     st.accel_mg[0], st.accel_mg[1], st.accel_mg[2],
+                     st.gyro_mdps[0], st.gyro_mdps[1], st.gyro_mdps[2],
+                     st.als_mlux, st.orient,
+                     st.hid_accel_cnt, st.hid_orient_cnt, st.hid_als_cnt);
+            tx_enqueue_str(c, line);
+        } else {
+            tx_enqueue_str(c, "SENSOR not linked\r\n");
+        }
+        tx_enqueue_str(c, "=== END SENSOR ===\r\n");
     } else if (strcmp(cmd, "cam") == 0) {
         char line[192];
         if (&enuma_cam_diag) {

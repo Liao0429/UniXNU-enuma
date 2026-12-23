@@ -3862,6 +3862,11 @@
         {
           "path": "package/power/EnumaGeniI2c.h",
           "kind": "source"
+        },
+        {
+          "path": "package/sensors/NativeHidInput.cpp",
+          "kind": "source",
+          "sha256": "129d4eaac7fa1f87bce023849cfb2ef4e3f92db8faa557e96a1bc8549e044663"
         }
       ],
       "outputs": [
@@ -4933,6 +4938,34 @@
           "path": ".cache/firmware/qca6390-bt/htnv20.bin",
           "kind": "external",
           "sha256": "7357f445b61276093820c8ec4a53e4988be286bbbc728b3e3527c5f146cfc182"
+        },
+        {
+          "path": "package/sensors/EnumaSlpiBoard.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/EnumaFastRpcCore.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/EnumaQrtrCore.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/EnumaSensorsPack.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/J716fExt4Ro.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/J716fExt4Ro.c",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/EnumaSlpiProbe.cpp",
+          "kind": "source"
         }
       ],
       "outputs": [
