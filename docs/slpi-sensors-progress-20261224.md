@@ -30,3 +30,18 @@ When resuming SLPI FastRPC to bring accel/gyro/ALS online, ALSO wire end-to-end 
 - **`v147`**: `smmu=0xe0000049/0x2a61650c/0x0` — hardcoded `lastBank=73 (0x49)` had `sctlr=0x2a61650c, cbar=0x0`.
 - **`v148`**: scanned ALL banks `9..73` -> `smmu=0xe000004a/0x2a61650c/0x0` (`banks=74`, none ready/free for EL1).
 - **Root cause & exact resume step**: SM8250 `apps_smmu@15000000` banks are HYP-locked / pre-configured by UEFI/ABL. Next step: configure CB9 bypass for SLPI SIDs `0x541..0x543` inside `uefi-enuma` `ArmSmmuDetachLib` (pre-HLOS), NOT from EL1 XNU.
+
+## Update `v153`–`v155` (SMMU Blocker SOLVED via Shared CB8 Bypass)
+- **UEFI Fix (`uefi-enuma@4665585`)**: New bank `CB9` (`v151`/`v152`) fell back to fastboot; **reusing the proven `AudioCb` (CB8, `SCTLR=0xE0` 1:1 bypass)** for `{0x1801, 0x541, 0x542, 0x543}` booted cleanly (`COM4_OPEN=32.1s FLIPS>=4=65.4s`, `CRASH=2`, `AUDIO st=5 amps=8/8`, `AUDIO_MIC rc=0 dmic=2 peak=1 nz=474`, zero regression).
+- **`v153` / `v154` / `v155` Live Telemetry**:
+  ```
+  SENSOR st=10 err=0 rdy=1 frpc=1(4) qrtr=1(17) accel=0,0,0 gyro=0,0,0 als_mlux=0 orient=0 hid=0/0/0 frpc_err=0 att=0/0 smmu=0x0/0x0/0x0 persist=1
+  FRPC_TRACE:
+  [0] h=0 m=0 rc=0 'apps_std'
+  R0 h=0 m=0 rc=0 in=41 out=279
+  [1] h=1 m=19 rc=0 '/sys/devices/soc0/hw_platform'
+  R1 h=1 m=19 rc=0 in=110 out=12
+  R2 h=1 m=4 rc=0 in=24 out=536
+  R3 h=1 m=4 rc=0 in=24 out=536
+  ```
+- **Current exact stop point**: `INIT_ATTACH(PD=2)` succeeds (`0/0`), `adsp_listener_init2` succeeds, `apps_std` open & `fopen_with_env('/sys/devices/soc0/hw_platform')` & 2× `fread(512)` all return `rc=0` (wire format verified byte-for-byte against `Denis0x00-UniXNU-j716f`), after which SLPI stops issuing `apps_std` reverse RPCs and `SUID 'accel'/'gyro'/'ambient_light'/'device_orient'` return `count=0`. Resume by checking SLPI's `hw_platform` / `sns_registry` / `TFTP_RFS` / `Servreg` expectations on `enuma`.

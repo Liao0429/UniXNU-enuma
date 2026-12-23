@@ -1667,8 +1667,24 @@ int vfsRenamePath(void *, const char *oldPath, const char *newPath) {
     return 0;
 }
 
+static char gFrpcTrace[768] = {};
+static uint32_t gFrpcTraceLen = 0u;
+static uint32_t gFrpcTraceCount = 0u;
+
 void vfsLogCall(void *, uint32_t handle, uint32_t method, uint32_t sc,
                 const char *info, uint32_t rc) {
+    if (gFrpcTraceCount < 16u || (rc != 0u && gFrpcTraceCount < 24u)) {
+        const uint32_t rem = (gFrpcTraceLen < sizeof(gFrpcTrace)) ? (static_cast<uint32_t>(sizeof(gFrpcTrace)) - gFrpcTraceLen) : 0u;
+        if (rem > 1u) {
+            const int n = snprintf(gFrpcTrace + gFrpcTraceLen, rem,
+                                   "[%u] h=%u m=%u rc=%u '%s'\r\n",
+                                   gFrpcTraceCount, handle, method, rc, info ? info : "");
+            if (n > 0) {
+                gFrpcTraceLen += (static_cast<uint32_t>(n) < rem) ? static_cast<uint32_t>(n) : (rem - 1u);
+            }
+        }
+        ++gFrpcTraceCount;
+    }
     if (g.frpcReqs < 32u || (rc != 0u && g.frpcReqs < 64u)) {
         IOLog("[enuma slpi] frpc h=%u m=%u sc=0x%08x '%s' -> %u\n",
               handle, method, sc, info ? info : "", rc);
@@ -2682,7 +2698,7 @@ void slpiListenerThread(void *, wait_result_t) {
         const uint32_t rhandle = nextOut0[1];
         const uint32_t rsc     = nextOut0[2];
         const uint32_t rinLen  = nextOut0[3];
-        __atomic_fetch_add(&g.frpcReqs, 1u, __ATOMIC_RELAXED);
+        const uint32_t reqNum = __atomic_fetch_add(&g.frpcReqs, 1u, __ATOMIC_RELAXED);
 
         uint32_t outLen = 0u;
         if (rinLen <= kFrpcInWireCap) {
@@ -2691,6 +2707,17 @@ void slpiListenerThread(void *, wait_result_t) {
                                                  gFrpcOutWire, kFrpcOutWireCap, &outLen);
         } else {
             retRes = ENUMA_FRPC_AEE_ENOMEMORY;
+        }
+        if (reqNum < 16u || (retRes != 0u && gFrpcTraceCount < 28u)) {
+            const uint32_t rem = (gFrpcTraceLen < sizeof(gFrpcTrace)) ? (static_cast<uint32_t>(sizeof(gFrpcTrace)) - gFrpcTraceLen) : 0u;
+            if (rem > 1u) {
+                const int n = snprintf(gFrpcTrace + gFrpcTraceLen, rem,
+                                       "R%u h=%u m=%u rc=%u in=%u out=%u\r\n",
+                                       reqNum, rhandle, (rsc >> 24), retRes, rinLen, outLen);
+                if (n > 0) {
+                    gFrpcTraceLen += (static_cast<uint32_t>(n) < rem) ? static_cast<uint32_t>(n) : (rem - 1u);
+                }
+            }
         }
         retRctx = rctx;
         retOutLen = outLen;
@@ -3369,6 +3396,10 @@ void enuma_sensors_get_telemetry(struct enuma_sensor_telemetry *out) {
     out->smmu_gfsynr0    = g.smmuGfsynr0;
     out->smmu_gfsynr1    = g.smmuGfsynr1;
     out->persist_mounted = gPersistMounted;
+}
+
+const char *enuma_sensors_get_frpc_trace(void) {
+    return gFrpcTrace;
 }
 
 } // extern "C"

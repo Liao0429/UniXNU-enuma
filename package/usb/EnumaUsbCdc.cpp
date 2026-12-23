@@ -66,6 +66,7 @@ extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
+extern "C" const char *enuma_sensors_get_frpc_trace(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_uc_diag[6] __attribute__((weak_import));
 extern "C" uint32_t enuma_appsync_count __attribute__((weak_import));
@@ -2438,6 +2439,13 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      st.smmu_gfsr, st.smmu_gfsynr0, st.smmu_gfsynr1,
                      (int)st.persist_mounted);
             tx_enqueue_str(c, line);
+            if (&enuma_sensors_get_frpc_trace) {
+                const char *tr = enuma_sensors_get_frpc_trace();
+                if (tr && tr[0]) {
+                    tx_enqueue_str(c, "FRPC_TRACE:\r\n");
+                    tx_enqueue_str(c, tr);
+                }
+            }
         } else {
             tx_enqueue_str(c, "SENSOR not linked\r\n");
         }

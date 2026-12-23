@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "3b9bb644a680207912aeb863c93aab9abfae0b4edc3789d3f9514813e98a08f1",
+      "sha256": "08241205461f681ca51217f3eef1db5df107f22138159a034c64624a39d7690c",
       "bytes": 129744
     },
     {
@@ -4369,7 +4369,7 @@
         },
         {
           "path": "../uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd",
-          "sha256": "d30d7177ca3aa0990417fd1daa44f0fd918d5e3d885a198b1926119a9439d75e",
+          "sha256": "6863a7074dc30cb4ee8167eacce88eb4a0c3bf9487e837b88c299ae18bb14eb7",
           "kind": "external"
         },
         {
