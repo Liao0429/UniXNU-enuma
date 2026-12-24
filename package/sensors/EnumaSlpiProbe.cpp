@@ -3127,18 +3127,8 @@ int bootSlpiLocked() {
     }
     g.stage = kStGlinkUp;
 
-    const uint32_t tOpen = nowMs();
-    while (nowMs() - tOpen < 4000u && !g.ipcrtrOpen) {
-        serviceSmp2p();
-        serviceGlink();
-        IOSleep(2u);
-    }
-    if (!g.ipcrtrOpen) {
-        g.lastErr = -110;
-        g.stage = -kStQrtrOpen;
-        return -110;
-    }
-
+    /* Start GLINK polling + FastRPC listener BEFORE waiting on ipcrtrOpen so
+     * INIT_ATTACH(PD=2) beats SNS_REG_INIT's ENOLINK(67) 17.36-min sleep race. */
     if (!g.pollThreadStarted) {
         g.glinkRunning = true;
         thread_t th = THREAD_NULL;
@@ -3147,13 +3137,22 @@ int bootSlpiLocked() {
             g.pollThreadStarted = true;
         }
     }
-
     if (!g.frpcThreadStarted) {
         thread_t th = THREAD_NULL;
         if (kernel_thread_start(slpiListenerThread, nullptr, &th) == KERN_SUCCESS && th) {
             thread_deallocate(th);
             g.frpcThreadStarted = true;
         }
+    }
+
+    const uint32_t tOpen = nowMs();
+    while (nowMs() - tOpen < 4000u && !g.ipcrtrOpen) {
+        IOSleep(2u);
+    }
+    if (!g.ipcrtrOpen) {
+        g.lastErr = -110;
+        g.stage = -kStQrtrOpen;
+        return -110;
     }
 
     uint8_t hbuf[64];

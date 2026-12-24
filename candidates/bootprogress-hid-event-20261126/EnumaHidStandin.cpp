@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Adapted from Orange Pi 5's Evb10HidProbe.cpp and LegacyDisplayProbe.cpp:
 // Copyright (c) 2026, UniXNU contributors; see the r23 host record.
+#include <IOKit/IOCatalogue.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
@@ -14,6 +19,9 @@ extern kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void enuma_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
+extern "C" IOService *native_hid_sensor_allocate(void);
+extern "C" IOService *native_hid_gyro_allocate(void);
+extern "C" IOService *native_hid_orient_allocate(void);
 extern "C" void enuma_touch_start(void);
 extern "C" void enuma_buttons_start(void);
 extern "C" void enuma_gpu_start(void) __attribute__((weak_import));
@@ -120,6 +128,76 @@ static void startStandin(IOService *resource)
     if (!started) {
         if (attached) device->detach(resource);
         OSSafeReleaseNULL(device);
+    } else {
+        /* Register dedicated Built-In SLPI Accelerometer (0xFF00/3) and Gyroscope (0xFF00/9) HID devices. */
+        IOService *sensorDev = native_hid_sensor_allocate();
+        const bool sValid = sensorDev && sensorDev->metaCast("IOHIDDevice") && sensorDev->init();
+        const bool sAtt = sValid && sensorDev->attach(resource);
+        const bool sStarted = sAtt && sensorDev->start(resource);
+        if (!sStarted) {
+            if (sAtt) sensorDev->detach(resource);
+            OSSafeReleaseNULL(sensorDev);
+            printf("enuma HID stand-in: SLPI Accelerometer start failed (v=%u a=%u)\n",
+                   unsigned(sValid), unsigned(sAtt));
+        } else {
+            printf("enuma HID stand-in: SLPI Accelerometer HID published\n");
+        }
+        IOService *gyroDev = native_hid_gyro_allocate();
+        const bool gValid = gyroDev && gyroDev->metaCast("IOHIDDevice") && gyroDev->init();
+        const bool gAtt = gValid && gyroDev->attach(resource);
+        const bool gStarted = gAtt && gyroDev->start(resource);
+        if (!gStarted) {
+            if (gAtt) gyroDev->detach(resource);
+            OSSafeReleaseNULL(gyroDev);
+            printf("enuma HID stand-in: SLPI Gyroscope start failed (v=%u a=%u)\n",
+                   unsigned(gValid), unsigned(gAtt));
+        } else {
+            printf("enuma HID stand-in: SLPI Gyroscope HID published\n");
+        }
+        /* Ensure kernel IOHIDEventDriver binds to Built-In 0x20/0x8A Orientation HID interface. */
+        if (gIOCatalogue) {
+            OSDictionary *pers = OSDictionary::withCapacity(6);
+            OSDictionary *pm = OSDictionary::withCapacity(1);
+            OSString *bid = OSString::withCString("com.apple.iokit.IOHIDFamily");
+            OSString *cls = OSString::withCString("IOHIDEventDriver");
+            OSString *prov = OSString::withCString("IOHIDInterface");
+            OSString *prod = OSString::withCString("enuma SLPI Orientation");
+            OSNumber *score = OSNumber::withNumber(1000000ULL, 32);
+            OSArray *arr = OSArray::withCapacity(1);
+            if (pers && pm && bid && cls && prov && prod && score && arr) {
+                pm->setObject("Product", prod);
+                pers->setObject("CFBundleIdentifier", bid);
+                pers->setObject("IOClass", cls);
+                pers->setObject("IOProviderClass", prov);
+                pers->setObject("IOProbeScore", score);
+                pers->setObject("IOMatchDefer", kOSBooleanTrue);
+                pers->setObject("IOPropertyMatch", pm);
+                arr->setObject(pers);
+                const bool added = gIOCatalogue->addDrivers(arr, false);
+                printf("enuma HID stand-in: Orientation IOHIDEventDriver personality added=%u\n",
+                       unsigned(added));
+            }
+            OSSafeReleaseNULL(arr);
+            OSSafeReleaseNULL(score);
+            OSSafeReleaseNULL(prod);
+            OSSafeReleaseNULL(prov);
+            OSSafeReleaseNULL(cls);
+            OSSafeReleaseNULL(bid);
+            OSSafeReleaseNULL(pm);
+            OSSafeReleaseNULL(pers);
+        }
+        IOService *orientDev = native_hid_orient_allocate();
+        const bool oValid = orientDev && orientDev->metaCast("IOHIDDevice") && orientDev->init();
+        const bool oAtt = oValid && orientDev->attach(resource);
+        const bool oStarted = oAtt && orientDev->start(resource);
+        if (!oStarted) {
+            if (oAtt) orientDev->detach(resource);
+            OSSafeReleaseNULL(orientDev);
+            printf("enuma HID stand-in: SLPI Orientation start failed (v=%u a=%u)\n",
+                   unsigned(oValid), unsigned(oAtt));
+        } else {
+            printf("enuma HID stand-in: SLPI Orientation HID published\n");
+        }
     }
     // On success retain the allocation for this boot, as on Orange Pi 5.
 }

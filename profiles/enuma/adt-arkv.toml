@@ -16,6 +16,9 @@ artwork-display-gamut = "sRGB"
 [adt.product.u32]
 udid-version = 2
 thin-bezel = 1
+accelerometer = 1
+gyroscope = 1
+ambient-light-sensor = 1
 
 [adt.product.camera.u32]
 flash = 1
