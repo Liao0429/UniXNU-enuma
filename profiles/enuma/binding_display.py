@@ -551,7 +551,7 @@ def transform_display_sources(native_src, enuma_src):
         "        bool hasUbwc=false;\n"
         "        if(hitIdx>=0 && dpuUbwc && directSlots[hitIdx].anchorPhysical) {\n"
         "            hasUbwc=enumaUbwcRetain(directSlots[hitIdx].anchorPhysical,&compMem,&ubwcTotal,&ubwcOff,&ubwcPitch,&ubwcFpitch);\n"
-        "            if(directSlots[hitIdx].ubwcActive==hasUbwc && directSlots[hitIdx].compMemory==compMem) {\n"
+        "            if(directSlots[hitIdx].ubwcActive==hasUbwc && directSlots[hitIdx].compMemory==compMem && directSlots[hitIdx].ubwcPixelOffset==ubwcOff && directSlots[hitIdx].ubwcPixelPitch==ubwcPitch && directSlots[hitIdx].ubwcFlagPitch==ubwcFpitch && directSlots[hitIdx].ubwcTotalBytes==ubwcTotal) {\n"
         "                if(compMem){compMem->complete();compMem->release();}\n"
         "                directSlots[hitIdx].used=directClock;return hitIdx;\n"
         "            }\n"
