@@ -2189,7 +2189,7 @@ static OSStatus Enuma_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver,
     UInt64 anchor = 0;
     UInt64 seed = 1;
     Float64 ticksPerFrame = 0.0;
-    if (ctrl && ctrl->state != 0u) {
+    if (ctrl && ctrl->out_anchor_host != 0u) {
         uint32_t seq;
         do {
             seq = ctrl->out_seq;

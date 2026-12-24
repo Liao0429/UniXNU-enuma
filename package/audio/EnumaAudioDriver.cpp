@@ -1658,7 +1658,6 @@ void EnumaAudioDriver::runPacingLoop()
     if (!m_ctrl || !m_ring) {
         return;
     }
-    const uint64_t ticks_per_frame_q32 = m_ctrl->ticks_per_frame_q32;
     auto frames_since = [](uint64_t now_t, uint64_t anchor_t) -> uint64_t {
         if (now_t <= anchor_t) return 0u;
         uint64_t ns = 0u;
@@ -1710,9 +1709,23 @@ void EnumaAudioDriver::runPacingLoop()
         m_paceNextFrame = take + ENUMA_AUDIO_PERIOD_FRAMES;
         m_ctrl->out_frames = m_paceNextFrame;
 
-        const uint64_t rel_ticks = static_cast<uint64_t>(
-            (static_cast<unsigned __int128>(m_paceNextFrame) * ticks_per_frame_q32) >> 32);
-        const uint64_t deadline = anchor + rel_ticks;
+        // Hardware-clock pacing via Q6ASM WRITE_DONE_V2 (J716f/Pdx203 pattern):
+        // keep 4 periods (~40 ms) in flight inside the 16-slot DMA ring so DSP clock
+        // drives tempo with zero timer-burst fast playback or silent frame drops.
+        uint32_t wait_ms = 0u;
+        while (!m_pacingStop && wait_ms < 50u) {
+            IOLockLock(m_lock);
+            drainGlinkResponses(8u);
+            const uint64_t in_flight = (m_lpass.frames_submitted >= m_lpass.frames_completed)
+                ? (m_lpass.frames_submitted - m_lpass.frames_completed)
+                : 0u;
+            IOLockUnlock(m_lock);
+            if (in_flight < 4u) {
+                break;
+            }
+            IOSleep(1u);
+            ++wait_ms;
+        }
         const uint64_t now = mach_absolute_time();
         if (m_ioActiveCount == 0u && m_ampIdleDeadline != 0u && now >= m_ampIdleDeadline) {
             IOLockLock(m_lock);
@@ -1733,16 +1746,8 @@ void EnumaAudioDriver::runPacingLoop()
             }
             IOLockUnlock(m_lock);
         }
-        if (now < deadline) {
-            clock_delay_until(deadline);
-        } else {
+        if (wait_ms >= 50u) {
             m_ctrl->out_late = m_ctrl->out_late + 1u;
-            // Prevent bursting back-to-back periods after a late wake (plays fast).
-            const uint64_t cur_frame = frames_since(now, anchor);
-            if (cur_frame > m_paceNextFrame + ENUMA_AUDIO_PERIOD_FRAMES) {
-                m_paceNextFrame = (cur_frame / ENUMA_AUDIO_PERIOD_FRAMES) * ENUMA_AUDIO_PERIOD_FRAMES;
-                m_ctrl->out_frames = m_paceNextFrame;
-            }
         }
     }
 
@@ -2185,7 +2190,7 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
         const uint16_t activeCh = (m_lpass.active_channels >= 2u) ? m_lpass.active_channels
                                                                   : ENUMA_AUDIO_CHANNELS;
         const uint32_t numPeriods = m_lpass.pcm_dma_size / kPcmPeriodBytes;
-        const uint32_t maxInFlight = (numPeriods > 4u) ? 4u : ((numPeriods > 0u) ? numPeriods : 1u);
+        const uint32_t maxInFlight = (numPeriods > 0u) ? numPeriods : 1u;
 
         uint32_t offset = 0u;
         while (offset < frames) {

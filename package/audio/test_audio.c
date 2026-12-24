@@ -2316,10 +2316,10 @@ static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
 {
     // 1. Perceptual 17-point volume curve: endpoints, monotonicity, round-trip, NaN/clamp safety
     assert(enuma_volume_to_db(0.0f) == -72.0f);
-    assert(enuma_volume_to_db(0.5f) == -20.0f);
+    assert(enuma_volume_to_db(0.5f) == -13.0f);
     assert(enuma_volume_to_db(1.0f) == 0.0f);
     assert(enuma_volume_to_scalar(-72.0f) == 0.0f);
-    assert(enuma_volume_to_scalar(-20.0f) == 0.5f);
+    assert(enuma_volume_to_scalar(-13.0f) == 0.5f);
     assert(enuma_volume_to_scalar(0.0f) == 1.0f);
 
     const float nan_f = test_bits_to_f32(0x7FC00000u);
