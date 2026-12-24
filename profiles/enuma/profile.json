@@ -187,7 +187,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "6001f56e45f4bb2ff44f532c56a26e84611b56c1c62c3a5701edeb96a9e8041b",
+          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
           "kind": "patched-source"
         },
         {
@@ -2567,7 +2567,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "6001f56e45f4bb2ff44f532c56a26e84611b56c1c62c3a5701edeb96a9e8041b",
+          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
           "kind": "patched-source"
         },
         {
@@ -2946,7 +2946,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "6001f56e45f4bb2ff44f532c56a26e84611b56c1c62c3a5701edeb96a9e8041b",
+          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
           "kind": "patched-source"
         },
         {
