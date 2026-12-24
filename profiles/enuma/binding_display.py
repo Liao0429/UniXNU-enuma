@@ -725,6 +725,18 @@ def transform_display_sources(native_src, enuma_src):
     )
     native_disp = one(
         native_disp,
+        "        const OriginalLegacySwapRequest *request=pendingSwapRequest();\n"
+        "        if(!request || !isValidated(request)){stat(4);return;}\n",
+        "        const OriginalLegacySwapRequest *request=pendingSwapRequest();\n"
+        "        if(!request){stat(4);return;}\n"
+        "        // gts7xlwifi head-drop: retire unvalidated head swap unshown so rejected frames never stall the queue.\n"
+        "        if(!isValidated(request)) {\n"
+        "            if(retireSwap(request,true,0)){rekick=true;}\n"
+        "            stat(4);return;\n"
+        "        }\n",
+    )
+    native_disp = one(
+        native_disp,
         "    void free() override {stopVsync();",
         "    void free() override {enuma_live_close();stopVsync();",
     )

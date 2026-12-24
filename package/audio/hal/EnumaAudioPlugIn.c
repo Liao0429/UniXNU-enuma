@@ -2297,22 +2297,22 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         uint64_t t = (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime;
         for (UInt32 i = 0u; i < inIOBufferFrameSize; ++i, ++t) {
             int16_t *dst = ring + 2u * (t & (ENUMA_AUDIO_RING_FRAMES - 1u));
-            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 26000.0f);
-            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 26000.0f);
-            /* Smooth soft-knee compression above +/-22528 (-3.3 dBFS) for Q14 biquad headroom & high SNR. */
-            if (sl > 22528) {
-                int32_t ov = sl - 22528;
-                sl = 22528 + (ov * 10239) / (ov + 10239);
-            } else if (sl < -22528) {
-                int32_t ov = -22528 - sl;
-                sl = -22528 - (ov * 10240) / (ov + 10240);
+            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 16384.0f);
+            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 16384.0f);
+            /* Smooth soft-knee compression above +/-20480 (-4.1 dBFS) for Q14 biquad headroom. */
+            if (sl > 20480) {
+                int32_t ov = sl - 20480;
+                sl = 20480 + (ov * 12287) / (ov + 12287);
+            } else if (sl < -20480) {
+                int32_t ov = -20480 - sl;
+                sl = -20480 - (ov * 12288) / (ov + 12288);
             }
-            if (sr > 22528) {
-                int32_t ov = sr - 22528;
-                sr = 22528 + (ov * 10239) / (ov + 10239);
-            } else if (sr < -22528) {
-                int32_t ov = -22528 - sr;
-                sr = -22528 - (ov * 10240) / (ov + 10240);
+            if (sr > 20480) {
+                int32_t ov = sr - 20480;
+                sr = 20480 + (ov * 12287) / (ov + 12287);
+            } else if (sr < -20480) {
+                int32_t ov = -20480 - sr;
+                sr = -20480 - (ov * 12288) / (ov + 12288);
             }
             dst[0] = (int16_t)sl;
             dst[1] = (int16_t)sr;
