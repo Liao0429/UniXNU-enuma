@@ -1,0 +1,17 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -36492,7 +36492,13 @@
+ - (BOOL)supportsTextureSwizzle { return YES; }
+ - (BOOL)supportsSRGBwrites { return YES; }
+ - (BOOL)supportsBGR10A2 { return YES; }
+-- (BOOL)supportsExtendedXR10Formats { return nm_v2_state_chip_id(nm_v2_state(self)) == NM_ADRENO650_CHIP_ID ? NO : YES; }
++- (BOOL)supportsExtendedXR10Formats {
++    if (nm_v2_state_chip_id(nm_v2_state(self)) == NM_ADRENO650_CHIP_ID) {
++        const char *pn = getprogname();
++        return (pn && strstr(pn, "AegirPoster") != NULL) ? YES : NO;
++    }
++    return YES;
++}
+ - (BOOL)supportsExtendedYUVFormats { return YES; }
+ - (BOOL)supportsNonUniformThreadgroupSize { return YES; }
+ - (BOOL)supportsBaseVertexInstanceDrawing { return YES; }
