@@ -41,6 +41,8 @@ extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_bl_hist[8][4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_bl_hist_cnt __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_touch_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t native_touch_hid_reports __attribute__((weak_import));
@@ -1165,6 +1167,19 @@ static void emit_dpu_probe(UsbCdcContext *c)
                  enuma_bl_wake_diag[0], enuma_bl_wake_diag[1],
                  enuma_bl_wake_diag[2], enuma_bl_wake_diag[3]);
         tx_enqueue_str(c, line);
+    }
+    if (&enuma_bl_hist && &enuma_bl_hist_cnt) {
+        const uint32_t cnt = enuma_bl_hist_cnt;
+        const uint32_t start = (cnt > 8u) ? (cnt - 8u) : 0u;
+        snprintf(line, sizeof(line), "BL_HIST n=%u\r\n", cnt);
+        tx_enqueue_str(c, line);
+        for (uint32_t k = start; k < cnt; ++k) {
+            const uint32_t i = k & 7u;
+            snprintf(line, sizeof(line), "  [%u] t=%ums k=%u raw=%u goal=%u\r\n",
+                     k, enuma_bl_hist[i][0], enuma_bl_hist[i][1],
+                     enuma_bl_hist[i][2], enuma_bl_hist[i][3]);
+            tx_enqueue_str(c, line);
+        }
     }
     if (&enuma_btn_diag) {
         snprintf(line, sizeof(line),

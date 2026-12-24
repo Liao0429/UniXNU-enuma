@@ -1526,7 +1526,7 @@
         {
           "path": "profiles/enuma/kern-memorystatus-object.py",
           "kind": "source",
-          "sha256": "31fd78728d3bc5609b7dc061591b068dd13c450ff1d6e0a38e3189cf6d63df7d"
+          "sha256": "9c020f8005f0e978385e9a2efbf8cf1f7629ba3d32d9931b9b025888354c37e2"
         },
         {
           "path": "profiles/enuma/kdebug-object.py",
@@ -4183,7 +4183,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "47a4c90e2db1bf6094b28d12b4fe803c2a74f7a77a1bf058b1c1d55a079b7745"
+          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4285,7 +4285,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "47a4c90e2db1bf6094b28d12b4fe803c2a74f7a77a1bf058b1c1d55a079b7745"
+          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
         }
       ],
       "outputs": [
@@ -4312,7 +4312,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "47a4c90e2db1bf6094b28d12b4fe803c2a74f7a77a1bf058b1c1d55a079b7745"
+          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",

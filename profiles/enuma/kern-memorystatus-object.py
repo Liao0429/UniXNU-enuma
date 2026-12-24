@@ -39,7 +39,7 @@ def stage(text):
         " * floor positive per-process memlimits to avoid iconservicesagent/daemon\n"
         " * jetsam crash-loops (REASON_JETSAM_PERPROCESSLIMIT). Override via jetsam-min-mb=<MB>.\n"
         " */\n"
-        "static int32_t memorystatus_min_memlimit_mb = 128;\n\n"
+        "static int32_t memorystatus_min_memlimit_mb = 256;\n\n"
         "__private_extern__ void\nmemorystatus_init(void)\n{\n",
     )
     text = replace_once(

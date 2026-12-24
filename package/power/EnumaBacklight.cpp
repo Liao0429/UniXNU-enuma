@@ -47,6 +47,9 @@ extern "C" {
 extern "C" volatile uint32_t enuma_bl_diag[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
 // [0]=wake_cnt, [1]=last_uptime_ms, [2]=last_goal, [3]=last_ms
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] = {0u, 0u, 0u, 0u};
+// 8-entry history ring: [idx] = {uptime_ms, kind (1=init_hw,2=nits,3=brt,4=ctrl,5=setPower), raw, goal}
+extern "C" volatile uint32_t enuma_bl_hist[8][4] = {};
+extern "C" volatile uint32_t enuma_bl_hist_cnt = 0u;
 extern "C" void native_legacy_blank_display(void) __attribute__((weak_import));
 extern "C" void sheng_display_standby_notify(bool standby) __attribute__((weak_import));
 
@@ -55,6 +58,15 @@ static uint32_t bl_uptime_ms()
     uint64_t ns = 0ULL;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     return static_cast<uint32_t>(ns / NSEC_PER_MSEC);
+}
+
+static inline void bl_hist_record(uint32_t kind, uint32_t raw, uint32_t goal)
+{
+    const uint32_t idx = __atomic_fetch_add(&enuma_bl_hist_cnt, 1u, __ATOMIC_RELAXED) & 7u;
+    enuma_bl_hist[idx][0] = bl_uptime_ms();
+    enuma_bl_hist[idx][1] = kind;
+    enuma_bl_hist[idx][2] = raw;
+    enuma_bl_hist[idx][3] = goal;
 }
 
 class EnumaBacklight;
@@ -118,6 +130,8 @@ private:
     volatile uint32_t m_stopWorker = 0u;
     uint32_t m_hwLevel = ENUMA_BL_INIT_LEVEL;
     volatile uint32_t m_lastNonZeroLevel = ENUMA_BL_INIT_LEVEL;
+    uint32_t m_bootKeepLevel = 0u;
+    uint32_t m_bootKeepMs = 0u;
     uint32_t m_publishedLevel = 0xFFFFFFFFu;
     uint8_t  m_blEnReg = 0x7Fu;
     uint32_t m_fadeFrom = ENUMA_BL_INIT_LEVEL;
@@ -340,6 +354,7 @@ bool EnumaBacklight::initHardware()
     if (enuma_geni_i2c_reg_read(&m_i2c, KTZ8866_I2C_ADDR, KTZ8866_REG_BL_LSB, &lsb, 1u) == 0 &&
         enuma_geni_i2c_reg_read(&m_i2c, KTZ8866_I2C_ADDR, KTZ8866_REG_BL_MSB, &msb, 1u) == 0) {
         uint32_t cur = (static_cast<uint32_t>(msb) << 3) | (lsb & 0x07u);
+        bl_hist_record(1u, cur, (cur > 0u && cur <= ENUMA_BL_MAX_LEVEL) ? cur : m_hwLevel);
         if (cur > 0u && cur <= ENUMA_BL_MAX_LEVEL) {
             m_hwLevel = cur;
             m_lastNonZeroLevel = cur;
@@ -506,6 +521,7 @@ void EnumaBacklight::setPower(bool on, uint32_t milliseconds)
     }
     const uint64_t req = (1ULL << 63) | (static_cast<uint64_t>(goal) << 16) |
                          static_cast<uint64_t>(milliseconds);
+    bl_hist_record(5u, on ? 1u : 0u, goal);
     __atomic_store_n(&m_request, req, __ATOMIC_RELEASE);
 }
 
@@ -536,12 +552,15 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
     if (!brtObj) {
         if (OSNumber *nits = OSDynamicCast(OSNumber, src->getObject("brightness-nits"))) {
             const int32_t rawNits = static_cast<int32_t>(nits->unsigned32BitValue());
-            if (rawNits <= 0) {
-                // 21H461 CoreBrightness emits a dummy brightness-nits=0 sidecar write ~3 ms after
-                // remembered brightness; ignoring it prevents a spurious panel_off=1 standby entry.
+            if (rawNits <= 0 ||
+                (rawNits <= static_cast<int32_t>(ENUMA_BL_MIN_NITS << 16) && m_hwLevel > 100u)) {
+                // 21H461 CoreBrightness emits dummy brightness-nits=0 and min-nits (2.0 nits = 131072)
+                // sidecar writes during boot/wake; ignoring them prevents dropping to lvl=10.
+                bl_hist_record(2u, static_cast<uint32_t>(rawNits), m_hwLevel);
                 return kIOReturnSuccess;
             }
             const uint32_t goal = levelForNits(rawNits);
+            bl_hist_record(2u, static_cast<uint32_t>(rawNits), goal);
             recordWakeDiag(goal, 0u);
             __atomic_store_n(&enuma_bl_diag[5], goal, __ATOMIC_RELAXED);
             __atomic_store_n(&enuma_bl_diag[6], 0u, __ATOMIC_RELAXED);
@@ -570,7 +589,19 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
             : (static_cast<uint32_t>(requested) > ENUMA_BL_MAX_LEVEL
                    ? ENUMA_BL_MAX_LEVEL
                    : static_cast<uint32_t>(requested));
+        const uint32_t now = bl_uptime_ms();
+        if (goal >= 200u) {
+            m_bootKeepLevel = goal;
+            m_bootKeepMs = now;
+        } else if (goal > 0u && goal <= 100u && m_bootKeepLevel >= 200u &&
+                   (now - m_bootKeepMs) < 3000u) {
+            // CoreBrightness sends a transient low brightness (e.g. 52) ~175 ms after backboardd
+            // restores the remembered boot brightness (e.g. 1010); keep the remembered level.
+            bl_hist_record(3u, static_cast<uint32_t>(requested), m_bootKeepLevel);
+            return kIOReturnSuccess;
+        }
         recordWakeDiag(goal, static_cast<uint32_t>(milliseconds));
+        bl_hist_record(3u, static_cast<uint32_t>(requested), goal);
         __atomic_store_n(&enuma_bl_diag[5], goal, __ATOMIC_RELAXED);
         __atomic_store_n(&enuma_bl_diag[6], static_cast<uint32_t>(milliseconds), __ATOMIC_RELAXED);
         scheduleLevel(goal, static_cast<uint32_t>(milliseconds));
@@ -598,6 +629,7 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
             }
             __atomic_fetch_add(&enuma_bl_diag[7], 1u, __ATOMIC_RELAXED);
             __atomic_store_n(&enuma_bl_diag[6], static_cast<uint32_t>(milliseconds), __ATOMIC_RELAXED);
+            bl_hist_record(4u, ctrlOn ? 1u : 0u, static_cast<uint32_t>(milliseconds));
             printf("enuma backlight: backlight-control=%d\n", ctrlOn ? 1 : 0);
             setPower(ctrlOn, static_cast<uint32_t>(milliseconds));
         }

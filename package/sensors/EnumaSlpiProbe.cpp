@@ -3303,7 +3303,22 @@ void sensorBootThread(void *, wait_result_t) {
     ensureLocks();
     if (!g.opLock) return;
     IOLockLock(g.opLock);
-    const int rc = runAutoBringupLocked();
+    int rc = runAutoBringupLocked();
+    if (rc == -2) {
+        for (unsigned retry = 0u; retry < 4u && rc == -2; ++retry) {
+            IOLockUnlock(g.opLock);
+            IOSleep(5000u);
+            IOLockLock(g.opLock);
+            if (g.sensors[0].found) {
+                rc = startStreamLocked();
+                break;
+            }
+            if (querySuidsLocked() == 0 && g.sensors[0].found) {
+                rc = startStreamLocked();
+                break;
+            }
+        }
+    }
     if (rc != 0) {
         IOLog("[enuma slpi] bring-up exited cleanly with rc=%d stg=%d\n", rc, g.stage);
     }
