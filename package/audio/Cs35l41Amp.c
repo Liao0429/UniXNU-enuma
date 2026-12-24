@@ -730,61 +730,13 @@ int cs35l41_array_set_power(struct cs35l41_amp amps[ENUMA_CS35L41_COUNT], int en
         return CS35L41_OK;
     }
 
-    /* Two-stage parallel power-up across all 8 CS35L41 amps:
-     * Stage 1: write BST_EN|AMP_EN, pup_patch, and GLOBAL_EN=1 to every amp not yet up.
-     * Stage 2: poll PUP_DONE across all pending amps together (1x chip latency vs 8x). */
-    uint32_t pending = 0u;
+    /* Sequential power-up across all 8 CS35L41 amps to avoid simultaneous
+     * 8x boost/Class-D calibration inrush on VBAT (fixed 8.0V boost, VPBR off). */
     for (unsigned i = 0; i < ENUMA_CS35L41_COUNT; ++i) {
-        struct cs35l41_amp *amp = &amps[i];
-        int rc = validate_amp(amp);
-        if (rc != CS35L41_OK || !amp->probed) return CS35L41_ERR_PARAM;
-
-        uint32_t cur_pwr1 = 0u;
-        rc = cs35l41_reg_read32(amp, CS35L41_REG_PWR_CTRL1, &cur_pwr1);
+        int rc = cs35l41_set_power(&amps[i], 1);
         if (rc != CS35L41_OK) return rc;
-        if ((cur_pwr1 & CS35L41_GLOBAL_EN_MASK) != 0u) {
-            amp->powered = 1u;
-            continue;
-        }
-
-        rc = cs35l41_reg_update_bits(amp, CS35L41_REG_PWR_CTRL2,
-                                     CS35L41_BST_EN_MASK | CS35L41_AMP_EN_MASK,
-                                     CS35L41_BST_EN_ENABLE | CS35L41_AMP_EN_MASK);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_write32(amp, CS35L41_REG_TEST_KEY_CTL, 0x00000055u);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_write32(amp, CS35L41_REG_TEST_KEY_CTL, 0x000000AAu);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_write32(amp, CS35L41_REG_PUP_PATCH, 0x002F1AA0u);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_write32(amp, CS35L41_REG_TEST_KEY_CTL, 0x000000CCu);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_write32(amp, CS35L41_REG_TEST_KEY_CTL, 0x00000033u);
-        if (rc != CS35L41_OK) return rc;
-        rc = cs35l41_reg_update_bits(amp, CS35L41_REG_PWR_CTRL1,
-                                     CS35L41_GLOBAL_EN_MASK, CS35L41_GLOBAL_EN_MASK);
-        if (rc != CS35L41_OK) return rc;
-        pending |= (1u << i);
     }
-
-    for (unsigned poll = 0u; poll < 50u && pending != 0u; ++poll) {
-        for (unsigned i = 0; i < ENUMA_CS35L41_COUNT; ++i) {
-            if ((pending & (1u << i)) == 0u) continue;
-            struct cs35l41_amp *amp = &amps[i];
-            uint32_t st1 = 0u;
-            int rc = cs35l41_reg_read32(amp, CS35L41_REG_IRQ1_STATUS1, &st1);
-            if (rc != CS35L41_OK) return rc;
-            if ((st1 & CS35L41_IRQ1_PUP_DONE) != 0u) {
-                (void)cs35l41_reg_write32(amp, CS35L41_REG_IRQ1_STATUS1, CS35L41_IRQ1_PUP_DONE);
-                amp->powered = 1u;
-                pending &= ~(1u << i);
-            }
-        }
-        if (pending != 0u && amps[0].bus && amps[0].bus->delay_us) {
-            amps[0].bus->delay_us(amps[0].bus->ctx, 1000u);
-        }
-    }
-    return (pending == 0u) ? CS35L41_OK : CS35L41_ERR_TIMEOUT;
+    return CS35L41_OK;
 }
 
 unsigned cs35l41_array_otp_summary(const struct cs35l41_amp amps[ENUMA_CS35L41_COUNT],

@@ -443,6 +443,12 @@ void on_link_lost(int reason) {
 
 void on_link_update(const nw_wifi_status *status) {
     if (!gPower || gLinkSuppressed || status->state != NW_STA_UP || status->signal_dbm >= 0) return;
+    if (gIf) {
+        const uint64_t rate_bps = status->tx_rate_100kbps > 0u
+            ? static_cast<uint64_t>(status->tx_rate_100kbps) * 100000ULL
+            : (status->freq_mhz >= 5000u ? 1000000000ULL : 150000000ULL);
+        ifnet_set_baudrate(gIf, rate_bps);
+    }
     post_link_rssi(*status);
 }
 
@@ -878,7 +884,8 @@ int apple80211(bool set, apple80211req &rq) {
                 sLastScanCheckRx = curRx;
                 const uint64_t lastIo = (&enuma_wifi_last_io_ns != nullptr)
                     ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0u;
-                const uint64_t nowNs = now * 1000000ULL;
+                uint64_t nowNs = 0u;
+                absolutetime_to_nanoseconds(mach_absolute_time(), &nowNs);
                 const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 2000000000ULL : true);
                 if (link == ShengWifiLinkUp && !wantSsid && fresh && ioRecent && rxDelta >= 4u) {
                     if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);

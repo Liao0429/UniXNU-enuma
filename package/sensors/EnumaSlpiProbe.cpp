@@ -2467,12 +2467,12 @@ void pumpHidDeliver() {
                 sendAccel = true;
             }
         }
-        if (sendAccel || orientCmd != 0xFFu) {
+        if (sendAccel || (!ofn && orientCmd != 0xFFu)) {
             sfn(sctx,
                 sendAccel ? ax : 0x7FFFFFFF,
                 sendAccel ? ay : 0,
                 sendAccel ? az : 0,
-                orientCmd);
+                ofn ? 0xFFu : orientCmd);
             if (sendAccel) ++addAccel;
             if (!ofn && orientCmd != 0xFFu) ++addOrient;
         }

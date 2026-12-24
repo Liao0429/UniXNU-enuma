@@ -8,6 +8,17 @@
      NSMutableArray<NMV2PendingEventOp *> *_pendingEventWaits;
      NSMutableArray<NMV2PendingEventOp *> *_pendingEventSignals;
      NSMutableArray<NMV2CmdSegment *> *_segments;
+@@ -15844,7 +15845,8 @@
+         if (_rootRes.token_id != 0 && _rootRes.token_id != _res.token_id) {
+             nm_v2_resource_destroy(dev, _rootRes.token_id, _rootRes.token_generation,
+                                    _rootRes.token_kind, _rootRes.token_flags);
+         }
+-        if (_retiredWsLinearRes.token_id != 0 && _retiredWsLinearRes.token_id != _res.token_id) {
++        if (_retiredWsLinearRes.token_id != 0 && _retiredWsLinearRes.token_id != _res.token_id &&
++            (!_retiredWsLinearRoot || _retiredWsLinearRes.token_id != _retiredWsLinearRoot->_res.token_id)) {
+             nm_v2_resource_destroy(dev, _retiredWsLinearRes.token_id, _retiredWsLinearRes.token_generation,
+                                    _retiredWsLinearRes.token_kind, _retiredWsLinearRes.token_flags);
+             _retiredWsLinearRes = {};
 @@ -21935,6 +21936,76 @@
  - (void)_commitBuffer:(NMV2CommandBuffer *)cb preferInline:(BOOL)preferInline {
      if (!cb) return;
@@ -52,8 +63,17 @@
 +                                                                            outAliasConflict:nullptr];
 +                            if (ancRoot && ancRoot->_res.token_id != 0ULL &&
 +                                ancRoot->_res.token_id != snapBase->_res.token_id) {
-+                                snapBase->_retiredWsLinearRoot = ancRoot;
-+                                snapBase->_retiredWsLinearRes = ancRoot->_res;
++                                NmV2ResourceInfo ancView{};
++                                if (nm_v2_resource_create_view_with_layout(
++                                        dSt->_dev, ancRoot->_res.token_id, ancRoot->_res.token_generation,
++                                        ancRoot->_res.token_kind, ancRoot->_res.token_flags,
++                                        NM_RES_EXTERNAL_IOSURFACE, NM_LAYOUT_LINEAR,
++                                        0ULL, ancRoot->_res.size_bytes, aFmt, aw, ah, abpr, &ancView) == NM_V2_OK) {
++                                    snapBase->_retiredWsLinearRoot = ancRoot;
++                                    snapBase->_retiredWsLinearRes = ancView;
++                                } else {
++                                    [dSt _releaseIoSurfaceRoot:ancRoot];
++                                }
 +                            }
 +                        }
 +                    }

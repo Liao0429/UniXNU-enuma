@@ -1697,7 +1697,23 @@ void EnumaAudioDriver::runPacingLoop()
         const uint64_t deadline = anchor + rel_ticks;
         const uint64_t now = mach_absolute_time();
         if (m_ioActiveCount == 0u && m_ampIdleDeadline != 0u && now >= m_ampIdleDeadline) {
-            break;
+            IOLockLock(m_lock);
+            if (m_ioActiveCount == 0u && m_ampIdleDeadline != 0u && now >= m_ampIdleDeadline) {
+                if (m_ampsPowered) {
+                    m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
+                    m_wfLpfL = m_wfLpfR = 0;
+                    (void)cs35l41_array_set_mute(m_amps, 1);
+                    (void)cs35l41_array_set_power(m_amps, 0);
+                    m_ampsPowered = false;
+                    m_ampIdleDeadline = 0u;
+                    enuma_audio_otp_diag[2] = 0u;
+                }
+                m_ctrl->state = 0u;
+                m_pacingRunning = false;
+                IOLockUnlock(m_lock);
+                return;
+            }
+            IOLockUnlock(m_lock);
         }
         if (now < deadline) {
             clock_delay_until(deadline);
