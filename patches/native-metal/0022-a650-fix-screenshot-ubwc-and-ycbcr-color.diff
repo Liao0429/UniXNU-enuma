@@ -1,0 +1,19 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -38550,7 +38550,7 @@
+             //   so cached swapchain NMV2Textures hot-promote cleanly on Frame 2 while capture
+             //   targets remain 100% linear and CPU-readable.
+-            BOOL wsDpuConfirmed = nativeSize && (!isWs || (fitsInPlace && surfFourCC == 0x26424741u));
++            BOOL wsDpuConfirmed = nativeSize && isWs && fitsInPlace && surfFourCC == 0x26424741u;
+             if (!nativeSize && !root && !wantUbwc4 && producerEligible && !isWs && ubwcMode==2) {
+                 // A scaled drawable can be smaller than its presentation
+                 // rectangle. Wait for an actual present and a positive
+--- a/cpp/pm4-a650/src/descriptors_a740.cpp
++++ b/cpp/pm4-a650/src/descriptors_a740.cpp
+@@ -327,6 +327,7 @@
+         case NM_FMT_YCBCR_420V:
+         case NM_FMT_YCBCR_420F:
+             hw_fmt = FMT6_R8_G8B8_2PLANE_420_UNORM;
++            swap = WXYZ;
+             is_ycbcr_2plane = true;
+             return true;

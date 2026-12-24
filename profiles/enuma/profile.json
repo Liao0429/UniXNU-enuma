@@ -15,7 +15,7 @@
     {
       "path": "candidates/shengufs-r64-source-20261129/Source/native/NativeUfs.cpp",
       "sha256": "186a2cceac49fe30af1e6d6fcecf0357ad185d902147348803584a8adc8e88c5",
-      "bytes": 141789
+      "bytes": 142757
     },
     {
       "path": "../../UniXNU/kits/VerifiedRoot/include/verified_root.h",
@@ -85,17 +85,17 @@
     {
       "path": "package/gpu/EnumaGpuStage1.cpp",
       "sha256": "c8ba3ae26da3b98a676e9260bcfffcfe85d456cda99eb53a16f5f2dd081f1718",
-      "bytes": 108056
+      "bytes": 109757
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "08241205461f681ca51217f3eef1db5df107f22138159a034c64624a39d7690c",
-      "bytes": 129744
+      "sha256": "4452d146c56cfaf38691b28d271da19e65426d3ba81c972943eca45a90c07c3d",
+      "bytes": 140467
     },
     {
       "path": "package/usb/EnumaLastHangCore.h",
       "sha256": "2f4ead71e1b08fcaf412a417008848096e264ad89dcc3cff134b6ad58eb9382c",
-      "bytes": 5294
+      "bytes": 5548
     }
   ],
   "toolchain": "unixnu-linux LLVM 24; see individually pinned inputs",
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "c1379daff69e1ae7d05d2efbda9ab2bbdb9b43405a1d228916e3d0318d4143de"
+          "sha256": "0161f6f6bbac78ca6b2027f571a188afe4a1087712d10ff9651d8bca654d7eab"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4736,7 +4736,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "65de0071b3a1378961bf0eb3db1f627d05985ea98262b985da69e94cc1db8e38"
+          "sha256": "bbb3980fcef2650570ba6d9126cac568092fb1d3a57bf3399585aa2f1d22d38b"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

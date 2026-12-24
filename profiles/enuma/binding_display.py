@@ -150,6 +150,7 @@ def transform_display_sources(native_src, enuma_src):
         'volatile uint32_t enuma_vsync_idle_diag[4] = {120u, 0u, 0u, 0u};\n'
         'static uint32_t gEnumaIdleTickToggle = 0;\n'
         'static uint32_t gEnumaVsyncIdleDiv = 1u;\n'
+        'void enuma_dpu_set_slot_ubwc(uint32_t iova, uint32_t active, uint32_t pixel_offset, uint32_t pixel_pitch, uint32_t flag_pitch, uint32_t total_bytes) __attribute__((weak_import));\n'
         'volatile uint32_t enuma_dpu_ubwc_diag[8] = {}; // [0]ready [1]decVer [2]ubwcFlips [3]uerrEvents [4]lastErr [5]mdss144 [6]ctrl2 [7]pred\n'
         'bool native_adreno_dpu_ubwc_ready(void) { return __atomic_load_n(&gEnumaDpuUbwcReady, __ATOMIC_ACQUIRE); }\n'
         'bool native_adreno_is_dpu_scanout_surface(uint64_t pa) {\n'
@@ -404,6 +405,10 @@ def transform_display_sources(native_src, enuma_src):
         "        const bool isUbwc=(slot!=nullptr) && slot->ubwcActive && dpuUbwc && (iova!=kBootIova);\n"
         "        const bool doScale=(iova!=kBootIova) && dpuScale && cw && ch && !(cw&1u) && (cw!=dpuPanelW || ch!=dpuPanelH);\n"
         "        const bool ubwcChanged=(isUbwc!=programmedUbwc);\n"
+        "        if(&enuma_dpu_set_slot_ubwc!=nullptr) {\n"
+        "            if(isUbwc && slot)enuma_dpu_set_slot_ubwc(iova,1u,slot->ubwcPixelOffset,slot->ubwcPixelPitch,slot->ubwcFlagPitch,slot->ubwcTotalBytes);\n"
+        "            else enuma_dpu_set_slot_ubwc(iova,0u,0u,0u,0u,0u);\n"
+        "        }\n"
         "        if(isUbwc) {\n"
         "            const uint32_t pixIova=iova+slot->ubwcPixelOffset;\n"
         "            const bool reprogram=!programmedScale || cw!=scaledW || ch!=scaledH || ubwcChanged;\n"

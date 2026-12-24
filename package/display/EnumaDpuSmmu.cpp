@@ -111,6 +111,14 @@ static DpuSmmuCtx g_dpu;
 static volatile uint32_t g_last_seq = 0u;
 static volatile uint32_t g_last_slot = 0u;
 static volatile uint32_t g_last_count = 0u;
+struct DpuUbwcSlotMeta {
+    uint32_t active;
+    uint32_t pixel_offset;
+    uint32_t pixel_pitch;
+    uint32_t flag_pitch;
+    uint32_t total_bytes;
+};
+static DpuUbwcSlotMeta g_slot_ubwc[kNumSlots] = {};
 
 static inline uint32_t rd32(uint32_t off)
 {
@@ -335,6 +343,47 @@ extern "C" uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, uns
                            slot, count);
     }
     return kSlotIovaBase + slot * kSlotStride;
+}
+
+extern "C" void enuma_dpu_set_slot_ubwc(uint32_t iova, uint32_t active,
+                                        uint32_t pixel_offset, uint32_t pixel_pitch,
+                                        uint32_t flag_pitch, uint32_t total_bytes)
+{
+    if (iova < kSlotIovaBase)
+        return;
+    const uint32_t off = iova - kSlotIovaBase;
+    const uint32_t slot = off / kSlotStride;
+    if (slot >= kNumSlots)
+        return;
+    g_slot_ubwc[slot] = { active, pixel_offset, pixel_pitch, flag_pitch, total_bytes };
+    __asm__ volatile("dmb ishst" ::: "memory");
+}
+
+extern "C" int enuma_dpu_snapshot_get_ubwc_info(uint32_t *out_active,
+                                                uint32_t *out_pixel_offset,
+                                                uint32_t *out_pixel_pitch,
+                                                uint32_t *out_flag_pitch,
+                                                uint32_t *out_total_bytes)
+{
+    if (!out_active || !out_pixel_offset || !out_pixel_pitch || !out_flag_pitch || !out_total_bytes)
+        return -1;
+    *out_active = 0u;
+    *out_pixel_offset = 0u;
+    *out_pixel_pitch = 0u;
+    *out_flag_pitch = 0u;
+    *out_total_bytes = 0u;
+    if (!g_dpu.ready || __atomic_load_n(&g_last_count, __ATOMIC_ACQUIRE) == 0u)
+        return 0;
+    const uint32_t slot = __atomic_load_n(&g_last_slot, __ATOMIC_RELAXED);
+    if (slot >= kNumSlots)
+        return -1;
+    const DpuUbwcSlotMeta m = g_slot_ubwc[slot];
+    *out_active = m.active;
+    *out_pixel_offset = m.pixel_offset;
+    *out_pixel_pitch = m.pixel_pitch;
+    *out_flag_pitch = m.flag_pitch;
+    *out_total_bytes = m.total_bytes;
+    return 0;
 }
 
 extern "C" int enuma_dpu_snapshot_get_pages(uint64_t *out_pas, uint32_t max_pages,
