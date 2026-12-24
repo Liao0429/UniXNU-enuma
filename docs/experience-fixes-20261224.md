@@ -35,7 +35,22 @@
 
 ## 备注与待用户肉眼/实耳确认
 
-- 系统截屏本身正常；竖条纹来源于 `COM4 snap` 直接读取 Qualcomm UBWC 4.0 压缩页（纯 C CPU 端解码方案已废弃）。
+- 系统截屏本身正常；竖条纹来源于 `COM4 snap` 直接读取 Qualcomm UBWC 4.0 压缩页（[EnumaUsbCdc.cpp](file:///d:/Code/PortingiOS/enuma/UniXNU-enuma/package/usb/EnumaUsbCdc.cpp) `handle_snap_cmd()` 目前虽调用 `enuma_dpu_snapshot_get_ubwc_info()`，但未做线性副本或 GPU/DPU WB 解压，纯 C CPU 端解码方案已废弃）。
+- **Wi-Fi 5 轮稳定性与延迟测试（主机 → `192.168.1.15`，`ping -n 40 -l 1400`，共 200 包，运行于 +883s ~ +1092s）**：
+  | 轮次 | 丢包 | min / avg / max (ms) | `scans` 变化 | `rate` / `txdrop` / `dma fail` |
+  | --- | --- | --- | --- | --- |
+  | R1 | 0/40 (0%) | `4 / 7 / 55` | `13 → 14`（后台扫描） | `1200.9 Mbps / 0 / 0` |
+  | R2 | 0/40 (0%) | `4 / 4 / 6` | `14 → 14`（无扫描） | `1200.9 Mbps / 0 / 0` |
+  | R3 | 0/40 (0%) | `4 / 9 / 116` | `14 → 15`（后台扫描） | `1200.9 Mbps / 0 / 0` |
+  | R4 | 0/40 (0%) | `4 / 4 / 7` | `15 → 15`（无扫描） | `1200.9 Mbps / 0 / 0` |
+  | R5 | 0/40 (0%) | `4 / 11 / 154` | `15 → 16`（后台扫描） | `1200.9 Mbps / 0 / 0` |
+  - 结论：无扫描轮次稳定 `4ms avg / 6–7ms max`、0% 丢包、`txdrop=0`、`dma fail=0`；延迟尖峰（55–154ms）与 `wifid` 触发的后台信道扫描（`scans` 自增）100% 对应（离信道驻留）。
+- **长稳与唤醒复核（+1124s / 18.7 分钟）**：
+  - `USB rst=1 disc=0 vd=0`、`BATT unplug=0 plug=0 apsd_rerun=0`、`T=34/33/26°C th=0`；
+  - `key home 80` 立即拉起全频 `CPU=1804/2419/3187 L3=1612 | GPU lvl=7 | DPU_DIRECT flips=105→492 mfail=0 | GPU_LF hits=228/228 | GPU_REC n=0`，随后自动回落 `CPU=403/825/844 L3=403 | GPU lvl=1`（`tap 520 2260` 返回 `ERR_TAP_BOUNDS`，待确认 `tap` 坐标系后补齐自动化冷启动对比）。
+- **`AegirPoster` 崩溃根因定位**：
+  - `+305s` 时 `AegirPoster` 触发 `CAMetalLayerInvalid: 'unsupported extended range format'`（`CRASH total=16`），至 `+1124s` 无新增崩溃（未死循环）。
+  - 根因：补丁 `0020-a650-webkit-xr10-and-renderbox-apple123.diff` 为兼容 WebKit/QuartzCore 刻意在 A650 上令 `supportsExtendedXR10Formats` 返回 `NO`；`AegirPoster` 已在 `BootWatchdogPolicy.c` `lite_jobs` 中，属于海报扩展偶发拉起时的已知非致命异常，未影响 SpringBoard / GPU / `locationd` / `bluetoothd`。
 - 待用户实机确认：
   1. Safari 播放哔哩哔哩（NV12/YCbCr）视频色彩是否恢复正常（无偏红紫/偏绿）；
   2. 锁屏/解锁音效是否完整、音量与节奏是否均匀（15s 功放空闲保持）；
