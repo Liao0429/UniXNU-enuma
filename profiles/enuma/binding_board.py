@@ -95,6 +95,7 @@ def build_board(output, record, headers):
     audio_dir = DEVICE / "package/audio"
     baseband_dir = DEVICE / "package/baseband"
     camera_dir = DEVICE / "package/camera"
+    video_dir = DEVICE / "package/video"
     sensors_dir = DEVICE / "package/sensors"
     qcom_bb_dir = BASE / "drivers/QcomBaseband/baseband"
     qcom_ipa_dir = BASE / "drivers/QcomBaseband/ipa"
@@ -127,6 +128,8 @@ def build_board(output, record, headers):
     shutil.copyfile(camera_dir / "Pm8008Regulator.h", out / "Pm8008Regulator.h")
     shutil.copyfile(camera_dir / "Sm8250Camss.h", out / "Sm8250Camss.h")
     shutil.copyfile(camera_dir / "EnumaCameraSensor.h", out / "EnumaCameraSensor.h")
+    shutil.copyfile(video_dir / "EnumaVenusCore.h", out / "EnumaVenusCore.h")
+    shutil.copyfile(video_dir / "EnumaVenus.h", out / "EnumaVenus.h")
     for shdr in ("EnumaSlpiBoard.h", "EnumaFastRpcCore.h", "EnumaQrtrCore.h",
                  "EnumaSensorsPack.h", "J716fExt4Ro.h"):
         shutil.copyfile(sensors_dir / shdr, out / shdr)
@@ -165,6 +168,7 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, audio_dir / "EnumaAudioDriver.cpp", out / "EnumaAudioDriver.o", out, call)
     hid["compile_cxx"](record, baseband_dir / "EnumaBasebandDriver.cpp", out / "EnumaBasebandDriver.o", out, call)
     hid["compile_cxx"](record, camera_dir / "EnumaCameraDriver.cpp", out / "EnumaCameraDriver.o", out, call)
+    hid["compile_cxx"](record, video_dir / "EnumaVenus.cpp", out / "EnumaVenus.o", out, call)
     hid["compile_cxx"](record, sensors_dir / "EnumaSlpiProbe.cpp", out / "EnumaSlpiProbe.o", out, call)
     compile_cxx_relaxed(record, qcom_bb_dir / "coachz_baseband.cpp", out / "coachz_baseband.o",
                         (qcom_bb_dir, qcom_ipa_dir), call)
@@ -229,6 +233,7 @@ def build_board(output, record, headers):
     compile_c(record, camera_dir / "Pm8008Regulator.c", out / "Pm8008Regulator.o", (out,), call)
     compile_c(record, camera_dir / "Sm8250Camss.c", out / "Sm8250Camss.o", (out,), call)
     compile_c(record, camera_dir / "EnumaCameraSensor.c", out / "EnumaCameraSensor.o", (out,), call)
+    compile_c(record, video_dir / "EnumaVenusCore.c", out / "EnumaVenusCore.o", (out,), call)
     compile_c(record, sensors_dir / "J716fExt4Ro.c", out / "J716fExt4Ro.o", (out,), call)
     compile_c(record, baseband_dir / "Sdx55Mhi.c", out / "Sdx55Mhi.o", (out,), call)
     compile_c(record, baseband_dir / "Sdx55Rmtfs.c", out / "Sdx55Rmtfs.o", (out,), call)
@@ -301,6 +306,7 @@ def build_board(output, record, headers):
                           out / "Sm8250Pcie2Modem.o", out / "Sdx55Mhi.o", out / "Sdx55Rmtfs.o",
                           out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",
                           out / "Sm8250Camss.o", out / "EnumaCameraSensor.o",
+                          out / "EnumaVenus.o", out / "EnumaVenusCore.o",
                           out / "EnumaSlpiProbe.o", out / "J716fExt4Ro.o",
                           out / "EnumaGeniI2c.o", out / "Sm8250Dwc3.o",
                           out / "EnumaFrameTrace.o", out / "EnumaAutotestCore.o",

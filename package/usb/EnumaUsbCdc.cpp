@@ -71,6 +71,8 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) __attribute__((
 extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
+extern "C" char enuma_venus_fw_ver[64] __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
 extern "C" const char *enuma_sensors_get_frpc_trace(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
@@ -2608,6 +2610,22 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             tx_enqueue_str(c, "CAM not linked\r\n");
         }
         tx_enqueue_str(c, "=== END CAM ===\r\n");
+    } else if (strcmp(cmd, "venus") == 0) {
+        char line[256];
+        if (&enuma_venus_diag) {
+            const uint32_t st = enuma_venus_diag[0];
+            const char *ver = (&enuma_venus_fw_ver && enuma_venus_fw_ver[0]) ? enuma_venus_fw_ver : "(none)";
+            snprintf(line, sizeof(line),
+                     "VENUS st=%d err=%d fw=%d irq=%u hfi=%s smmu=%u ctrl=0x%08x pas=%d ver=%s\r\n",
+                     static_cast<int32_t>(st), static_cast<int32_t>(enuma_venus_diag[1]),
+                     static_cast<int32_t>(enuma_venus_diag[2]), enuma_venus_diag[3],
+                     enuma_venus_diag[4] ? "ok" : "err", enuma_venus_diag[5],
+                     enuma_venus_diag[6], static_cast<int32_t>(enuma_venus_diag[7]), ver);
+            tx_enqueue_str(c, line);
+        } else {
+            tx_enqueue_str(c, "VENUS not linked\r\n");
+        }
+        tx_enqueue_str(c, "=== END VENUS ===\r\n");
     } else if (strcmp(cmd, "crash") == 0) {
         emit_crash_ring(c);
         tx_enqueue_str(c, "=== END CRASH ===\r\n");

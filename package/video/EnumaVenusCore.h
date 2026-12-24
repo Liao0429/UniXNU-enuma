@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// SM8250-AC (kona) Venus 5.x video codec minimal bring-up & HFI packet helpers.
+// SM8250-AC (kona) Venus 5.x video codec minimal bring-up & HFI Gen1 packet/queue helpers.
 // Hardware evidence from enuma fdt-live.dts:
-//   - qcom,venus@aab0000 (compatible = "qcom,pil-tz-generic", reg = 0xaab0000..0xaab2000)
-//   - qcom,pas-id = 0x09
-//   - qcom,videocc@abf0000 (reg = 0xabf0000..0xac00000, xo/core/ahb @ 200 MHz)
+//   - qcom,vidc@aa00000  (reg = 0x0aa00000..0x0ab00000, IRQ SPI 0xae -> GIC INTID 206)
+//   - qcom,venus@aab0000 (compatible = "qcom,pil-tz-generic", pas-id = 0x09)
+//   - pil_video_region@86e00000 (reg = 0x86e00000..0x87300000, 5 MiB, no-map)
+//   - qcom,videocc@abf0000 (reg = 0x0abf0000..0x0ac00000, xo/core/ahb @ 200 MHz)
+//   - venus_ns SMMU-500 SID 0x2100 mask 0x400
 // Strictly gated behind boot-arg enuma-venus=1 (default 0 / disabled).
 #ifndef ENUMA_VENUS_CORE_H
 #define ENUMA_VENUS_CORE_H
@@ -15,24 +17,143 @@
 extern "C" {
 #endif
 
-#define ENUMA_VENUS_BASE_PHYS       0x0AAB0000ULL
-#define ENUMA_VENUS_REG_SIZE        0x00002000ULL
-#define ENUMA_VENUS_PAS_ID          0x09u
+/* Physical addresses from fdt-live.dts */
+#define ENUMA_VIDC_BASE_PHYS            0x0AA00000ULL
+#define ENUMA_VIDC_REG_SIZE             0x00100000ULL
+#define ENUMA_VIDC_GIC_SPI              0x000000AEu
+#define ENUMA_VIDC_GIC_INTID            (32u + ENUMA_VIDC_GIC_SPI) /* 206 */
 
-#define ENUMA_VIDEOCC_BASE_PHYS     0x0ABF0000ULL
-#define ENUMA_VIDEOCC_REG_SIZE      0x00010000ULL
-#define ENUMA_VENUS_CORE_FREQ_HZ    200000000u  /* 0x0bebc200 from fdt-live.dts */
-#define ENUMA_VENUS_AHB_FREQ_HZ     200000000u
+#define ENUMA_VENUS_BASE_PHYS           0x0AAB0000ULL
+#define ENUMA_VENUS_REG_SIZE            0x00002000ULL
+#define ENUMA_VENUS_PAS_ID              0x09u
 
-/* Minimal HFI packet types (Qualcomm Venus HFI v4/v5) */
+#define ENUMA_VENUS_PIL_PHYS            0x86E00000ULL
+#define ENUMA_VENUS_PIL_SIZE            0x00500000ULL /* 5 MiB */
+
+#define ENUMA_GCC_BASE_PHYS             0x00100000ULL
+#define ENUMA_GCC_REG_SIZE              0x001F0000ULL
+
+#define ENUMA_VIDEOCC_BASE_PHYS         0x0ABF0000ULL
+#define ENUMA_VIDEOCC_REG_SIZE          0x00010000ULL
+#define ENUMA_VENUS_CORE_FREQ_HZ        200000000u  /* 0x0bebc200 from fdt-live.dts */
+#define ENUMA_VENUS_AHB_FREQ_HZ         200000000u
+
+/* SMMU-500 non-secure context bank (from fdt-live.dts) */
+#define ENUMA_VENUS_SMMU_NS_SID         0x2100u
+#define ENUMA_VENUS_SMMU_NS_MASK        0x0400u
+
+/* GCC video clock offsets (from upstream Linux gcc-sm8250.c) */
+#define ENUMA_GCC_VIDEO_AHB_CBCR        0x0B004u
+#define ENUMA_GCC_VIDEO_AXI0_CBCR       0x0B024u
+#define ENUMA_GCC_VIDEO_XO_CBCR         0x0B03Cu
+
+/* VIDEOCC GDSC & CBCR offsets (from fdt-live.dts & upstream Linux videocc-sm8250.c) */
+#define ENUMA_VIDEOCC_MVS0C_GDSCR       0x0BF8u
+#define ENUMA_VIDEOCC_MVS0C_CBCR        0x0C34u
+#define ENUMA_VIDEOCC_MVS1C_GDSCR       0x0C98u
+#define ENUMA_VIDEOCC_MVS0_GDSCR        0x0D18u
+#define ENUMA_VIDEOCC_MVS0_CBCR         0x0D34u
+#define ENUMA_VIDEOCC_MVS1_GDSCR        0x0D98u
+#define ENUMA_VIDEOCC_AHB_CBCR          0x0E58u
+#define ENUMA_VIDEOCC_XO_CBCR           0x0EECu
+
+#define ENUMA_CBCR_CLK_ENABLE           (1u << 0)
+#define ENUMA_CBCR_CLK_OFF              (1u << 31)
+#define ENUMA_GDSCR_PWR_ON              (1u << 31)
+
+/* SM8250 is V6 (HFI_VERSION_6XX / VPU_VERSION_IRIS2), relative to VIDC base (0x0AA00000) */
+#define ENUMA_VIDC_CPU_CS_BASE          0x000A0000u
+#define ENUMA_VIDC_CPU_IC_BASE          (ENUMA_VIDC_CPU_CS_BASE + 0x0138u)
+#define ENUMA_VIDC_WRAPPER_BASE         0x000B0000u
+
+#define ENUMA_VIDC_CPU_CS_A2HSOFTINTCLR (ENUMA_VIDC_CPU_CS_BASE + 0x001Cu)
+#define ENUMA_VIDC_CTRL_INIT            (ENUMA_VIDC_CPU_CS_BASE + 0x0048u)
+#define ENUMA_VIDC_CPU_CS_SCIACMDARG0   (ENUMA_VIDC_CPU_CS_BASE + 0x004Cu)
+#define ENUMA_VIDC_CPU_CS_SCIACMDARG1   (ENUMA_VIDC_CPU_CS_BASE + 0x0050u)
+#define ENUMA_VIDC_CPU_CS_SCIACMDARG2   (ENUMA_VIDC_CPU_CS_BASE + 0x0054u)
+#define ENUMA_VIDC_CPU_CS_SCIACMDARG3   (ENUMA_VIDC_CPU_CS_BASE + 0x0058u)
+#define ENUMA_VIDC_SFR_ADDR             (ENUMA_VIDC_CPU_CS_BASE + 0x005Cu)
+#define ENUMA_VIDC_UC_REGION_ADDR       (ENUMA_VIDC_CPU_CS_BASE + 0x0064u)
+#define ENUMA_VIDC_UC_REGION_SIZE       (ENUMA_VIDC_CPU_CS_BASE + 0x0068u)
+#define ENUMA_VIDC_QTBL_ADDR            (ENUMA_VIDC_CPU_CS_BASE + 0x006Cu)
+#define ENUMA_VIDC_QTBL_INFO            (ENUMA_VIDC_CPU_CS_BASE + 0x0070u)
+#define ENUMA_VIDC_CPU_CS_H2XSOFTINTEN  (ENUMA_VIDC_CPU_CS_BASE + 0x0148u)
+#define ENUMA_VIDC_CPU_CS_H2ASOFTINT    (ENUMA_VIDC_CPU_CS_BASE + 0x0150u)
+#define ENUMA_VIDC_CPU_CS_X2RPMH        (ENUMA_VIDC_CPU_CS_BASE + 0x0168u)
+
+#define ENUMA_VIDC_WRAPPER_INTR_STATUS  (ENUMA_VIDC_WRAPPER_BASE + 0x000Cu)
+#define ENUMA_VIDC_WRAPPER_INTR_MASK    (ENUMA_VIDC_WRAPPER_BASE + 0x0010u)
+#define ENUMA_VIDC_WRAPPER_INTR_CLEAR   (ENUMA_VIDC_WRAPPER_BASE + 0x0014u)
+#define ENUMA_VIDC_WRAPPER_INTR_A2H_BIT (1u << 2)
+#define ENUMA_VIDC_WRAPPER_INTR_WDT_BIT (1u << 3)
+
+/* CTRL_INIT & SCIACMDARG0 (CTRL_STATUS) bits */
+#define ENUMA_VIDC_CTRL_INIT_IDLE_MSG   (1u << 30)
+#define ENUMA_VIDC_CTRL_INIT_READY      (1u << 0)
+#define ENUMA_VIDC_CTRL_STATUS_ERR_MASK 0x0000000Fu
+#define ENUMA_VIDC_CTRL_STATUS_READY    0x00000001u
+#define ENUMA_VIDC_CTRL_STATUS_PC_READY 0x00000100u
+
+/* HFI Gen1 packet types */
 #define ENUMA_HFI_CMD_SYS_INIT          0x00010001u
 #define ENUMA_HFI_CMD_SYS_PC_PREP       0x00010002u
 #define ENUMA_HFI_CMD_SYS_GET_PROPERTY  0x00010005u
 #define ENUMA_HFI_MSG_SYS_INIT_DONE     0x00020001u
 #define ENUMA_HFI_MSG_SYS_PROPERTY_INFO 0x00020002u
 
-#define ENUMA_HFI_SYS_INIT_PKT_BYTES    12u
-#define ENUMA_HFI_ARCH_TYPE_V5          0u
+/* HFI system property IDs */
+#define ENUMA_HFI_PROP_SYS_IMAGE_VERSION 0x00000007u
+
+#define ENUMA_HFI_SYS_INIT_PKT_BYTES     12u
+#define ENUMA_HFI_SYS_GET_PROP_PKT_BYTES 16u
+#define ENUMA_HFI_ARCH_TYPE_V5           0u
+
+/* HFI Gen1 shared queue geometry */
+#define ENUMA_HFI_IFACEQ_NUM             3u
+#define ENUMA_HFI_IFACEQ_CMD_IDX         0u
+#define ENUMA_HFI_IFACEQ_MSG_IDX         1u
+#define ENUMA_HFI_IFACEQ_DBG_IDX         2u
+#define ENUMA_HFI_IFACEQ_QUEUE_SIZE      (64u * 1024u) /* 64 KiB each */
+#define ENUMA_HFI_SFR_SIZE               (4u * 1024u)  /* 4 KiB */
+#define ENUMA_HFI_QUEUE_TABLE_OFFSET     0u
+#define ENUMA_HFI_QUEUE_TABLE_BYTES      4096u
+#define ENUMA_HFI_UC_REGION_SIZE         0x00100000u /* 1 MiB SHARED_QSIZE per Linux hfi_venus.c */
+#define ENUMA_HFI_TOTAL_MEM_BYTES        ENUMA_HFI_UC_REGION_SIZE
+#define ENUMA_HFI_SFR_OFFSET             (ENUMA_HFI_QUEUE_TABLE_BYTES + \
+                                          ENUMA_HFI_IFACEQ_NUM * ENUMA_HFI_IFACEQ_QUEUE_SIZE)
+
+/* SM8250 APPS SMMU-500 base */
+#define ENUMA_APPS_SMMU_PHYS             0x15000000ULL
+#define ENUMA_APPS_SMMU_SIZE             0x00100000ULL
+
+/* HFI queue header flags (matches Linux hfi_venus.c IFACEQ_DFLT_QHDR) */
+#define ENUMA_HFI_IFACEQ_DFLT_QHDR       0x01010000u
+
+struct enuma_hfi_queue_table_header {
+    uint32_t version;
+    uint32_t size;
+    uint32_t qhdr0_offset;
+    uint32_t qhdr_size;
+    uint32_t num_q;
+    uint32_t num_active_q;
+};
+
+struct enuma_hfi_queue_header {
+    uint32_t status;
+    uint32_t start_addr;
+    uint32_t type;
+    uint32_t q_size;
+    uint32_t pkt_size;
+    uint32_t pkt_drop_cnt;
+    uint32_t rx_wm;
+    uint32_t tx_wm;
+    uint32_t rx_req;
+    uint32_t tx_req;
+    uint32_t rx_irq_status;
+    uint32_t tx_irq_status;
+    uint32_t read_idx;
+    uint32_t write_idx;
+};
 
 enum enuma_venus_state {
     ENUMA_VENUS_OFF = 0,
@@ -55,12 +176,21 @@ struct enuma_venus_ctx {
     uint32_t core_hz;
     uint32_t ahb_hz;
     uint32_t init_done_ok;
+    char fw_ver[64];
 };
 
 void enuma_venus_init_ctx(struct enuma_venus_ctx *ctx);
 int enuma_venus_encode_sys_init(uint8_t *out, size_t cap, uint32_t arch_type, size_t *out_len);
+int enuma_venus_encode_sys_get_property(uint8_t *out, size_t cap, uint32_t prop_id, size_t *out_len);
 int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *out_err_type);
+int enuma_venus_parse_sys_image_version(const uint8_t *buf, size_t len, char *out_ver, size_t cap);
 int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size);
+
+/* HFI Gen1 shared-memory queue table & circular ring helpers */
+int enuma_hfi_init_queue_table(uint8_t *base, size_t total_bytes, uint32_t base_iova);
+struct enuma_hfi_queue_header *enuma_hfi_get_qhdr(uint8_t *base, uint32_t q_idx);
+int enuma_hfi_queue_write(uint8_t *base, uint32_t q_idx, const uint8_t *pkt, size_t pkt_bytes);
+int enuma_hfi_queue_read(uint8_t *base, uint32_t q_idx, uint8_t *out_pkt, size_t out_cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

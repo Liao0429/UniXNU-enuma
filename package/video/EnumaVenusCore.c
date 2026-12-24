@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// SM8250-AC (kona) Venus 5.x HFI packet & state-machine implementation.
+// SM8250-AC (kona) Venus 5.x HFI Gen1 packet & shared-memory queue implementation.
 #include "EnumaVenusCore.h"
 #include <string.h>
 
@@ -45,6 +45,21 @@ int enuma_venus_encode_sys_init(uint8_t *out, size_t cap, uint32_t arch_type, si
     return 0;
 }
 
+int enuma_venus_encode_sys_get_property(uint8_t *out, size_t cap, uint32_t prop_id, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SYS_GET_PROP_PKT_BYTES) {
+        return -1;
+    }
+    put_le32(out + 0, ENUMA_HFI_SYS_GET_PROP_PKT_BYTES);
+    put_le32(out + 4, ENUMA_HFI_CMD_SYS_GET_PROPERTY);
+    put_le32(out + 8, 1u);       /* num_properties */
+    put_le32(out + 12, prop_id); /* data[0] = property_id */
+    if (out_len) {
+        *out_len = ENUMA_HFI_SYS_GET_PROP_PKT_BYTES;
+    }
+    return 0;
+}
+
 int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *out_err_type)
 {
     if (!buf || len < 12u) {
@@ -65,6 +80,40 @@ int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *ou
     return (err_type == 0u) ? 0 : -4;
 }
 
+int enuma_venus_parse_sys_image_version(const uint8_t *buf, size_t len, char *out_ver, size_t cap)
+{
+    /* Layout: size(4), type(4), num_properties(4), prop_id(4),
+     *         major(4), minor(4), step(4), string_len(4), string(...) */
+    if (!buf || !out_ver || cap == 0u || len < 20u) {
+        return -1;
+    }
+    const uint32_t pkt_sz = get_le32(buf + 0);
+    const uint32_t pkt_type = get_le32(buf + 4);
+    const uint32_t num_props = get_le32(buf + 8);
+    const uint32_t prop_id = get_le32(buf + 12);
+    if (pkt_sz < 20u || pkt_sz > len) {
+        return -2;
+    }
+    if (pkt_type != ENUMA_HFI_MSG_SYS_PROPERTY_INFO || num_props == 0u ||
+        prop_id != ENUMA_HFI_PROP_SYS_IMAGE_VERSION) {
+        return -3;
+    }
+    size_t str_off = 16u;
+    size_t avail = pkt_sz - str_off;
+    size_t copy_len = 0u;
+    while (copy_len < avail && copy_len + 1u < cap && buf[str_off + copy_len] != 0u) {
+        uint8_t c = buf[str_off + copy_len];
+        if (c < 0x20u || c > 0x7Eu) {
+            out_ver[copy_len] = '.';
+        } else {
+            out_ver[copy_len] = (char)c;
+        }
+        copy_len++;
+    }
+    out_ver[copy_len] = '\0';
+    return (copy_len > 0u) ? 0 : -4;
+}
+
 int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size)
 {
     if (fw_size == 0u || region_size == 0u || fw_size > region_size) {
@@ -73,6 +122,134 @@ int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size)
     /* Reject absurdly small headers (< 64B ELF) */
     if (fw_size < 64u) {
         return -2;
+    }
+    return 0;
+}
+
+int enuma_hfi_init_queue_table(uint8_t *base, size_t total_bytes, uint32_t base_iova)
+{
+    if (!base || total_bytes < ENUMA_HFI_TOTAL_MEM_BYTES) {
+        return -1;
+    }
+    memset(base, 0, ENUMA_HFI_TOTAL_MEM_BYTES);
+
+    struct enuma_hfi_queue_table_header *tbl =
+        (struct enuma_hfi_queue_table_header *)(void *)base;
+    tbl->version = 0u;
+    tbl->size = (uint32_t)(sizeof(struct enuma_hfi_queue_table_header) +
+                           ENUMA_HFI_IFACEQ_NUM * sizeof(struct enuma_hfi_queue_header));
+    tbl->qhdr0_offset = (uint32_t)sizeof(struct enuma_hfi_queue_table_header);
+    tbl->qhdr_size = (uint32_t)sizeof(struct enuma_hfi_queue_header);
+    tbl->num_q = ENUMA_HFI_IFACEQ_NUM;
+    tbl->num_active_q = ENUMA_HFI_IFACEQ_NUM;
+
+    for (uint32_t i = 0u; i < ENUMA_HFI_IFACEQ_NUM; ++i) {
+        struct enuma_hfi_queue_header *qh = enuma_hfi_get_qhdr(base, i);
+        qh->status = 1u;
+        qh->start_addr = base_iova + ENUMA_HFI_QUEUE_TABLE_BYTES + i * ENUMA_HFI_IFACEQ_QUEUE_SIZE;
+        qh->type = ENUMA_HFI_IFACEQ_DFLT_QHDR | i; /* 0=CMD, 1=MSG, 2=DBG per Linux hfi_venus.c */
+        qh->q_size = ENUMA_HFI_IFACEQ_QUEUE_SIZE / 4u; /* DWORDs per Linux hfi_venus.c */
+        qh->pkt_size = 0u; /* variable-length packets */
+        qh->rx_wm = 1u;
+        qh->tx_wm = 1u;
+        qh->rx_req = 1u;
+        qh->tx_req = 0u;
+        qh->read_idx = 0u;
+        qh->write_idx = 0u;
+    }
+    /* Initialize SFR buffer size at start of SFR region */
+    put_le32(base + ENUMA_HFI_SFR_OFFSET, ENUMA_HFI_SFR_SIZE);
+    return 0;
+}
+
+struct enuma_hfi_queue_header *enuma_hfi_get_qhdr(uint8_t *base, uint32_t q_idx)
+{
+    if (!base || q_idx >= ENUMA_HFI_IFACEQ_NUM) {
+        return NULL;
+    }
+    size_t off = sizeof(struct enuma_hfi_queue_table_header) +
+                 (size_t)q_idx * sizeof(struct enuma_hfi_queue_header);
+    return (struct enuma_hfi_queue_header *)(void *)(base + off);
+}
+
+static uint8_t *queue_data_ptr(uint8_t *base, uint32_t q_idx)
+{
+    return base + ENUMA_HFI_QUEUE_TABLE_BYTES + (size_t)q_idx * ENUMA_HFI_IFACEQ_QUEUE_SIZE;
+}
+
+int enuma_hfi_queue_write(uint8_t *base, uint32_t q_idx, const uint8_t *pkt, size_t pkt_bytes)
+{
+    if (!base || !pkt || q_idx >= ENUMA_HFI_IFACEQ_NUM || pkt_bytes == 0u || (pkt_bytes & 3u) != 0u) {
+        return -1;
+    }
+    struct enuma_hfi_queue_header *qh = enuma_hfi_get_qhdr(base, q_idx);
+    uint32_t q_words = qh->q_size; /* DWORDs */
+    uint32_t pkt_words = (uint32_t)(pkt_bytes / 4u);
+    if (q_words == 0u || pkt_words >= q_words) {
+        return -2;
+    }
+
+    uint32_t r = qh->read_idx;
+    uint32_t w = qh->write_idx;
+    if (r >= q_words || w >= q_words) {
+        return -3;
+    }
+    uint32_t free_words = (r > w) ? (r - w - 1u) : (q_words - (w - r) - 1u);
+    if (pkt_words > free_words) {
+        return -4; /* queue full */
+    }
+
+    uint8_t *qdata = queue_data_ptr(base, q_idx);
+    uint32_t cur = w;
+    for (uint32_t i = 0u; i < pkt_words; ++i) {
+        memcpy(qdata + (size_t)cur * 4u, pkt + (size_t)i * 4u, 4u);
+        cur++;
+        if (cur >= q_words) {
+            cur = 0u;
+        }
+    }
+    qh->write_idx = cur;
+    return 0;
+}
+
+int enuma_hfi_queue_read(uint8_t *base, uint32_t q_idx, uint8_t *out_pkt, size_t out_cap, size_t *out_len)
+{
+    if (!base || !out_pkt || q_idx >= ENUMA_HFI_IFACEQ_NUM || out_cap < 4u) {
+        return -1;
+    }
+    struct enuma_hfi_queue_header *qh = enuma_hfi_get_qhdr(base, q_idx);
+    uint32_t q_words = qh->q_size; /* DWORDs */
+    uint32_t r = qh->read_idx;
+    uint32_t w = qh->write_idx;
+    if (q_words == 0u || r >= q_words || w >= q_words) {
+        return -2;
+    }
+    if (r == w) {
+        return 1; /* queue empty */
+    }
+
+    uint8_t *qdata = queue_data_ptr(base, q_idx);
+    uint32_t pkt_bytes = get_le32(qdata + (size_t)r * 4u);
+    if (pkt_bytes < 4u || (pkt_bytes & 3u) != 0u) {
+        return -3;
+    }
+    uint32_t pkt_words = pkt_bytes / 4u;
+    uint32_t avail_words = (w >= r) ? (w - r) : (q_words - r + w);
+    if (pkt_words > avail_words || pkt_bytes > out_cap) {
+        return -4;
+    }
+
+    uint32_t cur = r;
+    for (uint32_t i = 0u; i < pkt_words; ++i) {
+        memcpy(out_pkt + (size_t)i * 4u, qdata + (size_t)cur * 4u, 4u);
+        cur++;
+        if (cur >= q_words) {
+            cur = 0u;
+        }
+    }
+    qh->read_idx = cur;
+    if (out_len) {
+        *out_len = pkt_bytes;
     }
     return 0;
 }

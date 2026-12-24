@@ -1,0 +1,712 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SM8250-AC (kona) Venus 5.x Stage 1 kernel bring-up driver.
+// Loads /image/venus.mdt + .bXX read-only from UFS LUN 4 modem_a/modem_b,
+// enables VIDEOCC GDSCs, executes TrustZone PAS 0x09 auth & reset,
+// attaches GIC SPI 206 IRQ, and initializes HFI Gen1 queues (SYS_INIT).
+// Strictly gated behind boot-arg enuma-venus=1 (default 0 / disabled).
+
+#include "EnumaVenus.h"
+#include "EnumaVenusCore.h"
+#include "J716fFat16.h"
+#include "Sm8250LpassAudio.h"
+
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <kern/thread.h>
+#include <libkern/OSAtomic.h>
+#include <pexpert/pexpert.h>
+#include <string.h>
+
+extern "C" {
+int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks)
+    __attribute__((weak_import));
+int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst)
+    __attribute__((weak_import));
+IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*fn)(void *), void *ctx,
+                           uint32_t *readback, uint64_t *router)
+    __attribute__((weak_import));
+void enuma_wait_lockscreen_flips(uint32_t min_flips, uint32_t timeout_ms)
+    __attribute__((weak_import));
+extern volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
+
+volatile uint32_t enuma_venus_diag[8] = {0};
+char enuma_venus_fw_ver[64] = "(none)";
+}
+
+namespace {
+
+static volatile uint32_t g_venus_irq_count = 0u;
+static void *g_gcc_va = nullptr;
+static void *g_vidc_va = nullptr;
+static void *g_videocc_va = nullptr;
+static IOMemoryDescriptor *g_gcc_desc = nullptr;
+static IOMemoryMap *g_gcc_map = nullptr;
+static IOMemoryDescriptor *g_vidc_desc = nullptr;
+static IOMemoryMap *g_vidc_map = nullptr;
+static IOMemoryDescriptor *g_videocc_desc = nullptr;
+static IOMemoryMap *g_videocc_map = nullptr;
+static IOMemoryDescriptor *g_pil_desc = nullptr;
+static IOMemoryMap *g_pil_map = nullptr;
+static void *g_pil_va = nullptr;
+static IOBufferMemoryDescriptor *g_hfi_buf = nullptr;
+
+static inline uint32_t venus_le32(const uint8_t *p)
+{
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+static inline uint16_t venus_le16(const uint8_t *p)
+{
+    return static_cast<uint16_t>(p[0]) |
+           static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
+}
+
+static inline uint32_t mmio_rd32(void *base, uint32_t off)
+{
+    return *reinterpret_cast<volatile uint32_t *>(static_cast<uint8_t *>(base) + off);
+}
+
+static inline void mmio_wr32(void *base, uint32_t off, uint32_t val)
+{
+    *reinterpret_cast<volatile uint32_t *>(static_cast<uint8_t *>(base) + off) = val;
+}
+
+static void venus_dcache_clean_inv(const void *va, size_t len)
+{
+    if (!va || len == 0u) return;
+    uintptr_t start = reinterpret_cast<uintptr_t>(va) & ~static_cast<uintptr_t>(63u);
+    uintptr_t end = (reinterpret_cast<uintptr_t>(va) + len + 63u) & ~static_cast<uintptr_t>(63u);
+    for (uintptr_t p = start; p < end; p += 64u) {
+        __asm__ volatile("dc civac, %0" : : "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
+}
+
+static void venus_delay_us(void *, uint32_t us)
+{
+    IODelay(us);
+}
+
+static bool venus_map_mmio(uint64_t phys, uint64_t size,
+                           IOMemoryDescriptor **out_desc,
+                           IOMemoryMap **out_map,
+                           void **out_va)
+{
+    *out_desc = IOMemoryDescriptor::withPhysicalAddress(phys, size, kIODirectionInOut);
+    if (!*out_desc) return false;
+    *out_map = (*out_desc)->map(kIOMapInhibitCache);
+    if (!*out_map) {
+        OSSafeReleaseNULL(*out_desc);
+        return false;
+    }
+    *out_va = reinterpret_cast<void *>((*out_map)->getVirtualAddress());
+    if (!*out_va) {
+        OSSafeReleaseNULL(*out_map);
+        OSSafeReleaseNULL(*out_desc);
+        return false;
+    }
+    return true;
+}
+
+static bool venus_map_dram_wc(uint64_t phys, uint64_t size,
+                              IOMemoryDescriptor **out_desc,
+                              IOMemoryMap **out_map,
+                              void **out_va)
+{
+    IODeviceMemory *mem = IODeviceMemory::withRange(phys, size);
+    if (!mem) return false;
+    *out_desc = mem;
+    *out_map = mem->map(kIOMapAnywhere | kIOMapWriteCombineCache);
+    if (!*out_map) {
+        OSSafeReleaseNULL(*out_desc);
+        return false;
+    }
+    *out_va = reinterpret_cast<void *>((*out_map)->getVirtualAddress());
+    if (!*out_va) {
+        OSSafeReleaseNULL(*out_map);
+        OSSafeReleaseNULL(*out_desc);
+        return false;
+    }
+    return true;
+}
+
+static int venus_ufs_read_cb(void *ctx, uint64_t lba4k, uint32_t count4k, uint8_t *dst)
+{
+    const uint32_t lun = *static_cast<const uint32_t *>(ctx);
+    return native_ufs_part_read(lun, lba4k, count4k, dst) ? J716F_FAT_OK : J716F_FAT_ERR_IO;
+}
+
+static int load_venus_mbn_from_modem(uint8_t **out_buf, size_t *out_len)
+{
+    if (!out_buf || !out_len) return -1;
+    *out_buf = nullptr;
+    *out_len = 0u;
+    if (!&native_ufs_part_find || !&native_ufs_part_read) return -2;
+
+    uint32_t lun = 0u;
+    uint64_t first = 0u, blocks = 0u;
+    if (!native_ufs_part_find("modem_a", &lun, &first, &blocks) &&
+        !native_ufs_part_find("modem_b", &lun, &first, &blocks)) {
+        IOLog("EnumaVenus: modem_a/modem_b GPT not found\n");
+        return -3;
+    }
+
+    J716fFat16Vol vol = {};
+    int frc = j716f_fat16_mount(&vol, venus_ufs_read_cb, &lun, first, blocks);
+    if (frc != J716F_FAT_OK) {
+        IOLog("EnumaVenus: modem FAT16 mount failed rc=%d lun=%u\n", frc, lun);
+        return -4;
+    }
+
+    J716fFat16File mdt = {};
+    frc = j716f_fat16_find(&vol, "/image/venus.mdt", &mdt);
+    if (frc != J716F_FAT_OK || mdt.size < 52u || mdt.size > 65536u) {
+        IOLog("EnumaVenus: /image/venus.mdt missing/bad rc=%d sz=%u\n", frc, mdt.size);
+        return -5;
+    }
+
+    uint8_t *hdr = static_cast<uint8_t *>(IOMallocData(mdt.size));
+    if (!hdr) return -6;
+    frc = j716f_fat16_read(&vol, &mdt, 0u, hdr, mdt.size);
+    if (frc != J716F_FAT_OK || hdr[0] != 0x7fu || hdr[1] != 'E' ||
+        hdr[2] != 'L' || hdr[3] != 'F' || hdr[4] != 1u) {
+        IOFreeData(hdr, mdt.size);
+        return -7;
+    }
+
+    const uint32_t phoff = venus_le32(hdr + 28u);
+    const uint16_t phentsize = venus_le16(hdr + 42u);
+    const uint16_t phnum = venus_le16(hdr + 44u);
+    if (phentsize < 32u || phnum == 0u || phnum > 32u ||
+        uint64_t(phoff) + uint64_t(phentsize) * phnum > mdt.size) {
+        IOFreeData(hdr, mdt.size);
+        return -8;
+    }
+
+    uint64_t max_end = mdt.size;
+    for (uint16_t i = 0u; i < phnum; ++i) {
+        const uint8_t *ph = hdr + phoff + uint32_t(i) * phentsize;
+        const uint32_t off = venus_le32(ph + 4u);
+        const uint32_t fsz = venus_le32(ph + 16u);
+        if (fsz == 0u) continue;
+        const uint64_t end = uint64_t(off) + fsz;
+        if (end > max_end) max_end = end;
+    }
+    if (enuma_venus_validate_fw_bounds(static_cast<size_t>(max_end), ENUMA_VENUS_PIL_SIZE) != 0) {
+        IOFreeData(hdr, mdt.size);
+        return -9;
+    }
+
+    uint8_t *buf = static_cast<uint8_t *>(IOMallocData(static_cast<size_t>(max_end)));
+    if (!buf) {
+        IOFreeData(hdr, mdt.size);
+        return -10;
+    }
+    memset(buf, 0, static_cast<size_t>(max_end));
+    memcpy(buf, hdr, mdt.size);
+
+    bool ok = true;
+    for (uint16_t i = 0u; i < phnum; ++i) {
+        const uint8_t *ph = hdr + phoff + uint32_t(i) * phentsize;
+        const uint32_t off = venus_le32(ph + 4u);
+        const uint32_t fsz = venus_le32(ph + 16u);
+        if (fsz == 0u) continue;
+        char bname[32];
+        snprintf(bname, sizeof(bname), "/image/venus.b%02u", unsigned(i));
+        J716fFat16File bf = {};
+        if (j716f_fat16_find(&vol, bname, &bf) != J716F_FAT_OK || bf.size < fsz ||
+            j716f_fat16_read(&vol, &bf, 0u, buf + off, fsz) != J716F_FAT_OK) {
+            IOLog("EnumaVenus: failed reading %s (need=%u got=%u)\n", bname, fsz, bf.size);
+            ok = false;
+            break;
+        }
+    }
+    IOFreeData(hdr, mdt.size);
+    if (!ok) {
+        IOFreeData(buf, static_cast<size_t>(max_end));
+        return -11;
+    }
+    *out_buf = buf;
+    *out_len = static_cast<size_t>(max_end);
+    IOLog("EnumaVenus: loaded Venus ELF read-only from LUN%u modem (%u segs, %zu B)\n",
+          lun, unsigned(phnum), *out_len);
+    return 0;
+}
+
+static void venus_irq_isr(void *)
+{
+    __atomic_fetch_add(&g_venus_irq_count, 1u, __ATOMIC_RELAXED);
+    enuma_venus_diag[3] = __atomic_load_n(&g_venus_irq_count, __ATOMIC_RELAXED);
+    if (g_vidc_va) {
+        uint32_t st = mmio_rd32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_STATUS);
+        if (st & ENUMA_VIDC_WRAPPER_INTR_A2H_BIT) {
+            mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_A2HSOFTINTCLR, 1u);
+        }
+        if (st) {
+            mmio_wr32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_CLEAR, st);
+        }
+    }
+}
+
+static bool enable_cbcr(void *cc_va, uint32_t off)
+{
+    uint32_t v = mmio_rd32(cc_va, off);
+    if (v == 0xFFFFFFFFu) return false;
+    mmio_wr32(cc_va, off, v | ENUMA_CBCR_CLK_ENABLE);
+    for (uint32_t i = 0u; i < 2000u; ++i) {
+        uint32_t cur = mmio_rd32(cc_va, off);
+        if (cur != 0xFFFFFFFFu && (cur & ENUMA_CBCR_CLK_OFF) == 0u) {
+            return true;
+        }
+        IODelay(10u);
+    }
+    return false;
+}
+
+static bool enable_gdsc(void *cc_va, uint32_t off)
+{
+    uint32_t v = mmio_rd32(cc_va, off);
+    if (v == 0xFFFFFFFFu) return false;
+    v &= ~1u; /* clear SW_COLLAPSE */
+    mmio_wr32(cc_va, off, v);
+    for (uint32_t i = 0u; i < 500u; ++i) {
+        uint32_t cur = mmio_rd32(cc_va, off);
+        if (cur != 0xFFFFFFFFu && (cur & ENUMA_GDSCR_PWR_ON) != 0u) {
+            return true; /* PWR_ON */
+        }
+        IODelay(10u);
+    }
+    return false;
+}
+
+static void venus_bringup_worker(void *, wait_result_t)
+{
+    /* Wait until lockscreen is fully live so COM4 and boot are never impacted */
+    if (&enuma_wait_lockscreen_flips) {
+        enuma_wait_lockscreen_flips(15u, 180000u);
+    } else {
+        IOSleep(20000u);
+    }
+    IOSleep(2000u);
+
+    IOLog("EnumaVenus: starting Stage 1 bring-up (enuma-venus=1, Iris2/V6)\n");
+
+    if (!venus_map_mmio(ENUMA_GCC_BASE_PHYS, 0x00020000ULL,
+                        &g_gcc_desc, &g_gcc_map, &g_gcc_va) ||
+        !venus_map_mmio(ENUMA_VIDEOCC_BASE_PHYS, ENUMA_VIDEOCC_REG_SIZE,
+                        &g_videocc_desc, &g_videocc_map, &g_videocc_va) ||
+        !venus_map_mmio(ENUMA_VIDC_BASE_PHYS, ENUMA_VIDC_REG_SIZE,
+                        &g_vidc_desc, &g_vidc_map, &g_vidc_va)) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-20);
+        IOLog("EnumaVenus: failed to map GCC/VIDEOCC/VIDC MMIO\n");
+        return;
+    }
+
+    /* 1a. Enable GCC video branch clocks FIRST (fail-closed: never touch VIDEOCC while gated!) */
+    bool gcc_ahb = enable_cbcr(g_gcc_va, ENUMA_GCC_VIDEO_AHB_CBCR);
+    bool gcc_xo = enable_cbcr(g_gcc_va, ENUMA_GCC_VIDEO_XO_CBCR);
+    bool gcc_axi = enable_cbcr(g_gcc_va, ENUMA_GCC_VIDEO_AXI0_CBCR);
+    uint32_t r_gahb = mmio_rd32(g_gcc_va, ENUMA_GCC_VIDEO_AHB_CBCR);
+    uint32_t r_gxo  = mmio_rd32(g_gcc_va, ENUMA_GCC_VIDEO_XO_CBCR);
+    uint32_t r_gaxi = mmio_rd32(g_gcc_va, ENUMA_GCC_VIDEO_AXI0_CBCR);
+    IOLog("EnumaVenus: GCC ahb=%d(0x%08x) xo=%d(0x%08x) axi0=%d(0x%08x)\n",
+          gcc_ahb ? 1 : 0, r_gahb, gcc_xo ? 1 : 0, r_gxo, gcc_axi ? 1 : 0, r_gaxi);
+    if (!gcc_ahb || !gcc_xo) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-21);
+        enuma_venus_diag[6] = r_gahb;
+        IOLog("EnumaVenus: fail-closed abort before VIDEOCC (GCC gated)\n");
+        return;
+    }
+
+    /* 1b. Enable VIDEOCC AHB/XO clocks, MVS0C/MVS0 GDSCs & branch clocks (fail-closed before VIDC!) */
+    bool v_ahb = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_AHB_CBCR);
+    bool v_xo  = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_XO_CBCR);
+    bool c_on  = enable_gdsc(g_videocc_va, ENUMA_VIDEOCC_MVS0C_GDSCR);
+    bool c_clk = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_MVS0C_CBCR);
+    bool m_on  = enable_gdsc(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR);
+    bool m_clk = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_MVS0_CBCR);
+    uint32_t r_mvs0c_g = mmio_rd32(g_videocc_va, ENUMA_VIDEOCC_MVS0C_GDSCR);
+    uint32_t r_mvs0_g  = mmio_rd32(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR);
+    IOLog("EnumaVenus: VIDEOCC ahb=%d xo=%d mvs0c=%d/%d(0x%08x) mvs0=%d/%d(0x%08x)\n",
+          v_ahb ? 1 : 0, v_xo ? 1 : 0, c_on ? 1 : 0, c_clk ? 1 : 0, r_mvs0c_g,
+          m_on ? 1 : 0, m_clk ? 1 : 0, r_mvs0_g);
+    if (!c_on || !c_clk) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-22);
+        enuma_venus_diag[6] = r_mvs0c_g;
+        IOLog("EnumaVenus: fail-closed abort before VIDC (MVS0C off)\n");
+        return;
+    }
+    enuma_venus_diag[0] = static_cast<uint32_t>(ENUMA_VENUS_CLK_ON);
+
+    /* 2. Load Venus firmware read-only from UFS LUN 4 modem_a/modem_b */
+    uint8_t *mbn = nullptr;
+    size_t mbn_len = 0u;
+    int fw_rc = load_venus_mbn_from_modem(&mbn, &mbn_len);
+    enuma_venus_diag[2] = static_cast<uint32_t>(fw_rc == 0 ? mbn_len : fw_rc);
+    if (fw_rc != 0 || !mbn) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(fw_rc);
+        return;
+    }
+
+    /* Plan ELF32 PT_LOAD segments directly (Venus MDT has empty msz=0 placeholder PT_LOADs
+     * at indices 11/13/15/17 that Sm8250LpassAudio's pil_elf_plan_segments rejects with -71). */
+    const uint32_t e_phoff = venus_le32(mbn + 28u);
+    const uint16_t e_phentsz = venus_le16(mbn + 42u);
+    const uint16_t e_phnum = venus_le16(mbn + 44u);
+    if (e_phentsz < 32u || e_phnum == 0u || e_phnum > 32u ||
+        uint64_t(e_phoff) + uint64_t(e_phentsz) * e_phnum > mbn_len) {
+        IOFreeData(mbn, mbn_len);
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-30);
+        return;
+    }
+
+    uint64_t min_pa = ~0ULL;
+    uint64_t max_pa = 0ULL;
+    const uint64_t ehdr_bytes = uint64_t(e_phoff) + uint64_t(e_phentsz) * e_phnum;
+    uint64_t hash_off = 0ULL;
+    uint64_t hash_bytes = 0ULL;
+    for (uint16_t i = 0u; i < e_phnum; ++i) {
+        const uint8_t *ph = mbn + e_phoff + uint32_t(i) * e_phentsz;
+        const uint32_t p_type = venus_le32(ph + 0u);
+        const uint32_t p_off = venus_le32(ph + 4u);
+        const uint32_t p_pa = venus_le32(ph + 12u);
+        const uint32_t p_fsz = venus_le32(ph + 16u);
+        const uint32_t p_msz = venus_le32(ph + 20u);
+        const uint32_t p_fl = venus_le32(ph + 24u);
+        if (p_type == 0u && ((p_fl >> 24) & 0x7u) == 2u) { /* QCOM_PBT_TYPE_HASH */
+            hash_off = p_off;
+            hash_bytes = p_fsz;
+            continue;
+        }
+        if (p_type != 1u || (p_fsz == 0u && p_msz == 0u)) continue;
+        if (p_fsz > p_msz) {
+            IOFreeData(mbn, mbn_len);
+            enuma_venus_diag[0] = 0xFFFFFFFFu;
+            enuma_venus_diag[1] = static_cast<uint32_t>(-30);
+            return;
+        }
+        if (p_pa < min_pa) min_pa = p_pa;
+        uint64_t end = (uint64_t(p_pa) + uint64_t(p_msz) + 0xFFFull) & ~0xFFFull;
+        if (end > max_pa) max_pa = end;
+    }
+    if (min_pa >= max_pa || (max_pa - min_pa) > ENUMA_VENUS_PIL_SIZE) {
+        IOFreeData(mbn, mbn_len);
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-30);
+        IOLog("EnumaVenus: ELF span invalid min=0x%llx max=0x%llx\n",
+              static_cast<unsigned long long>(min_pa),
+              static_cast<unsigned long long>(max_pa));
+        return;
+    }
+
+    if (!venus_map_dram_wc(ENUMA_VENUS_PIL_PHYS, ENUMA_VENUS_PIL_SIZE,
+                           &g_pil_desc, &g_pil_map, &g_pil_va)) {
+        IOFreeData(mbn, mbn_len);
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-31);
+        return;
+    }
+
+    /* 3. Build contiguous .mdt metadata buffer (ehdr + phdrs + hash segment) for TZ PAS 0x09 */
+    uint8_t *pil_bytes = static_cast<uint8_t *>(g_pil_va);
+    memset(pil_bytes, 0, ENUMA_VENUS_PIL_SIZE);
+    size_t mdt_len = static_cast<size_t>(ehdr_bytes + hash_bytes);
+    if (mdt_len == 0u || hash_off + hash_bytes > mbn_len) {
+        IOFreeData(mbn, mbn_len);
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-32);
+        return;
+    }
+
+    IOBufferMemoryDescriptor *mdt_buf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+        static_cast<mach_vm_size_t>(mdt_len), 0x00000000FFFFF000ULL);
+    if (!mdt_buf || mdt_buf->prepare(kIODirectionOut) != kIOReturnSuccess) {
+        if (mdt_buf) mdt_buf->release();
+        IOFreeData(mbn, mbn_len);
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-32);
+        return;
+    }
+    uint8_t *meta_va = static_cast<uint8_t *>(mdt_buf->getBytesNoCopy());
+    IOByteCount meta_seg_len = 0;
+    uint64_t mdt_pa = static_cast<uint64_t>(mdt_buf->getPhysicalSegment(0, &meta_seg_len, kIOMemoryMapperNone));
+    memset(meta_va, 0, mdt_len);
+    memcpy(meta_va, mbn, static_cast<size_t>(ehdr_bytes));
+    if (hash_bytes > 0u) {
+        memcpy(meta_va + ehdr_bytes, mbn + hash_off, static_cast<size_t>(hash_bytes));
+    }
+    venus_dcache_clean_inv(meta_va, mdt_len);
+
+    int64_t smc_r0 = 0;
+    uint64_t smc_r1 = 0;
+    struct sm8250_pas_ops pas = {nullptr, sm8250_tz_smc_default, venus_delay_us};
+    int pas_rc = sm8250_pas_call_ex(&pas, TZ_PIL_INIT_ID, TZ_PIL_INIT_ARGINFO,
+                                    ENUMA_VENUS_PAS_ID, mdt_pa, 0u, &smc_r0, &smc_r1);
+    enuma_venus_diag[7] = static_cast<uint32_t>(pas_rc);
+    IOLog("EnumaVenus: PAS_INIT(0x09) rc=%d r0=%lld r1=0x%llx mdt_pa=0x%llx len=%zu\n",
+          pas_rc, static_cast<long long>(smc_r0), static_cast<unsigned long long>(smc_r1),
+          static_cast<unsigned long long>(mdt_pa), mdt_len);
+
+    if (pas_rc == 0) {
+        pas_rc = sm8250_pas_call_ex(&pas, TZ_PIL_MEM_ID, TZ_PIL_MEM_ARGINFO,
+                                    ENUMA_VENUS_PAS_ID, ENUMA_VENUS_PIL_PHYS,
+                                    ENUMA_VENUS_PIL_SIZE, &smc_r0, &smc_r1);
+        enuma_venus_diag[7] = static_cast<uint32_t>(pas_rc);
+        IOLog("EnumaVenus: PAS_MEM(0x09) rc=%d r0=%lld r1=0x%llx\n",
+              pas_rc, static_cast<long long>(smc_r0), static_cast<unsigned long long>(smc_r1));
+    }
+
+    if (pas_rc == 0) {
+        for (uint16_t i = 0u; i < e_phnum; ++i) {
+            const uint8_t *ph = mbn + e_phoff + uint32_t(i) * e_phentsz;
+            const uint32_t p_type = venus_le32(ph + 0u);
+            const uint32_t p_off = venus_le32(ph + 4u);
+            const uint32_t p_pa = venus_le32(ph + 12u);
+            const uint32_t p_fsz = venus_le32(ph + 16u);
+            const uint32_t p_msz = venus_le32(ph + 20u);
+            if (p_type != 1u || (p_fsz == 0u && p_msz == 0u)) continue;
+            const uint64_t dst_off = uint64_t(p_pa) - min_pa;
+            if (p_fsz > 0u && uint64_t(p_off) + p_fsz <= mbn_len &&
+                dst_off + p_fsz <= ENUMA_VENUS_PIL_SIZE) {
+                memcpy(pil_bytes + dst_off, mbn + p_off, p_fsz);
+            }
+            if (p_msz > p_fsz && dst_off + p_msz <= ENUMA_VENUS_PIL_SIZE) {
+                memset(pil_bytes + dst_off + p_fsz, 0, p_msz - p_fsz);
+            }
+        }
+        __asm__ volatile("dsb sy" : : : "memory");
+        OSSafeReleaseNULL(g_pil_map);
+        OSSafeReleaseNULL(g_pil_desc);
+        g_pil_va = nullptr;
+        enuma_venus_diag[0] = static_cast<uint32_t>(ENUMA_VENUS_FW_LOADED);
+
+        pas_rc = sm8250_pas_call_ex(&pas, TZ_PIL_AUTH_RESET_ID, TZ_PIL_AUTH_ARGINFO,
+                                    ENUMA_VENUS_PAS_ID, 0u, 0u, nullptr, nullptr);
+        enuma_venus_diag[7] = static_cast<uint32_t>(pas_rc);
+        IOLog("EnumaVenus: PAS_AUTH_AND_RESET(0x09) rc=%d\n", pas_rc);
+    }
+
+    mdt_buf->complete(kIODirectionOut);
+    mdt_buf->release();
+    IOFreeData(mbn, mbn_len);
+
+    if (pas_rc != 0) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(pas_rc);
+        return;
+    }
+
+    /* 4. Attach Venus GIC SPI 206 IRQ (6-arg ABI matching EnumaDpuSmmu / EnumaGpuStage1) */
+    if (&armcpu_spi_attach) {
+        uint32_t irq_rb = 0u;
+        uint64_t irq_router = 0u;
+        IOReturn irc = armcpu_spi_attach(ENUMA_VIDC_GIC_INTID, false, venus_irq_isr,
+                                         nullptr, &irq_rb, &irq_router);
+        IOLog("EnumaVenus: armcpu_spi_attach(%u) rc=0x%x rb=0x%x router=0x%llx\n",
+              ENUMA_VIDC_GIC_INTID, irc, irq_rb, static_cast<unsigned long long>(irq_router));
+    }
+
+    /* 5. Allocate 2 MiB physically contiguous so UC_REGION_ADDR is guaranteed 1 MiB-aligned */
+    constexpr size_t kHfiAllocBytes = 0x00200000u; /* 2 MiB */
+    g_hfi_buf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+        static_cast<mach_vm_size_t>(kHfiAllocBytes), 0x00000000FFFFF000ULL);
+    if (!g_hfi_buf || g_hfi_buf->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        if (g_hfi_buf) { g_hfi_buf->release(); g_hfi_buf = nullptr; }
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-40);
+        return;
+    }
+    uint8_t *raw_va = static_cast<uint8_t *>(g_hfi_buf->getBytesNoCopy());
+    IOByteCount hfi_seg_len = 0;
+    uint64_t raw_pa = static_cast<uint64_t>(g_hfi_buf->getPhysicalSegment(0, &hfi_seg_len, kIOMemoryMapperNone));
+    uint64_t hfi_pa = (raw_pa + 0xFFFFFULL) & ~0xFFFFFULL;
+    uint64_t align_off = hfi_pa - raw_pa;
+    uint8_t *hfi_va = raw_va ? (raw_va + align_off) : nullptr;
+    if (!hfi_va || raw_pa == 0ULL || hfi_seg_len < kHfiAllocBytes ||
+        hfi_pa + ENUMA_HFI_UC_REGION_SIZE > 0xE0000000ULL) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-40);
+        IOLog("EnumaVenus: invalid HFI DMA raw=0x%llx aligned=0x%llx seg=%llu\n",
+              static_cast<unsigned long long>(raw_pa),
+              static_cast<unsigned long long>(hfi_pa),
+              static_cast<unsigned long long>(hfi_seg_len));
+        return;
+    }
+    if (enuma_hfi_init_queue_table(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES,
+                                   static_cast<uint32_t>(hfi_pa)) != 0) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-41);
+        return;
+    }
+    /* 5b. Read-only SMMU-500 check for venus_ns (SID 0x2100) & GFSR */
+    {
+        IOMemoryDescriptor *smmu_desc = nullptr;
+        IOMemoryMap *smmu_map = nullptr;
+        void *smmu_va = nullptr;
+        if (venus_map_mmio(ENUMA_APPS_SMMU_PHYS, ENUMA_APPS_SMMU_SIZE,
+                           &smmu_desc, &smmu_map, &smmu_va)) {
+            uint32_t idr0 = mmio_rd32(smmu_va, 0x20u);
+            uint32_t gfsr = mmio_rd32(smmu_va, 0x48u);
+            uint32_t num_smr = idr0 & 0xFFu;
+            if (num_smr == 0u || num_smr > 128u) num_smr = 128u;
+            bool exids = (idr0 & (1u << 8)) != 0u;
+            uint32_t id_bits = exids ? 0xFFFFu : 0x7FFFu;
+            bool found = false;
+            uint32_t f_slot = 0u, f_smr = 0u, f_s2cr = 0u;
+            for (uint32_t i = 0u; i < num_smr; ++i) {
+                uint32_t smr = mmio_rd32(smmu_va, 0x800u + i * 4u);
+                uint32_t s2cr = mmio_rd32(smmu_va, 0xC00u + i * 4u);
+                bool valid = exids ? ((s2cr & (1u << 10)) != 0u) : ((smr & (1u << 31)) != 0u);
+                if (!valid) continue;
+                uint32_t id = smr & id_bits;
+                uint32_t mask = (smr >> 16) & id_bits;
+                if ((id & ~mask) == (ENUMA_VENUS_SMMU_NS_SID & ~mask)) {
+                    found = true;
+                    f_slot = i;
+                    f_smr = smr;
+                    f_s2cr = s2cr;
+                    break;
+                }
+            }
+            enuma_venus_diag[5] = (gfsr != 0u ? gfsr : (found ? 0u : 0xDEAD2100u));
+            IOLog("EnumaVenus: SMMU venus_ns(0x2100) found=%d slot=%u smr=0x%08x s2cr=0x%08x gfsr=0x%08x\n",
+                  found ? 1 : 0, f_slot, f_smr, f_s2cr, gfsr);
+            OSSafeReleaseNULL(smmu_map);
+            OSSafeReleaseNULL(smmu_desc);
+        }
+    }
+
+    uint64_t sfr_pa = hfi_pa + ENUMA_HFI_SFR_OFFSET;
+    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+
+    /* 6. Apply sm8250_reg_preset & program HFI V6/Iris2 registers matching Linux venus_run() */
+    mmio_wr32(g_vidc_va, 0x000B0088u, 0u);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_UC_REGION_ADDR, static_cast<uint32_t>(hfi_pa));
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_UC_REGION_SIZE, ENUMA_HFI_UC_REGION_SIZE);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG2, static_cast<uint32_t>(hfi_pa));
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG1, 1u);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_SFR_ADDR, static_cast<uint32_t>(sfr_pa));
+
+    uint32_t mask_val = mmio_rd32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_MASK);
+    mask_val &= ~(ENUMA_VIDC_WRAPPER_INTR_A2H_BIT | ENUMA_VIDC_WRAPPER_INTR_WDT_BIT);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_MASK, mask_val);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_CTRL_INIT, ENUMA_VIDC_CTRL_INIT_READY);
+
+    uint32_t ctrl_st = 0u;
+    for (uint32_t i = 0u; i < 500u; ++i) {
+        IOSleep(5u);
+        ctrl_st = mmio_rd32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG0);
+        if (ctrl_st != 0u) break;
+    }
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2XSOFTINTEN, 1u);
+    mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_X2RPMH, 0u);
+    enuma_venus_diag[6] = ctrl_st;
+    uint32_t tz_cpu_st = mmio_rd32(g_vidc_va, 0x000C0010u);
+    IOLog("EnumaVenus: CTRL_STATUS=0x%08x tz_cpu=0x%08x hfi_pa=0x%llx irq=%u\n",
+          ctrl_st, tz_cpu_st, static_cast<unsigned long long>(hfi_pa), g_venus_irq_count);
+
+    if ((ctrl_st & ENUMA_VIDC_CTRL_STATUS_READY) == 0u || (ctrl_st & 0xFEu) == 4u) {
+        enuma_venus_diag[0] = static_cast<uint32_t>(ENUMA_VENUS_FW_LOADED);
+        enuma_venus_diag[1] = static_cast<uint32_t>(-42);
+        return;
+    }
+
+    /* 7. Send HFI_CMD_SYS_INIT & HFI_CMD_SYS_GET_PROPERTY(IMAGE_VERSION) */
+    uint8_t pkt[32];
+    size_t pkt_len = 0u;
+    if (enuma_venus_encode_sys_init(pkt, sizeof(pkt), 1u /* HFI_VIDEO_ARCH_OX */, &pkt_len) == 0 &&
+        enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
+        venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+        mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+    }
+
+    if (enuma_venus_encode_sys_get_property(pkt, sizeof(pkt),
+                                            ENUMA_HFI_PROP_SYS_IMAGE_VERSION, &pkt_len) == 0 &&
+        enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
+        venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+        mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+    }
+
+    /* 8. Poll MSG queue for SYS_INIT_DONE & IMAGE_VERSION (cap=4096B for Iris2 capabilities) */
+    bool init_ok = false;
+    static uint8_t rx[4096];
+    uint32_t msg_cnt = 0u;
+    uint32_t last_type = 0u, last_sz = 0u, last_err_w = 0u;
+    for (uint32_t i = 0u; i < 150u; ++i) {
+        IOSleep(10u);
+        venus_dcache_clean_inv(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+        size_t rx_len = 0u;
+        int rrc = 0;
+        while ((rrc = enuma_hfi_queue_read(hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, rx, sizeof(rx), &rx_len)) == 0) {
+            msg_cnt++;
+            last_sz = venus_le32(rx + 0u);
+            last_type = venus_le32(rx + 4u);
+            last_err_w = (rx_len >= 12u) ? venus_le32(rx + 8u) : 0u;
+            uint32_t err_type = 0u;
+            if (enuma_venus_parse_sys_init_done(rx, rx_len, &err_type) == 0) {
+                init_ok = true;
+                enuma_venus_diag[4] = 1u;
+                enuma_venus_diag[0] = static_cast<uint32_t>(ENUMA_VENUS_HFI_READY);
+                IOLog("EnumaVenus: HFI_MSG_SYS_INIT_DONE OK (sz=%zu)\n", rx_len);
+            } else {
+                char ver[64];
+                if (enuma_venus_parse_sys_image_version(rx, rx_len, ver, sizeof(ver)) == 0) {
+                    strlcpy(enuma_venus_fw_ver, ver, sizeof(enuma_venus_fw_ver));
+                    IOLog("EnumaVenus: FW version='%s'\n", enuma_venus_fw_ver);
+                } else {
+                    IOLog("EnumaVenus: MSG type=0x%08x sz=%zu w2=0x%08x\n",
+                          last_type, rx_len, last_err_w);
+                }
+            }
+        }
+        if (rrc < 0) {
+            struct enuma_hfi_queue_header *mqh = enuma_hfi_get_qhdr(hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+            snprintf(enuma_venus_fw_ver, sizeof(enuma_venus_fw_ver),
+                     "qerr=%d r=%u w=%u", rrc, mqh ? mqh->read_idx : 0u, mqh ? mqh->write_idx : 0u);
+            break;
+        }
+        if (init_ok && enuma_venus_fw_ver[0] != '(') break;
+    }
+
+    if (!init_ok) {
+        enuma_venus_diag[1] = static_cast<uint32_t>(-43);
+        if (enuma_venus_fw_ver[0] == '(') {
+            struct enuma_hfi_queue_header *mqh = enuma_hfi_get_qhdr(hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+            snprintf(enuma_venus_fw_ver, sizeof(enuma_venus_fw_ver),
+                     "n=%u t=0x%x s=%u e=%u r=%u w=%u",
+                     msg_cnt, last_type, last_sz, last_err_w,
+                     mqh ? mqh->read_idx : 0u, mqh ? mqh->write_idx : 0u);
+        }
+        IOLog("EnumaVenus: SYS_INIT_DONE timeout (irq=%u %s)\n", g_venus_irq_count, enuma_venus_fw_ver);
+    }
+}
+
+} // namespace
+
+extern "C" void enuma_venus_start(void)
+{
+    static uint32_t s_started = 0u;
+    if (!OSCompareAndSwap(0u, 1u, &s_started)) {
+        return;
+    }
+    uint32_t enabled = 0u;
+    if (!PE_parse_boot_argn("enuma-venus", &enabled, sizeof(enabled)) || enabled == 0u) {
+        return;
+    }
+    thread_t th = THREAD_NULL;
+    if (kernel_thread_start(venus_bringup_worker, nullptr, &th) == KERN_SUCCESS && th) {
+        thread_deallocate(th);
+    }
+}

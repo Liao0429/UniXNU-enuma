@@ -89,8 +89,8 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "d2f5ac27fb105b38d62f185d930867f6ce4d2f9bef58440711e86fe3376777fb",
-      "bytes": 140467
+      "sha256": "029a4858af9e386d4a9d9ebb144c0da08f144631794255c10e31ae78054c5e02",
+      "bytes": 147239
     },
     {
       "path": "package/usb/EnumaLastHangCore.h",
@@ -4797,7 +4797,7 @@
         {
           "path": "package/audio/EnumaAudioDriver.cpp",
           "kind": "source",
-          "sha256": "ed74a6f49e6a4b36037fa693a3a835dd9fe405ad7f8330a64c1e290de0b525a8"
+          "sha256": "782590fe9c7e535314b98eba2e791f3673e010729f4e2f5ba896e2c478ba58cf"
         },
         {
           "path": "package/wifi/EnumaWifiDriver.cpp",
@@ -4886,6 +4886,22 @@
         },
         {
           "path": "package/camera/EnumaCameraDriver.cpp",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenusCore.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenusCore.c",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenus.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenus.cpp",
           "kind": "source"
         },
         {

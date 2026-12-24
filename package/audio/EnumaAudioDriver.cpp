@@ -2480,11 +2480,16 @@ static void audio_start_worker(void *, wait_result_t)
     }
 }
 
+extern "C" void enuma_venus_start(void) __attribute__((weak_import));
 extern "C" void enuma_audio_start(void)
 {
     static bool started = false;
     if (started) return;
     started = true;
+
+    if (&enuma_venus_start) {
+        enuma_venus_start();
+    }
 
     thread_t thread = THREAD_NULL;
     if (kernel_thread_start(audio_start_worker, nullptr, &thread) == KERN_SUCCESS && thread) {
