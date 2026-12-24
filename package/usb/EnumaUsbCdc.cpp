@@ -109,6 +109,7 @@ extern "C" int enuma_dpu_snapshot_get_ubwc_info(uint32_t *out_active,
                                                 uint32_t *out_pixel_pitch,
                                                 uint32_t *out_flag_pitch,
                                                 uint32_t *out_total_bytes) __attribute__((weak_import));
+extern "C" void enuma_dpu_set_snap_linear_hold(bool hold) __attribute__((weak_import));
 extern "C" unsigned armcpu_stats_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 extern "C" int armcpu_psci_idle_control(int set, int value) __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
@@ -1676,12 +1677,42 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
         return;
     }
 
-    SnapPageReader rdr;
-    rdr.init(g_snap_pas, page_count);
     uint32_t ubwc_active = 0u, ubwc_poff = 0u, ubwc_ppitch = 0u, ubwc_fpitch = 0u, ubwc_total = 0u;
     if (&enuma_dpu_snapshot_get_ubwc_info != nullptr) {
         (void)enuma_dpu_snapshot_get_ubwc_info(&ubwc_active, &ubwc_poff, &ubwc_ppitch, &ubwc_fpitch, &ubwc_total);
     }
+    bool linear_hold_taken = false;
+    if (ubwc_active != 0u && &enuma_dpu_set_snap_linear_hold != nullptr) {
+        enuma_dpu_set_snap_linear_hold(true);
+        linear_hold_taken = true;
+        for (uint32_t retry = 0u; retry < 30u; ++retry) {
+            IOSleep(20u);
+            uint32_t cur_active = 0u;
+            if (enuma_dpu_snapshot_get_ubwc_info(&cur_active, &ubwc_poff, &ubwc_ppitch, &ubwc_fpitch, &ubwc_total) == 0 &&
+                cur_active == 0u) {
+                ubwc_active = 0u;
+                break;
+            }
+        }
+        uint32_t re_pages = 0u, re_w = 0u, re_h = 0u, re_stride = 0u;
+        if (enuma_dpu_snapshot_get_pages(g_snap_pas, 8192u, &re_pages, &re_w, &re_h, &re_stride) == 0 &&
+            re_pages > 0u && re_w > 0u && re_h > 0u && re_stride >= re_w * 4u && re_stride <= sizeof(g_snap_row_bgra)) {
+            page_count = re_pages;
+            w = re_w;
+            h = re_h;
+            stride = re_stride;
+        }
+    }
+    struct SnapLinearGuard {
+        bool held;
+        ~SnapLinearGuard() {
+            if (held && &enuma_dpu_set_snap_linear_hold != nullptr) {
+                enuma_dpu_set_snap_linear_hold(false);
+            }
+        }
+    } snap_guard{linear_hold_taken};
+    SnapPageReader rdr;
+    rdr.init(g_snap_pas, page_count);
     (void)ubwc_poff; (void)ubwc_ppitch; (void)ubwc_fpitch; (void)ubwc_total;
 
     if (!full) {
