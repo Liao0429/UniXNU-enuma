@@ -44,7 +44,25 @@ def build_hid(prelink, output, record):
     out = output / "hid"
     out.mkdir()
     source = out / "NativeHidInput.cpp"
-    hid_src = (DEVICE / "package/sensors/NativeHidInput.cpp").read_text()
+    hid_src = (HID_SOURCE / "NativeHidInput.cpp").read_text()
+    hid_src = one(
+        hid_src,
+        "    0x75,0x08,0x95,0x06,0x81,0x00,\n"
+        "    0x85,0x02,0x05,0x0c,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,",
+        "    0x75,0x08,0x95,0x06,0x81,0x00,0xc0,\n"
+        "    0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x02,\n"
+        "    0x05,0x0c,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,",
+    )
+    hid_src = one(
+        hid_src,
+        "self->buttons=static_cast<uint8_t>(uintptr_t(mask)&0xe);",
+        "self->buttons=static_cast<uint8_t>(uintptr_t(mask)&0xf);",
+    )
+    hid_src = one(
+        hid_src,
+        "static const int32_t kEdgeX=48*65536/3048,kEdgeY=48*65536/2032;",
+        "static const int32_t kEdgeX=24*65536/1600,kEdgeY=24*65536/2560;",
+    )
     source.write_text(hid_src)
     (out / "OriginalHidDeviceABI.h").write_text(hid["abi_header"]())
     publisher = (DEVICE / "candidates/bootprogress-hid-event-20261126/EnumaHidStandin.cpp").read_text()
