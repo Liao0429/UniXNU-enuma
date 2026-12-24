@@ -38,6 +38,9 @@ extern "C" volatile uint32_t native_gyro_hid_reports[4] = {}; // [0] driver boun
 // Optional SLPI device orientation fed by J716fSlpiProbe (ctx, orient_cmd [0..6 = AppleVendorMotion 0x64..0x6A, 0x100|idx = force]):
 extern "C" void native_orient_set_sink(void (*)(void *, uint32_t), void *) __attribute__((weak_import));
 extern "C" volatile uint32_t native_orient_hid_reports[4] = {}; // [0] driver bound, [1] orient, [2] last idx, [3] last IOReturn
+// Optional SLPI Ambient Light Sensor fed by EnumaSlpiProbe (ctx, als_mlux):
+extern "C" void native_als_set_sink(void (*)(void *, int32_t), void *) __attribute__((weak_import));
+extern "C" volatile uint32_t native_als_hid_reports[4] = {}; // [0] driver bound, [1] als, [2] last mlux, [3] last IOReturn
 // Optional touch digitizer fed by the board touch probe (kits/sheng/TouchProbe.cpp): finger set published with a seqlock.
 extern "C" {
 extern volatile uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
@@ -122,6 +125,16 @@ static const unsigned char orientDescriptor[]={
     0x15,0x00, 0x25,0x01, 0x55,0x00, 0x75,0x01, 0x95,0x07,
     0x19,0x64, 0x29,0x6a, 0x81,0x02,
     0x95,0x01, 0x81,0x03,
+    0xc0
+};
+// Ambient Light Sensor Application Collection (0x0020/0x41):
+//   Report 9: Illuminance (Usage 0x04D1), uint32 milli-lux with Unit Exponent -3 -> lux.
+static const unsigned char alsDescriptor[]={
+    0x05,0x20, 0x09,0x41, 0xa1,0x01,
+    0x85,0x09, 0x0a,0xd1,0x04,
+    0x15,0x00, 0x27,0xff,0xff,0xff,0x7f,
+    0x55,0x0d, 0x75,0x20, 0x95,0x01,
+    0x81,0x02,
     0xc0
 };
 #define TOUCH_FINGERS 10
@@ -607,6 +620,31 @@ class NativeHidInput : public IOHIDDevice {
         }
         return kIOReturnSuccess;
     }
+    static void alsNotify(void *context,int32_t alsMlux) {
+        NativeHidInput *self=static_cast<NativeHidInput *>(context);
+        if(self && self->inputLoop) {
+            self->inputLoop->runAction(&NativeHidInput::alsAction,self,
+                reinterpret_cast<void *>(uintptr_t(static_cast<uint32_t>(alsMlux))));
+        }
+    }
+    static IOReturn alsAction(OSObject *owner,void *p0,void *,void *,void *) {
+        NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self || self->sensorMode!=4)return kIOReturnSuccess;
+        if(!self->hasEventDriverCached())return kIOReturnSuccess;
+        const int32_t raw=static_cast<int32_t>(static_cast<uint32_t>(uintptr_t(p0)));
+        const uint32_t mlux=(raw>0)?static_cast<uint32_t>(raw):0u;
+        unsigned char r9[5]={9,
+            static_cast<unsigned char>(mlux&0xffu),
+            static_cast<unsigned char>((mlux>>8)&0xffu),
+            static_cast<unsigned char>((mlux>>16)&0xffu),
+            static_cast<unsigned char>((mlux>>24)&0xffu)};
+        IOBufferMemoryDescriptor *ab=IOBufferMemoryDescriptor::withBytes(r9,sizeof(r9),kIODirectionNone);
+        IOReturn rc=ab?self->submitReport(ab):kIOReturnNoMemory;
+        OSSafeReleaseNULL(ab);
+        native_als_hid_reports[1]=native_als_hid_reports[1]+1;
+        native_als_hid_reports[2]=mlux;
+        native_als_hid_reports[3]=static_cast<uint32_t>(rc);
+        return kIOReturnSuccess;
+    }
     bool hasEventDriverCached() {
         if(!eventDriverFound) {
             IORegistryEntry *driver=eventDriver(this,4);
@@ -614,6 +652,7 @@ class NativeHidInput : public IOHIDDevice {
             if(driver && sensorMode==1){native_sensor_hid_reports[0]=1;edge::install(driver);}
             else if(driver && sensorMode==2){native_gyro_hid_reports[0]=1;edge::install(driver);}
             else if(driver && sensorMode==3){native_orient_hid_reports[0]=1;edge::install(driver);}
+            else if(driver && sensorMode==4){native_als_hid_reports[0]=1;edge::install(driver);}
             else if(driver && (touchEnabled || touchOnly))edge::install(driver);
         }
         return eventDriverFound;
@@ -663,7 +702,7 @@ public:
     void setSensorMode(uint8_t m) {sensorMode=m;}
     IOWorkLoop *getWorkLoop() const override {return inputLoop;}
     OSString *newTransportString() const override {return OSString::withCString(sensorMode?"SLPI":(touchOnly?"SPI":"Virtual"));}
-    OSString *newProductString() const override {return OSString::withCString(sensorMode==1?"enuma SLPI Accelerometer":(sensorMode==2?"enuma SLPI Gyroscope":(sensorMode==3?"enuma SLPI Orientation":(touchOnly?"Offline touch digitizer":"Offline HID input probe"))));}
+    OSString *newProductString() const override {return OSString::withCString(sensorMode==1?"enuma SLPI Accelerometer":(sensorMode==2?"enuma SLPI Gyroscope":(sensorMode==3?"enuma SLPI Orientation":(sensorMode==4?"enuma SLPI Ambient Light":(touchOnly?"Offline touch digitizer":"Offline HID input probe")))));}
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
         if(!out)return kIOReturnBadArgument;
         if(sensorMode==1) {
@@ -676,6 +715,10 @@ public:
         }
         if(sensorMode==3) {
             *out=IOBufferMemoryDescriptor::withBytes(orientDescriptor,sizeof(orientDescriptor),kIODirectionNone);
+            return *out?kIOReturnSuccess:kIOReturnNoMemory;
+        }
+        if(sensorMode==4) {
+            *out=IOBufferMemoryDescriptor::withBytes(alsDescriptor,sizeof(alsDescriptor),kIODirectionNone);
             return *out?kIOReturnSuccess:kIOReturnNoMemory;
         }
         unsigned char combined[sizeof(descriptor)+sizeof(touchDescriptor)];
@@ -733,6 +776,7 @@ public:
         if(sensorMode==1){setProperty("Built-In",true);setProperty("SlpiMotionSensor",true);}
         else if(sensorMode==2){setProperty("Built-In",true);setProperty("SlpiGyroSensor",true);}
         else if(sensorMode==3){setProperty("Built-In",true);setProperty("SlpiOrientSensor",true);}
+        else if(sensorMode==4){setProperty("Built-In",true);setProperty("SlpiAlsSensor",true);}
         else if(touchOnly||touchEnabled){setProperty("Built-In",true);setProperty("DisplayIntegrated",true);setProperty("DigitizerCollectionDispatch",true);}
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         // macOS: WindowServer ties a digitizer to the display whose container ID equals the digitizer's kUSBContainerID (a UUID string,
@@ -750,6 +794,8 @@ public:
             if(&native_gyro_set_sink)native_gyro_set_sink(&NativeHidInput::gyroNotify,this);
         } else if(sensorMode==3) {
             if(&native_orient_set_sink)native_orient_set_sink(&NativeHidInput::orientNotify,this);
+        } else if(sensorMode==4) {
+            if(&native_als_set_sink)native_als_set_sink(&NativeHidInput::alsNotify,this);
         } else {
             if(touchOnly||touchEnabled) {
                 if(&native_touch_set_sink)native_touch_set_sink(&NativeHidInput::touchNotify,this);
@@ -767,6 +813,8 @@ public:
             if(&native_gyro_set_sink)native_gyro_set_sink(nullptr,nullptr);
         } else if(sensorMode==3) {
             if(&native_orient_set_sink)native_orient_set_sink(nullptr,nullptr);
+        } else if(sensorMode==4) {
+            if(&native_als_set_sink)native_als_set_sink(nullptr,nullptr);
         } else {
             if((touchOnly||touchEnabled) && &native_touch_set_sink)native_touch_set_sink(nullptr,nullptr);
             if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(nullptr,nullptr);
@@ -782,3 +830,4 @@ extern "C" IOService *native_hid_touch_allocate(void) {NativeHidInput *device=ne
 extern "C" IOService *native_hid_sensor_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setSensorMode(1);return device;}
 extern "C" IOService *native_hid_gyro_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setSensorMode(2);return device;}
 extern "C" IOService *native_hid_orient_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setSensorMode(3);return device;}
+extern "C" IOService *native_hid_als_allocate(void) {NativeHidInput *device=new NativeHidInput;if(device)device->setSensorMode(4);return device;}

@@ -22,6 +22,7 @@ extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_sensor_allocate(void);
 extern "C" IOService *native_hid_gyro_allocate(void);
 extern "C" IOService *native_hid_orient_allocate(void);
+extern "C" IOService *native_hid_als_allocate(void);
 extern "C" void enuma_touch_start(void);
 extern "C" void enuma_buttons_start(void);
 extern "C" void enuma_gpu_start(void) __attribute__((weak_import));
@@ -197,6 +198,50 @@ static void startStandin(IOService *resource)
                    unsigned(oValid), unsigned(oAtt));
         } else {
             printf("enuma HID stand-in: SLPI Orientation HID published\n");
+        }
+        /* Ensure kernel IOHIDEventDriver binds to Built-In 0x20/0x41 Ambient Light HID interface. */
+        if (gIOCatalogue) {
+            OSDictionary *pers = OSDictionary::withCapacity(6);
+            OSDictionary *pm = OSDictionary::withCapacity(1);
+            OSString *bid = OSString::withCString("com.apple.iokit.IOHIDFamily");
+            OSString *cls = OSString::withCString("IOHIDEventDriver");
+            OSString *prov = OSString::withCString("IOHIDInterface");
+            OSString *prod = OSString::withCString("enuma SLPI Ambient Light");
+            OSNumber *score = OSNumber::withNumber(1000000ULL, 32);
+            OSArray *arr = OSArray::withCapacity(1);
+            if (pers && pm && bid && cls && prov && prod && score && arr) {
+                pm->setObject("Product", prod);
+                pers->setObject("CFBundleIdentifier", bid);
+                pers->setObject("IOClass", cls);
+                pers->setObject("IOProviderClass", prov);
+                pers->setObject("IOProbeScore", score);
+                pers->setObject("IOMatchDefer", kOSBooleanTrue);
+                pers->setObject("IOPropertyMatch", pm);
+                arr->setObject(pers);
+                const bool added = gIOCatalogue->addDrivers(arr, false);
+                printf("enuma HID stand-in: ALS IOHIDEventDriver personality added=%u\n",
+                       unsigned(added));
+            }
+            OSSafeReleaseNULL(arr);
+            OSSafeReleaseNULL(score);
+            OSSafeReleaseNULL(prod);
+            OSSafeReleaseNULL(prov);
+            OSSafeReleaseNULL(cls);
+            OSSafeReleaseNULL(bid);
+            OSSafeReleaseNULL(pm);
+            OSSafeReleaseNULL(pers);
+        }
+        IOService *alsDev = native_hid_als_allocate();
+        const bool aValid = alsDev && alsDev->metaCast("IOHIDDevice") && alsDev->init();
+        const bool aAtt = aValid && alsDev->attach(resource);
+        const bool aStarted = aAtt && alsDev->start(resource);
+        if (!aStarted) {
+            if (aAtt) alsDev->detach(resource);
+            OSSafeReleaseNULL(alsDev);
+            printf("enuma HID stand-in: SLPI ALS start failed (v=%u a=%u)\n",
+                   unsigned(aValid), unsigned(aAtt));
+        } else {
+            printf("enuma HID stand-in: SLPI Ambient Light HID published\n");
         }
     }
     // On success retain the allocation for this boot, as on Orange Pi 5.
