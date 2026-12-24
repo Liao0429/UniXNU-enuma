@@ -279,7 +279,7 @@ def main():
     parser.add_argument("--input", type=Path, nargs=2)
     parser.add_argument("--adt-random-file", type=Path)
     parser.add_argument("--adt-random-sha256")
-    parser.add_argument("--diag-level", type=int, choices=(0, 1, 2), default=2)
+    parser.add_argument("--diag-level", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--metal-backend", choices=("adreno", "native"),
                         default=os.environ.get("ENUMA_METAL_BACKEND", "native").strip().lower())
     args = parser.parse_args()

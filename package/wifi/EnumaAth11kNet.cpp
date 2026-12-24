@@ -485,7 +485,7 @@ mbuf_t allocate_rx(size_t length) {
         if (!gRxSpare) gRxSpare = __atomic_exchange_n(&gRxSpareParked, static_cast<mbuf_t>(nullptr), __ATOMIC_ACQ_REL);
         if (!gRxSpare) {
             unsigned chunks = 1;
-            (void)mbuf_allocpacket_list(16, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
+            (void)mbuf_allocpacket_list(64, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
         }
         if (gRxSpare) {
             mbuf_t p = gRxSpare;
@@ -633,7 +633,7 @@ void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
     gRxTail = m;
     gRxPendingPackets++;
     gRxPendingBytes += static_cast<uint32_t>(length);
-    if (gRxPendingPackets >= 64) flush_rx();
+    if (gRxPendingPackets >= 32) flush_rx();
 }
 
 int flat_read(void *context, size_t offset, void *destination, size_t length) {
@@ -1288,7 +1288,7 @@ extern "C" void enuma_wifi_net_start(const uint8_t mac[6]) {
     if (e || !ifp) { logf(3, "wifi-net: alloc failed %d", e); return; }
     ifnet_set_mtu(ifp, 1500);
     ifnet_set_flags(ifp, IFF_BROADCAST | IFF_SIMPLEX | IFF_MULTICAST, 0xffff);
-    ifnet_set_baudrate(ifp, 54000000ULL);
+    ifnet_set_baudrate(ifp, 1000000000ULL);
     ifnet_set_hdrlen(ifp, 14);
     ifnet_set_addrlen(ifp, 6);
     ifnet_set_eflags(ifp, IFEF_ENQUEUE_MULTI, IFEF_ENQUEUE_MULTI);

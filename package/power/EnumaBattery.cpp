@@ -966,12 +966,12 @@ void EnumaBattery::fastchgThreadLoop()
                         }
                     }
                 } else if (prev_raw_usbin) {
-                    // Require 4 consecutive physically detached samples (~2s) AND valid SPMI reads
+                    // Require 2 consecutive physically detached samples (~1s) AND valid SPMI reads
                     // for both USBIN and TYPEC_MISC before clearing DWC3, preventing transient SPMI
-                    // glitches from dropping COM4.
+                    // glitches from dropping COM4 while making unplug UI response fast (~1s).
                     if (!raw_spmi.usbin_ok || !raw_spmi.misc_ok) {
                         raw_unplug_streak = 0u;
-                    } else if (++raw_unplug_streak >= 4u) {
+                    } else if (++raw_unplug_streak >= 2u) {
                         raw_unplug_streak = 0u;
                         prev_raw_usbin = false;
                         __atomic_fetch_add(&m_hotplugUnplugCnt, 1u, __ATOMIC_RELAXED);
@@ -2118,9 +2118,21 @@ void EnumaBattery::pollBattery()
 
     struct usbin_spmi_sample spmi = {};
     bool usb_in = readUsbinPresent(&spmi);
-    if (usb_in) {
+    const bool fast_unplug_pending = (__atomic_load_n(&m_needUnplugReset, __ATOMIC_ACQUIRE) != 0u);
+    if (usb_in && !fast_unplug_pending) {
         m_extDropStreak = 0u;
         m_debouncedExt = true;
+    } else if (fast_unplug_pending) {
+        m_extDropStreak = 0u;
+        m_debouncedExt = false;
+        m_chgDropStreak = 0u;
+        m_debouncedChg = false;
+    } else if (m_debouncedExt && spmi.usbin_ok && spmi.misc_ok) {
+        const bool cc_attached = ((spmi.misc & PMIC_TYPEC_CC_ATTACHED_BIT) != 0u);
+        if (!cc_attached || ++m_extDropStreak >= 2u) {
+            m_extDropStreak = 0u;
+            m_debouncedExt = false;
+        }
     } else if (m_debouncedExt && (spmi.usbin_ok || spmi.misc_ok)) {
         if (++m_extDropStreak >= 2u) {
             m_debouncedExt = false;
