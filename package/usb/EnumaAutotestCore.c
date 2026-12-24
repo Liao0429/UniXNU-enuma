@@ -249,6 +249,46 @@ static int is_appstore_container_log_path(const char *path)
     return 1;
 }
 
+static int is_bundle_sinf_path(const char *path)
+{
+    static const char k_prefix[] = "/private/var/containers/Bundle/Application/";
+    static const char k_mid[] = ".app/SC_Info/";
+    static const char k_ext[] = ".sinf";
+    const size_t prefix_len = sizeof(k_prefix) - 1u;
+    const size_t mid_len = sizeof(k_mid) - 1u;
+    const size_t ext_len = sizeof(k_ext) - 1u;
+    size_t len = 0u;
+    while (path[len] != '\0') len++;
+    if (len <= prefix_len + mid_len + ext_len + 2u) return 0;
+    for (size_t i = 0u; i < prefix_len; i++) {
+        if (path[i] != k_prefix[i]) return 0;
+    }
+    for (size_t i = 0u; i < ext_len; i++) {
+        if (path[len - ext_len + i] != k_ext[i]) return 0;
+    }
+    /* Match exactly <UUID>/<App>.app/SC_Info/<name>.sinf */
+    size_t slash = prefix_len;
+    while (slash < len && path[slash] != '/') slash++;
+    if (slash == prefix_len || slash >= len) return 0;
+    size_t mid_pos = slash + 1u;
+    int found_mid = 0;
+    while (mid_pos + mid_len < len - ext_len) {
+        size_t j = 0u;
+        while (j < mid_len && path[mid_pos + j] == k_mid[j]) j++;
+        if (j == mid_len) {
+            found_mid = 1;
+            break;
+        }
+        if (path[mid_pos] == '/') return 0;
+        mid_pos++;
+    }
+    if (!found_mid || mid_pos == slash + 1u) return 0;
+    for (size_t i = mid_pos + mid_len; i < len - ext_len; i++) {
+        if (path[i] == '/') return 0;
+    }
+    return 1;
+}
+
 int enuma_autotest_path_allowed(const char *path)
 {
     if (!path_syntax_valid(path)) {
@@ -261,7 +301,7 @@ int enuma_autotest_path_allowed(const char *path)
         }
     }
 
-    if (is_appstore_container_log_path(path)) {
+    if (is_appstore_container_log_path(path) || is_bundle_sinf_path(path)) {
         return 1;
     }
 
