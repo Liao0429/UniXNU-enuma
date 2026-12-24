@@ -19,10 +19,10 @@
 #define ENUMA_LIMITER_CEILING_S16 20675   /* -4.0 dBFS peak ceiling in s16 scale (prevents biquad overshoot clipping) */
 #define ENUMA_LIMITER_Q16_UNITY   65536u
 
-/* Sampled from Xiaomi enuma stock audio_policy_engine_stream_volumes_mi.xml (music, speaker). */
+/* High-floor smooth curve (same 0 dB max, -6.0 dB at 50%, -2.5 dB at 75%). */
 static const float enuma_volume_db_steps[17] = {
-    -72.0f, -55.0f, -46.5f, -39.5f, -31.5f, -26.0f, -23.0f, -20.5f, -17.5f,
-    -14.5f, -12.0f, -10.0f, -8.0f, -6.0f, -4.0f, -2.0f, 0.0f
+    -72.0f, -18.0f, -16.0f, -14.0f, -12.0f, -10.5f, -9.0f, -7.5f, -6.0f,
+    -5.0f, -4.0f, -3.2f, -2.5f, -1.8f, -1.2f, -0.6f, 0.0f
 };
 
 /* Precomputed 10^(enuma_volume_db_steps[i] / 20) for freestanding HAL software gain (no libm). */
