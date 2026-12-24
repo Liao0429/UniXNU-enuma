@@ -60,6 +60,7 @@ extern "C" void enuma_wifi_wake(void);
 
 extern "C" int enuma_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
 
+extern "C" volatile uint64_t enuma_wifi_last_io_ns __attribute__((weak_import));
 namespace {
 
 struct apple80211req {
@@ -867,6 +868,27 @@ int apple80211(bool set, apple80211req &rq) {
                 clock_interval_to_deadline(2000, kMillisecondScale, &at);
                 thread_call_enter_delayed(gCachedScan, at);
                 return 0;
+            }
+            /* Defer non-directed background scans while data plane is actively transferring
+             * (prevents 55-154 ms off-channel latency spikes during throughput tests/streaming). */
+            {
+                static uint32_t sLastScanCheckRx = 0u;
+                const uint32_t curRx = __atomic_load_n(&gRxFrames, __ATOMIC_RELAXED);
+                const uint32_t rxDelta = curRx - sLastScanCheckRx;
+                sLastScanCheckRx = curRx;
+                const uint64_t lastIo = (&enuma_wifi_last_io_ns != nullptr)
+                    ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0u;
+                const uint64_t nowNs = now * 1000000ULL;
+                const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 2000000000ULL : true);
+                if (link == ShengWifiLinkUp && !wantSsid && fresh && ioRecent && rxDelta >= 4u) {
+                    if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
+                    gScanning = 1;
+                    *scan_cursor_for_self(now) = 0u;
+                    uint64_t at;
+                    clock_interval_to_deadline(2000, kMillisecondScale, &at);
+                    thread_call_enter_delayed(gCachedScan, at);
+                    return 0;
+                }
             }
             const bool merged = __atomic_load_n(&gScanning, __ATOMIC_ACQUIRE) != 0;
             gScanning = 1;
