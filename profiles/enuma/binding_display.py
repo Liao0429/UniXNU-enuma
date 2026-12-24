@@ -69,10 +69,12 @@ def transform_display_sources(native_src, enuma_src):
         'extern "C" void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));\n'
         'extern "C" { volatile uint32_t enuma_frame_dt_ring[256] = {}; volatile uint32_t enuma_frame_dt_idx = 0u; '
         'volatile uint32_t enuma_frame_dt_idle_gaps = 0u; volatile uint64_t enuma_frame_last_ns = 0ULL; '
+        'volatile uint64_t enuma_active_frame_ns = 0ULL; '
         'volatile uint64_t enuma_last_frame_miss_ns = 0ULL; }\n'
         'static inline void enuma_record_frame_dt(uint64_t nowAbs) {\n'
         '    uint64_t _fns=0ULL;absolutetime_to_nanoseconds(nowAbs,&_fns);\n'
         '    const uint64_t _prev=enuma_frame_last_ns;enuma_frame_last_ns=_fns;\n'
+        '    if(_prev && _fns>_prev && (_fns-_prev)<50000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
         '    if(_prev && _fns>_prev){const uint64_t _du=(_fns-_prev)/1000ULL;\n'
         '        if(_du>100000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
         '        else if(_du>0ULL){\n'
@@ -146,9 +148,8 @@ def transform_display_sources(native_src, enuma_src):
         'extern "C" {\n'
         'extern volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));\n'
         'volatile uint32_t enuma_vsync_idle_diag[4] = {120u, 0u, 0u, 0u};\n'
-        'static uint64_t gEnumaLastFrameNs = 0;\n'
         'static uint32_t gEnumaIdleTickToggle = 0;\n'
-        'static bool gEnumaVsyncIn60 = false;\n'
+        'static uint32_t gEnumaVsyncIdleDiv = 1u;\n'
         'volatile uint32_t enuma_dpu_ubwc_diag[8] = {}; // [0]ready [1]decVer [2]ubwcFlips [3]uerrEvents [4]lastErr [5]mdss144 [6]ctrl2 [7]pred\n'
         'bool native_adreno_dpu_ubwc_ready(void) { return __atomic_load_n(&gEnumaDpuUbwcReady, __ATOMIC_ACQUIRE); }\n'
         'bool native_adreno_is_dpu_scanout_surface(uint64_t pa) {\n'
@@ -180,32 +181,55 @@ def transform_display_sources(native_src, enuma_src):
         '        native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);\n'
         '        native_legacy_vsync_observed(1,vsyncHz);\n',
         '        const uint64_t now=mach_absolute_time();\n'
+        '        enumaDispatchVsync(now);\n',
+    )
+    # 1b. Shared two-stage VBlank divider helper for BOTH HW DPU VBlank IRQ and software timer fallback
+    native_disp = one(
+        native_disp,
+        '    static void vsyncFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();}\n',
+        '    void enumaDispatchVsync(uint64_t now) {\n'
         '        uint64_t enumaNowNs=0;\n'
         '        absolutetime_to_nanoseconds(now,&enumaNowNs);\n'
         '        const uint64_t enumaTouchNs=(&enuma_last_touch_ns)?__atomic_load_n(&enuma_last_touch_ns,__ATOMIC_RELAXED):0ULL;\n'
-        '        const uint64_t enumaFrameNs=__atomic_load_n(&gEnumaLastFrameNs,__ATOMIC_RELAXED);\n'
+        '        const uint64_t enumaFrameNs=__atomic_load_n(&enuma_active_frame_ns,__ATOMIC_RELAXED);\n'
         '        const uint64_t enumaLastActNs=(enumaTouchNs>enumaFrameNs)?enumaTouchNs:enumaFrameNs;\n'
-        '        const bool enumaShouldIdle60=(vsyncHz>=120u && enumaLastActNs!=0ULL && enumaNowNs>enumaLastActNs && (enumaNowNs-enumaLastActNs)>=1800000000ULL);\n'
-        '        if(enumaShouldIdle60) {\n'
-        '            gEnumaVsyncIn60=true;\n'
-        '            __atomic_store_n(&enuma_vsync_idle_diag[0],60u,__ATOMIC_RELAXED);\n'
-        '            if((gEnumaIdleTickToggle++ & 1u)==0u) {\n'
-        '                native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval*2ull);\n'
-        '                native_legacy_vsync_observed(1,60u);\n'
+        '        const uint64_t enumaIdleNs=(vsyncHz>=120u && enumaLastActNs!=0ULL && enumaNowNs>enumaLastActNs)?(enumaNowNs-enumaLastActNs):0ULL;\n'
+        '        uint32_t enumaTargetDiv=1u;\n'
+        '        uint32_t enumaTargetHz=vsyncHz;\n'
+        '        if(enumaIdleNs>=5000000000ULL){enumaTargetDiv=4u;enumaTargetHz=30u;}\n'
+        '        else if(enumaIdleNs>=2000000000ULL){enumaTargetDiv=2u;enumaTargetHz=60u;}\n'
+        '        if(enumaTargetDiv>1u) {\n'
+        '            if(gEnumaVsyncIdleDiv!=enumaTargetDiv){gEnumaVsyncIdleDiv=enumaTargetDiv;gEnumaIdleTickToggle=0u;}\n'
+        '            __atomic_store_n(&enuma_vsync_idle_diag[0],enumaTargetHz,__ATOMIC_RELAXED);\n'
+        '            if(((gEnumaIdleTickToggle++) & (enumaTargetDiv-1u))==0u) {\n'
+        '                native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval*static_cast<uint64_t>(enumaTargetDiv));\n'
+        '                native_legacy_vsync_observed(1,enumaTargetHz);\n'
         '            } else {\n'
         '                __atomic_fetch_add(&enuma_vsync_idle_diag[2],1u,__ATOMIC_RELAXED);\n'
         '            }\n'
         '        } else {\n'
-        '            if(gEnumaVsyncIn60) {\n'
-        '                gEnumaVsyncIn60=false;gEnumaIdleTickToggle=0u;\n'
+        '            if(gEnumaVsyncIdleDiv>1u) {\n'
+        '                gEnumaVsyncIdleDiv=1u;gEnumaIdleTickToggle=0u;\n'
         '                __atomic_store_n(&enuma_vsync_idle_diag[0],vsyncHz,__ATOMIC_RELAXED);\n'
         '                __atomic_fetch_add(&enuma_vsync_idle_diag[3],1u,__ATOMIC_RELAXED);\n'
-        '                const uint32_t rampUs=(enumaTouchNs && enumaNowNs>=enumaTouchNs && (enumaNowNs-enumaTouchNs)<100000000ULL)?static_cast<uint32_t>((enumaNowNs-enumaTouchNs)/1000ULL):0u;\n'
+        '                uint32_t rampUs=0u;\n'
+        '                if(enumaTouchNs && enumaNowNs>=enumaTouchNs && (enumaNowNs-enumaTouchNs)<100000000ULL)rampUs=static_cast<uint32_t>((enumaNowNs-enumaTouchNs)/1000ULL);\n'
+        '                else if(enumaFrameNs && enumaNowNs>=enumaFrameNs && (enumaNowNs-enumaFrameNs)<100000000ULL)rampUs=static_cast<uint32_t>((enumaNowNs-enumaFrameNs)/1000ULL);\n'
         '                __atomic_store_n(&enuma_vsync_idle_diag[1],rampUs,__ATOMIC_RELAXED);\n'
         '            }\n'
         '            native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);\n'
         '            native_legacy_vsync_observed(1,vsyncHz);\n'
-        '        }\n',
+        '        }\n'
+        '    }\n'
+        '    static void vsyncFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();}\n',
+    )
+    native_disp = one(
+        native_disp,
+        '        if(vsyncArmed && vsyncWanted() && vsyncTimer) {\n'
+        '            native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);\n'
+        '            native_legacy_vsync_observed(1,vsyncHz);\n',
+        '        if(vsyncArmed && vsyncWanted() && vsyncTimer) {\n'
+        '            enumaDispatchVsync(now);\n',
     )
     # 2. Boot-arg compatibility: accept both unprefixed upstream and enuma sheng-* boot-args
     native_disp = one(

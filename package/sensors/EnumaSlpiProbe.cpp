@@ -2448,11 +2448,24 @@ void pumpHidDeliver() {
         ++addOrient;
     }
     if (sfn) {
+        static int32_t sLastSentAx = 0, sLastSentAy = 0, sLastSentAz = 0;
+        static uint32_t sLastMotionMs = 0u;
+        static bool sHasSentAccel = false;
         bool sendAccel = false;
         if (__atomic_load_n(&gHidPendingAccel, __ATOMIC_ACQUIRE) && (now - gHidLastAccelMs >= 50u)) {
             __atomic_store_n(&gHidPendingAccel, 0u, __ATOMIC_RELEASE);
             gHidLastAccelMs = now;
-            sendAccel = true;
+            const int32_t dx = (ax >= sLastSentAx) ? (ax - sLastSentAx) : (sLastSentAx - ax);
+            const int32_t dy = (ay >= sLastSentAy) ? (ay - sLastSentAy) : (sLastSentAy - ay);
+            const int32_t dz = (az >= sLastSentAz) ? (az - sLastSentAz) : (sLastSentAz - az);
+            if (!sHasSentAccel || dx >= 15 || dy >= 15 || dz >= 15 || orientCmd != 0xFFu) {
+                sLastSentAx = ax; sLastSentAy = ay; sLastSentAz = az;
+                sLastMotionMs = now;
+                sHasSentAccel = true;
+                sendAccel = true;
+            } else if ((now - sLastMotionMs) < 1500u) {
+                sendAccel = true;
+            }
         }
         if (sendAccel || orientCmd != 0xFFu) {
             sfn(sctx,
