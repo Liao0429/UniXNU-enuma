@@ -33,6 +33,7 @@ extern "C" {
 #include "EnumaGeniI2c.h"
 #include "Cs35l41Amp.h"
 #include "Cs35l41Halo.h"
+#include "EnumaSpeakerEffects.h"
 #include "EnumaAudioAbi.h"
 #include "J716fFat16.h"
 #include "Sm8250LpassAudio.h"
@@ -1067,6 +1068,9 @@ private:
 
     unsigned m_probedCount = 0;
     unsigned m_haloOkCount = 0;
+    ShengSpeakerEffects m_speakerFx = {};
+    uint32_t m_speakerFxMode = 3u;
+    uint64_t m_speakerFxPeriod = 0u;
     int16_t m_volumeDbQ8 = (int16_t)(-12 * 256);
     bool m_muted = false;
     bool m_ampsPowered = false;
@@ -1573,6 +1577,9 @@ bool EnumaAudioDriver::start(IOService *provider)
                                                  ENUMA_AUDIO_SLOT_BITS, ENUMA_AUDIO_BITS);
                 enuma_audio_diag[2] = static_cast<uint32_t>(rc);
                 if (rc == CS35L41_OK) {
+                    uint32_t fxMode = 3u;
+                    PE_parse_boot_argn("enuma-speaker-fx", &fxMode, sizeof(fxMode));
+                    m_speakerFxMode = (fxMode < SHENG_EFFECTS_MODES) ? fxMode : 0u;
                     uint32_t haloEn = 1u;
                     PE_parse_boot_argn("enuma-cs35-halo", &haloEn, sizeof(haloEn));
                     enuma_audio_halo_diag[3] = haloEn ? 1u : 0u;
@@ -2258,12 +2265,26 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                 } else if (m_haloOkCount == ENUMA_CS35L41_COUNT) {
                     // Bypass software 200 Hz / 2400 Hz crossover when all 8 CS35L41 Halo DSPs are active.
                     const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
-                    for (uint32_t f = 0u; f < chunk; ++f) {
-                        const int16_t xl = src[static_cast<size_t>(f) * 2u + 0u];
-                        const int16_t xr = src[static_cast<size_t>(f) * 2u + 1u];
-                        int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
-                        out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
-                        out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
+                    if (m_speakerFxMode != 0u && chunk <= kStreamChunkFrames) {
+                        int16_t fxBuf[kStreamChunkFrames * 2u];
+                        memcpy(fxBuf, src, chunk * 2u * sizeof(int16_t));
+                        sheng_effects_process(&m_speakerFx, fxBuf, chunk, m_speakerFxPeriod++,
+                                              m_speakerFxMode, 1u << 24);
+                        for (uint32_t f = 0u; f < chunk; ++f) {
+                            const int16_t xl = fxBuf[static_cast<size_t>(f) * 2u + 0u];
+                            const int16_t xr = fxBuf[static_cast<size_t>(f) * 2u + 1u];
+                            int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
+                            out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
+                            out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
+                        }
+                    } else {
+                        for (uint32_t f = 0u; f < chunk; ++f) {
+                            const int16_t xl = src[static_cast<size_t>(f) * 2u + 0u];
+                            const int16_t xr = src[static_cast<size_t>(f) * 2u + 1u];
+                            int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
+                            out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
+                            out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
+                        }
                     }
                 } else {
                     auto biquad_step = [](BiquadQ14 &st, int32_t x,
