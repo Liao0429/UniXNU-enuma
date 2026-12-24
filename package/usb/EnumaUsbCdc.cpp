@@ -41,6 +41,7 @@ extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_disp_rej_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_hist[8][4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_hist_cnt __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
@@ -1159,6 +1160,15 @@ static void emit_dpu_probe(UsbCdcContext *c)
                  "KTZ8866 cfg1=0x%02x cfg2=0x%02x full=0x%02x lvl=%u sp=%u goal=%u ms=%u ctrl=%u\r\n",
                  enuma_bl_diag[0], enuma_bl_diag[1], enuma_bl_diag[2], enuma_bl_diag[3],
                  enuma_bl_diag[4], enuma_bl_diag[5], enuma_bl_diag[6], enuma_bl_diag[7]);
+        tx_enqueue_str(c, line);
+    }
+    if (&enuma_disp_rej_diag) {
+        snprintf(line, sizeof(line),
+                 "DISP_REJ n=%u r=%u opt=0x%x surf=%ux%u src=%ux%u dstW=%u\r\n",
+                 enuma_disp_rej_diag[0], enuma_disp_rej_diag[1],
+                 enuma_disp_rej_diag[2], enuma_disp_rej_diag[3],
+                 enuma_disp_rej_diag[4], enuma_disp_rej_diag[5],
+                 enuma_disp_rej_diag[6], enuma_disp_rej_diag[7]);
         tx_enqueue_str(c, line);
     }
     if (&enuma_bl_wake_diag) {

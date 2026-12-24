@@ -152,6 +152,7 @@ def transform_display_sources(native_src, enuma_src):
         'static uint32_t gEnumaVsyncIdleDiv = 1u;\n'
         'void enuma_dpu_set_slot_ubwc(uint32_t iova, uint32_t active, uint32_t pixel_offset, uint32_t pixel_pitch, uint32_t flag_pitch, uint32_t total_bytes) __attribute__((weak_import));\n'
         'volatile uint32_t enuma_dpu_ubwc_diag[8] = {}; // [0]ready [1]decVer [2]ubwcFlips [3]uerrEvents [4]lastErr [5]mdss144 [6]ctrl2 [7]pred\n'
+        'volatile uint32_t enuma_disp_rej_diag[8] = {}; // [0]cnt [1]reason [2]opt0 [3]surfW [4]surfH [5]srcW [6]srcH [7]dstW\n'
         'static bool gEnumaSnapLinearHold = false;\n'
         'static uint32_t gEnumaSnapDpuqHits = 0u;\n'
         'static IOMemoryDescriptor *gEnumaLinearMem[4] = {};\n'
@@ -887,6 +888,25 @@ def transform_display_sources(native_src, enuma_src):
         "            if(liveCopy.begin(&video)) liveCopy.complete();\n"
         "            bootBlanked=false;\n",
     )
+    # Never expose stale UEFI Apple logo on non-direct fallback inside kickOnce()
+    kick = one(
+        kick,
+        "        if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();\n"
+        "        directToBoot();\n"
+        "        noteScanTaken(request,&scanBlank);\n",
+        "        if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();\n"
+        "        if(!bootBlanked && bootMapping) {\n"
+        "            PE_Video pv={};\n"
+        "            if(!PE_current_console(&pv) && pv.v_width && pv.v_height &&\n"
+        "               native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n"
+        "                   bootMapping->getLength(),pv.v_rowBytes,(uint32_t)pv.v_width,(uint32_t)pv.v_height,0xFF000000U)) {\n"
+        '                __asm__ volatile("dsb sy" ::: "memory");\n'
+        "                shadowValid=false;bootBlanked=true;\n"
+        "            }\n"
+        "        }\n"
+        "        directToBoot();\n"
+        "        noteScanTaken(request,&scanBlank);\n",
+    )
     # Scaled blit (!nativeFull) path
     kick = one(
         kick,
@@ -986,6 +1006,16 @@ def transform_display_sources(native_src, enuma_src):
         native_disp,
         "        native_legacy_swap_validation_observed(accepted,reason,request,surface);return accepted;\n",
         "        enuma_bp_display_mark(accepted ? ENUMA_DISPLAY_VALIDATE_ACCEPT : ENUMA_DISPLAY_VALIDATE_REJECT);\n"
+        "        if(!accepted && request) {\n"
+        "            auto rb=reinterpret_cast<const unsigned char *>(request);\n"
+        "            uint32_t rw=0,rh=0,ro=0,rsW=0,rsH=0,rdW=0;\n"
+        "            memcpy(&ro,rb+kRequestOptions,4);memcpy(&rsW,rb+kRequestRect0+8,4);memcpy(&rsH,rb+kRequestRect0+12,4);memcpy(&rdW,rb+kRequestRect1+8,4);\n"
+        "            if(surface){rw=(uint32_t)native_legacy_surface_width(surface);rh=(uint32_t)native_legacy_surface_height(surface);}\n"
+        "            enuma_disp_rej_diag[0]=enuma_disp_rej_diag[0]+1u;\n"
+        "            enuma_disp_rej_diag[1]=reason;enuma_disp_rej_diag[2]=ro;\n"
+        "            enuma_disp_rej_diag[3]=rw;enuma_disp_rej_diag[4]=rh;\n"
+        "            enuma_disp_rej_diag[5]=rsW;enuma_disp_rej_diag[6]=rsH;enuma_disp_rej_diag[7]=rdW;\n"
+        "        }\n"
         "        native_legacy_swap_validation_observed(accepted,reason,request,surface);return accepted;\n",
     )
     native_disp = one(
