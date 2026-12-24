@@ -1,0 +1,17 @@
+# Cherry-picked from upstream https://github.com/UniXNU/NativeMetal (MIT / upstream license)
+# - PR #111: enable ca-triple-buffer (CA_FORCE_TRIPLE_BUFFERED_LATENCY) by default (override: ca-triple-buffer=0)
+# Applied standalone on top of enuma NativeMetal A650 baseline patches 0001-0025.
+
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -2751,8 +2751,8 @@
+     const char *prog = getprogname();
+     if (!prog || (strcmp(prog, "WindowServer") != 0 && strcmp(prog, "backboardd") != 0)) return;
+ 
+-    // 1. ca-triple-buffer=1 -> CA_FORCE_TRIPLE_BUFFERED_LATENCY
+-    if (nm_v2_bootarg_set("ca-triple-buffer=1")) {
++    // 1. ca-triple-buffer (default on; override with ca-triple-buffer=0) -> CA_FORCE_TRIPLE_BUFFERED_LATENCY
++    if (!nm_v2_bootarg_set("ca-triple-buffer=0")) {
+         auto setOption = reinterpret_cast<void (*)(unsigned, bool)>(dlsym(RTLD_DEFAULT, "CASetDebugOption"));
+         auto optionName = reinterpret_cast<const char *(*)(unsigned)>(dlsym(RTLD_DEFAULT, "CAGetDebugOptionEnvVariableName"));
+         unsigned index = ~0u;
