@@ -2490,9 +2490,15 @@ void pumpHidDeliver() {
     void *actx = __atomic_load_n(&gAlsSinkCtx, __ATOMIC_ACQUIRE);
     if (afn && __atomic_load_n(&gHidPendingAls, __ATOMIC_ACQUIRE) && (now - gHidLastAlsMs >= 50u)) {
         __atomic_store_n(&gHidPendingAls, 0u, __ATOMIC_RELEASE);
-        gHidLastAlsMs = now;
-        afn(actx, als);
-        ++addAls;
+        static bool sAlsSeenPositive = false;
+        if (als > 0) {
+            sAlsSeenPositive = true;
+        }
+        if (sAlsSeenPositive) {
+            gHidLastAlsMs = now;
+            afn(actx, als);
+            ++addAls;
+        }
     }
 
     if (slock) IOLockUnlock(slock);

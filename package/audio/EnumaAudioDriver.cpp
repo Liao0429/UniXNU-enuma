@@ -1923,7 +1923,18 @@ void EnumaAudioDriver::setIoActive(bool active)
             m_ioActiveCount--;
         }
         if (m_ioActiveCount == 0u) {
-            // Keep amps powered for 4 s after StopIO so short system sounds (e.g. lock.caf)
+            // Clear unread future ring slots on StopIO so rapid ringtone switches
+            // never mix or collide with the previous sound's queued tail.
+            if (m_ring) {
+                const uint64_t head = m_paceNextFrame;
+                for (uint32_t i = 0u; i < ENUMA_AUDIO_RING_FRAMES / 2u; ++i) {
+                    const uint32_t idx = static_cast<uint32_t>((head + i) & (ENUMA_AUDIO_RING_FRAMES - 1u));
+                    int16_t *slot = m_ring + static_cast<size_t>(idx) * ENUMA_AUDIO_OUT_CHANNELS;
+                    slot[0] = 0;
+                    slot[1] = 0;
+                }
+            }
+            // Keep amps powered for 15 s after StopIO so short system sounds (e.g. lock.caf)
             // never get clipped by immediate power-down; runPacingLoop powers them down after idle.
             uint64_t idleDeadline = 0u;
             clock_interval_to_deadline(15000u, kMillisecondScale, &idleDeadline);

@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "d7be5132a9aaf463024e839a4b432a4d5fdf737cbdaf7e11836d77770e2037e9"
+          "sha256": "8b6e3230c81d39aefb5213c675ff47c6c7a8d4e24915c7fee4ab777c73e54508"
         },
         {
           "path": "profiles/enuma/direct-board.py",

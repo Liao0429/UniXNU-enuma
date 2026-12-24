@@ -2297,8 +2297,8 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         uint64_t t = (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime;
         for (UInt32 i = 0u; i < inIOBufferFrameSize; ++i, ++t) {
             int16_t *dst = ring + 2u * (t & (ENUMA_AUDIO_RING_FRAMES - 1u));
-            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 16384.0f);
-            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 16384.0f);
+            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 23170.0f);
+            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 23170.0f);
             /* Smooth soft-knee compression above +/-24576 (-2.5 dBFS) to avoid hard-clip harshness. */
             if (sl > 24576) {
                 int32_t ov = sl - 24576;

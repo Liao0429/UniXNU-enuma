@@ -706,6 +706,25 @@ def transform_display_sources(native_src, enuma_src):
     )
     native_disp = one(
         native_disp,
+        "                    if(native_legacy_rect_in_bounds(srcRect,surfW,surfH) &&\n"
+        "                       nativeScanoutFormat(format,planes) &&\n"
+        "                       memory && memory->metaCast(\"IOMemoryDescriptor\") &&\n"
+        "                       native_legacy_surface_bounds_bpp(srcRect[0]+srcRect[2],srcRect[1]+srcRect[3],bpp,\n"
+        "                           native_legacy_surface_stride(surface),\n"
+        "                           native_legacy_surface_allocation(surface),memory->getLength())) {",
+        "                    if(native_legacy_rect_in_bounds(srcRect,surfW,surfH) &&\n"
+        "                       nativeScanoutFormat(format,planes) &&\n"
+        "                       (!directOn || (!nativeHalf(format,planes) &&\n"
+        "                           native_legacy_is_full_rect(srcRect,width,height) &&\n"
+        "                           native_legacy_is_full_rect(dstRect,width,height) &&\n"
+        "                           surfW>=width && surfH>=height)) &&\n"
+        "                       memory && memory->metaCast(\"IOMemoryDescriptor\") &&\n"
+        "                       native_legacy_surface_bounds_bpp(srcRect[0]+srcRect[2],srcRect[1]+srcRect[3],bpp,\n"
+        "                           native_legacy_surface_stride(surface),\n"
+        "                           native_legacy_surface_allocation(surface),memory->getLength())) {",
+    )
+    native_disp = one(
+        native_disp,
         "    void free() override {stopVsync();",
         "    void free() override {enuma_live_close();stopVsync();",
     )
