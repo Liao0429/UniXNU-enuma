@@ -235,7 +235,7 @@ static void cpufreq_worker(void *, wait_result_t)
 {
     uint32_t mode = 0u;
     PE_parse_boot_argn("enuma-cpufreq", &mode, sizeof(mode));
-    uint32_t boost_ms = 1200u;
+    uint32_t boost_ms = 600u;
     PE_parse_boot_argn("enuma-cpufreq-boost-ms", &boost_ms, sizeof(boost_ms));
     uint32_t idle_drop_ms = 3000u;
     PE_parse_boot_argn("enuma-idle-drop-ms", &idle_drop_ms, sizeof(idle_drop_ms));
@@ -369,9 +369,10 @@ static void cpufreq_worker(void *, wait_result_t)
             launch_boost_until_ns = now_ns + 1500ULL * 1000000ULL;
         }
         const bool launch_boost = thermal_boost_ok && ui_ready && (now_ns < launch_boost_until_ns);
-        const bool touch_boost = boot_boost || miss_boost || launch_boost ||
-                                 (thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
-                                  (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns));
+        const bool full_boost = boot_boost || miss_boost || launch_boost;
+        const bool touch_only = thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
+                                (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns);
+        const bool touch_boost = full_boost || touch_only;
 
         const uint32_t cur_gpu_calls = __atomic_load_n(&native_adreno_metal_diag.calls, __ATOMIC_RELAXED);
         const uint32_t cur_flips = (&native_legacy_swapstat)
@@ -446,8 +447,8 @@ static void cpufreq_worker(void *, wait_result_t)
                 return pick_row_for_khz(dom, need_khz);
             };
             want0 = cluster_want(doms[EPSS_DOM_SILVER], u0, boot_boost);
-            want1 = cluster_want(doms[EPSS_DOM_GOLD],   u1, touch_boost);
-            want2 = cluster_want(doms[EPSS_DOM_PRIME],  u2, touch_boost);
+            want1 = cluster_want(doms[EPSS_DOM_GOLD],   u1, full_boost);
+            want2 = cluster_want(doms[EPSS_DOM_PRIME],  u2, full_boost);
         } else {
             uint32_t ncpus = __atomic_load_n(&processor_avail_count, __ATOMIC_RELAXED);
             if (ncpus == 0u) ncpus = 8u;
@@ -457,8 +458,8 @@ static void cpufreq_worker(void *, wait_result_t)
             uint32_t load_pct  = (load_raw * 100u) / (ncpus * XNU_LOAD_SCALE);
             if (load_pct > 100u) load_pct = 100u;
             want0 = compute_cluster_target(doms[EPSS_DOM_SILVER].rows, 25u, 60u, load_pct, false);
-            want1 = compute_cluster_target(doms[EPSS_DOM_GOLD].rows,   20u, 50u, load_pct, touch_boost);
-            want2 = compute_cluster_target(doms[EPSS_DOM_PRIME].rows,  15u, 45u, load_pct, touch_boost);
+            want1 = compute_cluster_target(doms[EPSS_DOM_GOLD].rows,   20u, 50u, load_pct, full_boost);
+            want2 = compute_cluster_target(doms[EPSS_DOM_PRIME].rows,  15u, 45u, load_pct, full_boost);
         }
 
         if (frame_floor && thermal_boost_ok) {
@@ -466,9 +467,13 @@ static void cpufreq_worker(void *, wait_result_t)
             want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   75u);
             want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  75u);
         }
-        if (touch_boost && thermal_boost_ok) {
-            // Peer alignment (j716f): boost Silver E-cores (display/touch/fencePass loops) to 100% during touch.
+        if (full_boost && thermal_boost_ok) {
             want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 100u);
+        } else if (touch_only && thermal_boost_ok) {
+            // Gentle HID touch floor (aligned with UniXNU-sheng HID_GENTLE): avoid pinning all cores to turbo on bare tap.
+            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 75u);
+            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   65u);
+            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  60u);
         }
 
         // Apply closed-loop TSENS thermal ceiling per cluster (if active).
