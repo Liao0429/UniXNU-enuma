@@ -126,6 +126,102 @@ int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size)
     return 0;
 }
 
+int enuma_venus_encode_session_init(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t domain, uint32_t codec, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_INIT_PKT_BYTES) {
+        return -1;
+    }
+    put_le32(out + 0,  ENUMA_HFI_SESSION_INIT_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SYS_SESSION_INIT);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, domain);
+    put_le32(out + 16, codec);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_INIT_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_session_cmd(uint8_t *out, size_t cap, uint32_t cmd_type,
+                                   uint32_t session_id, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_CMD_PKT_BYTES) {
+        return -1;
+    }
+    put_le32(out + 0, ENUMA_HFI_SESSION_CMD_PKT_BYTES);
+    put_le32(out + 4, cmd_type);
+    put_le32(out + 8, session_id);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_CMD_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
+                           uint32_t input_tag, uint32_t flags, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_ETB_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_ETB_PKT_BYTES);
+    /* struct hfi_session_empty_buffer_compressed_pkt */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_ETB_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_EMPTY_BUFFER);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 20, flags);
+    put_le32(out + 32, 0u);          /* offset */
+    put_le32(out + 36, alloc_len);
+    put_le32(out + 40, filled_len);
+    put_le32(out + 44, input_tag);
+    put_le32(out + 48, buf_iova);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_ETB_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t output_tag,
+                           size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_FTB_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_FTB_PKT_BYTES);
+    /* struct hfi_session_fill_buffer_pkt */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_FTB_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_FILL_BUFFER);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, ENUMA_HFI_BUFFER_OUTPUT); /* stream_id */
+    put_le32(out + 16, 0u);                      /* offset */
+    put_le32(out + 20, alloc_len);
+    put_le32(out + 24, 0u);                      /* filled_len */
+    put_le32(out + 28, output_tag);
+    put_le32(out + 32, buf_iova);                /* packet_buffer */
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_FTB_PKT_BYTES;
+    }
+    return 0;
+}
+
+uint32_t enuma_venus_crc32(const uint8_t *data, size_t len)
+{
+    if (!data || len == 0u) {
+        return 0u;
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0u; i < len; ++i) {
+        crc ^= (uint32_t)data[i];
+        for (int b = 0; b < 8; ++b) {
+            uint32_t mask = -(crc & 1u);
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
 int enuma_hfi_init_queue_table(uint8_t *base, size_t total_bytes, uint32_t base_iova)
 {
     if (!base || total_bytes < ENUMA_HFI_TOTAL_MEM_BYTES) {

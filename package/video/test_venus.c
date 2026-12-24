@@ -44,17 +44,33 @@ int main(void)
     resp[0] = 32u;
     assert(enuma_venus_parse_sys_init_done(resp, sizeof(resp), &err_type) == -2);
 
-    /* Parse SYS_PROPERTY_INFO image version */
+    /* Parse SYS_PROPERTY_INFO image version (0x0002000A) */
     uint8_t vpkt[40];
     memset(vpkt, 0, sizeof(vpkt));
     vpkt[0] = sizeof(vpkt);
-    vpkt[4] = 0x02u; vpkt[5] = 0x00u; vpkt[6] = 0x02u; vpkt[7] = 0x00u; /* PROPERTY_INFO */
+    vpkt[4] = 0x0Au; vpkt[5] = 0x00u; vpkt[6] = 0x02u; vpkt[7] = 0x00u; /* PROPERTY_INFO */
     vpkt[8] = 1u;
     vpkt[12] = ENUMA_HFI_PROP_SYS_IMAGE_VERSION;
     memcpy(vpkt + 16, "VIDEO.VE.5.4-00012", 18);
     char ver[64];
     assert(enuma_venus_parse_sys_image_version(vpkt, sizeof(vpkt), ver, sizeof(ver)) == 0);
     assert(strcmp(ver, "VIDEO.VE.5.4-00012") == 0);
+
+    /* Session lifecycle encoders + CRC32 */
+    uint8_t spkt[64];
+    size_t slen = 0u;
+    assert(enuma_venus_encode_session_init(spkt, 8u, 1u, ENUMA_HFI_SESSION_TYPE_DEC,
+                                           ENUMA_HFI_VIDEO_CODEC_H264, &slen) == -1);
+    assert(enuma_venus_encode_session_init(spkt, sizeof(spkt), 1u, ENUMA_HFI_SESSION_TYPE_DEC,
+                                           ENUMA_HFI_VIDEO_CODEC_H264, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_INIT_PKT_BYTES);
+    assert(enuma_venus_encode_session_cmd(spkt, sizeof(spkt), ENUMA_HFI_CMD_SESSION_START, 1u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_CMD_PKT_BYTES);
+    assert(enuma_venus_encode_etb(spkt, sizeof(spkt), 1u, 0x80000000u, 65536u, 1695u, 7u, 1u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_ETB_PKT_BYTES);
+    assert(enuma_venus_encode_ftb(spkt, sizeof(spkt), 1u, 0x80100000u, 131072u, 9u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_FTB_PKT_BYTES);
+    assert(enuma_venus_crc32((const uint8_t *)"123456789", 9u) == 0xCBF43926u);
 
     /* Firmware bounds checks */
     assert(enuma_venus_validate_fw_bounds(0u, 1024u) == -1);

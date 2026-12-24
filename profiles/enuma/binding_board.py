@@ -130,6 +130,7 @@ def build_board(output, record, headers):
     shutil.copyfile(camera_dir / "EnumaCameraSensor.h", out / "EnumaCameraSensor.h")
     shutil.copyfile(video_dir / "EnumaVenusCore.h", out / "EnumaVenusCore.h")
     shutil.copyfile(video_dir / "EnumaVenus.h", out / "EnumaVenus.h")
+    shutil.copyfile(video_dir / "EnumaVenusTestFrame.h", out / "EnumaVenusTestFrame.h")
     for shdr in ("EnumaSlpiBoard.h", "EnumaFastRpcCore.h", "EnumaQrtrCore.h",
                  "EnumaSensorsPack.h", "J716fExt4Ro.h"):
         shutil.copyfile(sensors_dir / shdr, out / shdr)

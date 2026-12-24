@@ -89,8 +89,8 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "029a4858af9e386d4a9d9ebb144c0da08f144631794255c10e31ae78054c5e02",
-      "bytes": 147239
+      "sha256": "fccfa36c3ceab5ae5d554256c86ec1a9f1d7096cf0d1f248b8e3368c06e18a08",
+      "bytes": 147756
     },
     {
       "path": "package/usb/EnumaLastHangCore.h",
@@ -4902,6 +4902,10 @@
         },
         {
           "path": "package/video/EnumaVenus.cpp",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenusTestFrame.h",
           "kind": "source"
         },
         {

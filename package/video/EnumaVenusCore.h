@@ -94,19 +94,51 @@ extern "C" {
 #define ENUMA_VIDC_CTRL_STATUS_READY    0x00000001u
 #define ENUMA_VIDC_CTRL_STATUS_PC_READY 0x00000100u
 
-/* HFI Gen1 packet types */
-#define ENUMA_HFI_CMD_SYS_INIT          0x00010001u
-#define ENUMA_HFI_CMD_SYS_PC_PREP       0x00010002u
-#define ENUMA_HFI_CMD_SYS_GET_PROPERTY  0x00010005u
-#define ENUMA_HFI_MSG_SYS_INIT_DONE     0x00020001u
-#define ENUMA_HFI_MSG_SYS_PROPERTY_INFO 0x00020002u
+/* HFI Gen1/V6 packet types (verified against upstream Linux hfi_cmds.h / hfi_msgs.h) */
+#define ENUMA_HFI_CMD_SYS_INIT                 0x00010001u
+#define ENUMA_HFI_CMD_SYS_PC_PREP              0x00010002u
+#define ENUMA_HFI_CMD_SYS_GET_PROPERTY         0x00010005u
+#define ENUMA_HFI_CMD_SYS_SESSION_INIT         0x00010007u
+#define ENUMA_HFI_CMD_SYS_SESSION_END          0x00010008u
+#define ENUMA_HFI_CMD_SESSION_SET_PROPERTY     0x00011001u
+#define ENUMA_HFI_CMD_SESSION_LOAD_RESOURCES   0x00211001u
+#define ENUMA_HFI_CMD_SESSION_START            0x00211002u
+#define ENUMA_HFI_CMD_SESSION_STOP             0x00211003u
+#define ENUMA_HFI_CMD_SESSION_EMPTY_BUFFER     0x00211004u
+#define ENUMA_HFI_CMD_SESSION_FILL_BUFFER      0x00211005u
+#define ENUMA_HFI_CMD_SESSION_RELEASE_RES      0x0021100Cu
+
+#define ENUMA_HFI_MSG_SYS_INIT_DONE            0x00020001u
+#define ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE    0x00020006u
+#define ENUMA_HFI_MSG_SYS_SESSION_END_DONE     0x00020007u
+#define ENUMA_HFI_MSG_SYS_PROPERTY_INFO        0x0002000Au
+#define ENUMA_HFI_MSG_EVENT_NOTIFY             0x00021001u
+#define ENUMA_HFI_MSG_SESSION_LOAD_RES_DONE    0x00221001u
+#define ENUMA_HFI_MSG_SESSION_START_DONE       0x00221002u
+#define ENUMA_HFI_MSG_SESSION_STOP_DONE        0x00221003u
+#define ENUMA_HFI_MSG_SESSION_EBD              0x00221007u
+#define ENUMA_HFI_MSG_SESSION_FBD              0x00221008u
+#define ENUMA_HFI_MSG_SESSION_REL_RES_DONE     0x0022100Au
+
+/* Session domain & codec IDs (Linux hfi_helper.h) */
+#define ENUMA_HFI_SESSION_TYPE_DEC             0x00000002u
+#define ENUMA_HFI_VIDEO_CODEC_H264             0x00000002u
+#define ENUMA_HFI_VIDEO_CODEC_HEVC             0x00000010u
+#define ENUMA_HFI_COLOR_FORMAT_NV12            0x00000002u
+#define ENUMA_HFI_PROP_UNCOMPRESSED_FMT_SELECT 0x00001003u
+#define ENUMA_HFI_BUFFER_OUTPUT                0x00000002u
 
 /* HFI system property IDs */
-#define ENUMA_HFI_PROP_SYS_IMAGE_VERSION 0x00000007u
+#define ENUMA_HFI_PROP_SYS_IMAGE_VERSION       0x00000007u
 
-#define ENUMA_HFI_SYS_INIT_PKT_BYTES     12u
-#define ENUMA_HFI_SYS_GET_PROP_PKT_BYTES 16u
-#define ENUMA_HFI_ARCH_TYPE_V5           0u
+#define ENUMA_HFI_SYS_INIT_PKT_BYTES           12u
+#define ENUMA_HFI_SYS_GET_PROP_PKT_BYTES       16u
+#define ENUMA_HFI_SESSION_INIT_PKT_BYTES       20u
+#define ENUMA_HFI_SESSION_CMD_PKT_BYTES        12u
+#define ENUMA_HFI_SESSION_ETB_PKT_BYTES        52u
+#define ENUMA_HFI_SESSION_FTB_PKT_BYTES        44u
+#define ENUMA_HFI_ARCH_TYPE_V5                 0u
+#define ENUMA_HFI_ARCH_TYPE_OX                 1u
 
 /* HFI Gen1 shared queue geometry */
 #define ENUMA_HFI_IFACEQ_NUM             3u
@@ -185,6 +217,19 @@ int enuma_venus_encode_sys_get_property(uint8_t *out, size_t cap, uint32_t prop_
 int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *out_err_type);
 int enuma_venus_parse_sys_image_version(const uint8_t *buf, size_t len, char *out_ver, size_t cap);
 int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size);
+
+/* HFI Gen1/V6 session lifecycle packet encoders & CRC32 helper */
+int enuma_venus_encode_session_init(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t domain, uint32_t codec, size_t *out_len);
+int enuma_venus_encode_session_cmd(uint8_t *out, size_t cap, uint32_t cmd_type,
+                                   uint32_t session_id, size_t *out_len);
+int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
+                           uint32_t input_tag, uint32_t flags, size_t *out_len);
+int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t output_tag,
+                           size_t *out_len);
+uint32_t enuma_venus_crc32(const uint8_t *data, size_t len);
 
 /* HFI Gen1 shared-memory queue table & circular ring helpers */
 int enuma_hfi_init_queue_table(uint8_t *base, size_t total_bytes, uint32_t base_iova);

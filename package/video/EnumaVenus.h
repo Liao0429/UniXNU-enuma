@@ -24,6 +24,7 @@ extern volatile uint32_t enuma_venus_diag[8];
 extern char enuma_venus_fw_ver[64];
 
 void enuma_venus_start(void);
+int enuma_venus_run_self_test(char *out_buf, int out_cap);
 
 #ifdef __cplusplus
 }
