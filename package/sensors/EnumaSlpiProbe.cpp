@@ -806,6 +806,7 @@ struct KnownSensor {
 
 struct PendingResume {
     uint32_t dstNode;
+    uint32_t dstPort;
     uint32_t clientNode;
     uint32_t clientPort;
 };
@@ -1018,9 +1019,9 @@ constexpr VirtFile kSysSocFiles[] = {
     {"/sys/devices/soc0/revision",            "2.1\n"},
 };
 
-constexpr uint32_t kRamFilesMax   = 12u;
-constexpr uint32_t kRamFileCap    = 12u * 1024u;
-constexpr uint32_t kTombstonesMax = 16u;
+constexpr uint32_t kRamFilesMax   = 64u;
+constexpr uint32_t kRamFileCap    = 4096u;
+constexpr uint32_t kTombstonesMax = 64u;
 
 struct RamFile {
     bool used;
@@ -1121,8 +1122,9 @@ bool ext4FindPersist(const char *canon, J716fExt4Node *outNode) {
     return (j716f_ext4_lookup(&gPersistVol, sub, outNode) == 0);
 }
 
-constexpr uint32_t kMaxFds  = 16u;
-constexpr uint32_t kMaxDirs = 8u;
+constexpr uint32_t kFirstFd = 3u;  /* Hexagon libc sys_close drops fd <= 2 */
+constexpr uint32_t kMaxFds  = 64u;
+constexpr uint32_t kMaxDirs = 16u;
 OpenFile gFds[kMaxFds];
 OpenDir  gDirs[kMaxDirs];
 
@@ -1152,7 +1154,7 @@ void clearTombstone(const char *canon) {
 }
 
 bool isRamSlotOpen(uint32_t idx) {
-    for (uint32_t fd = 1u; fd < kMaxFds; ++fd) {
+    for (uint32_t fd = kFirstFd; fd < kMaxFds; ++fd) {
         if (gFds[fd].kind == kOpenRam && gFds[fd].ramIdx == idx) return true;
     }
     return false;
@@ -1173,10 +1175,7 @@ int allocRamSlot(const char *canon) {
     for (uint32_t i = 0u; i < kRamFilesMax; ++i) {
         if (!gRamFiles[i].used) return static_cast<int>(i);
     }
-    for (uint32_t i = 0u; i < kRamFilesMax; ++i) {
-        if (!isRamSlotOpen(i)) return static_cast<int>(i);
-    }
-    return -28; /* All 12 RAM overlay slots are actively open */
+    return -28; /* Do not evict existing RAM registry files */
 }
 
 bool canonicalizeSensorPath(const char *raw, char *out, size_t cap) {
@@ -1221,7 +1220,7 @@ int vfsOpenFile(void *, const char *path, const char *mode) {
     if (!path || !mode) return -22;
 
     int slot = -1;
-    for (uint32_t i = 1u; i < kMaxFds; ++i) {
+    for (uint32_t i = kFirstFd; i < kMaxFds; ++i) {
         if (gFds[i].kind == kOpenNone) { slot = static_cast<int>(i); break; }
     }
     if (slot < 0) return -24;
@@ -1323,13 +1322,13 @@ int vfsOpenFile(void *, const char *path, const char *mode) {
 }
 
 int vfsCloseFile(void *, int fd) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
     gFds[fd].kind = kOpenNone;
     return 0;
 }
 
 int vfsReadFile(void *, int fd, uint8_t *dst, uint32_t cap, uint32_t *outRead, int *outEof) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
     OpenFile &f = gFds[fd];
     if (f.kind == kOpenExt4) {
         size_t nrd = 0u;
@@ -1352,7 +1351,7 @@ int vfsReadFile(void *, int fd, uint8_t *dst, uint32_t cap, uint32_t *outRead, i
 }
 
 int vfsWriteFile(void *, int fd, const uint8_t *src, uint32_t len, uint32_t *outWr) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind != kOpenRam) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind != kOpenRam) return -9;
     OpenFile &f = gFds[fd];
     RamFile &rf = gRamFiles[f.ramIdx];
     if (f.pos >= kRamFileCap) {
@@ -1373,7 +1372,7 @@ int vfsWriteFile(void *, int fd, const uint8_t *src, uint32_t len, uint32_t *out
 }
 
 int vfsSeekFile(void *, int fd, int32_t off, uint32_t whence) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
     if (whence > 2u) return -22;
     OpenFile &f = gFds[fd];
     const uint32_t len = (f.kind == kOpenRam) ? gRamFiles[f.ramIdx].size : f.size;
@@ -1387,20 +1386,20 @@ int vfsSeekFile(void *, int fd, int32_t off, uint32_t whence) {
 }
 
 int vfsTellFile(void *, int fd, int32_t *outPos) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
     *outPos = static_cast<int32_t>(gFds[fd].pos);
     return 0;
 }
 
 int vfsLenFile(void *, int fd, uint64_t *outLen) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind == kOpenNone) return -9;
     OpenFile &f = gFds[fd];
     *outLen = (f.kind == kOpenRam) ? gRamFiles[f.ramIdx].size : f.size;
     return 0;
 }
 
 int vfsTruncFile(void *, int fd, uint32_t newLen) {
-    if (fd <= 0 || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind != kOpenRam) return -9;
+    if (fd < static_cast<int>(kFirstFd) || fd >= static_cast<int>(kMaxFds) || gFds[fd].kind != kOpenRam) return -9;
     if (newLen > kRamFileCap) return -28;
     OpenFile &f = gFds[fd];
     RamFile &rf = gRamFiles[f.ramIdx];
@@ -1821,13 +1820,13 @@ void initSmp2pSleepState(volatile uint32_t *outItem) {
             }
             ent[w] = word;
         }
-        ent[4] = 1u;
+        ent[4] = 0x1001u;
         __asm__ volatile("dsb sy" ::: "memory");
         outItem[3] = total | ((valid + 1u) << 16);
         __asm__ volatile("dsb sy" ::: "memory");
         sleepIdx = static_cast<int>(valid);
     } else if (sleepIdx >= 0) {
-        outItem[5u + 5u * static_cast<uint32_t>(sleepIdx) + 4u] = 1u;
+        outItem[5u + 5u * static_cast<uint32_t>(sleepIdx) + 4u] = 0x1001u;
         __asm__ volatile("dsb sy" ::: "memory");
     }
     g.smp2pOut = outItem;
@@ -2341,6 +2340,7 @@ void glinkReceiveCb(void *, GlinkChannel *ch, const uint8_t *data, uint32_t leng
         if (next != gPendingReply.resumeTail) {
             gPendingReply.resumes[gPendingReply.resumeHead] = {
                 rx.hdr.src_node,
+                rx.hdr.src_port,
                 rx.hdr.dst_node,
                 rx.hdr.dst_port,
             };
@@ -2403,9 +2403,10 @@ void serviceGlink() {
         while (gPendingReply.resumeTail != gPendingReply.resumeHead) {
             const PendingResume &pr = gPendingReply.resumes[gPendingReply.resumeTail];
             uint8_t rbuf[64];
-            const uint32_t rlen = enuma_qrtr_build_resume_tx(
+            const uint32_t rlen = enuma_qrtr_build_resume_tx_ports(
                 rbuf, sizeof(rbuf), g.qrtr.local_node,
-                pr.dstNode, pr.clientNode, pr.clientPort);
+                pr.clientPort, pr.dstNode, pr.dstPort,
+                pr.clientNode, pr.clientPort);
             if (rlen > 0u && sendQrtrLocked(rbuf, rlen) == kGlOk) {
                 ++g.qrtr.resume_tx_sent;
                 gPendingReply.resumeTail = (gPendingReply.resumeTail + 1u) & 7u;
@@ -2561,6 +2562,8 @@ bool findSnsServerLocked(uint32_t *outNode, uint32_t *outPort, uint32_t *outLoca
 }
 
 void slpiListenerThread(void *, wait_result_t) {
+    /* FastRPC DMA/SMMU is pre-allocated before PAS_AUTH_AND_RESET(12); attach immediately
+     * so SNS_REG_INIT never hits ENOLINK(67) -> 17.36-minute sleep inside slpi.mbn. */
     int rc = setupSlpiSmmuAndDma();
     if (rc != 0) {
         g.frpcLastErr = rc;
@@ -2569,19 +2572,12 @@ void slpiListenerThread(void *, wait_result_t) {
     }
 
     const uint32_t t0 = nowMs();
-    while (!g.frpcOpen && g.glinkRunning && (nowMs() - t0 < 4000u)) IOSleep(5u);
+    while (!g.frpcOpen && g.glinkRunning && (nowMs() - t0 < 4000u)) IOSleep(1u);
     if (!g.frpcOpen) {
         g.frpcLastErr = -110;
         IOLog("[enuma slpi] fastrpcglink-apps-dsp did not open\n");
         return;
     }
-
-    const uint32_t tSns = nowMs();
-    while (g.glinkRunning && (nowMs() - tSns < 3000u)) {
-        if (findSnsServerLocked(nullptr, nullptr, nullptr)) break;
-        IOSleep(15u);
-    }
-    IOSleep(100u);
 
     constexpr int32_t kClientId = 1;
     int32_t dspRet = -1;
@@ -2589,7 +2585,7 @@ void slpiListenerThread(void *, wait_result_t) {
     EnumaFrpcArg attachArgs[1] = { {&cidArg, sizeof(cidArg)} };
 
     g.frpcPd = ENUMA_FRPC_PD_SENSORS;
-    for (unsigned attempt = 0u; attempt < 20u && g.glinkRunning; ++attempt) {
+    for (unsigned attempt = 0u; attempt < 400u && g.glinkRunning; ++attempt) {
         dspRet = -1;
         rc = frpcInvokeSync(0, ENUMA_FRPC_HANDLE_INIT,
                             enuma_frpc_scalars(ENUMA_FRPC_RMID_INIT_ATTACH, 1u, 0u),
@@ -2600,11 +2596,11 @@ void slpiListenerThread(void *, wait_result_t) {
             IOLog("[enuma slpi] FastRPC INIT_ATTACH(PD=2) OK on attempt %u\n", attempt + 1u);
             break;
         }
-        if (attempt == 0u || attempt == 4u || attempt == 19u) {
+        if (attempt == 0u || attempt == 10u || attempt == 399u) {
             IOLog("[enuma slpi] FastRPC INIT_ATTACH(PD=2) attempt=%u rc=%d dsp=0x%x\n",
                   attempt + 1u, rc, static_cast<unsigned>(dspRet));
         }
-        IOSleep(250u);
+        IOSleep(5u);
     }
     if (rc != 0 || dspRet != 0) {
         if (g.smmuW.va) {
@@ -2711,9 +2707,18 @@ void slpiListenerThread(void *, wait_result_t) {
         if (reqNum < 16u || (retRes != 0u && gFrpcTraceCount < 28u)) {
             const uint32_t rem = (gFrpcTraceLen < sizeof(gFrpcTrace)) ? (static_cast<uint32_t>(sizeof(gFrpcTrace)) - gFrpcTraceLen) : 0u;
             if (rem > 1u) {
-                const int n = snprintf(gFrpcTrace + gFrpcTraceLen, rem,
-                                       "R%u h=%u m=%u rc=%u in=%u out=%u\r\n",
-                                       reqNum, rhandle, (rsc >> 24), retRes, rinLen, outLen);
+                int n = 0;
+                if ((rsc >> 24) == 4u && outLen >= 16u) {
+                    const uint32_t got = enuma_fr_rd32(gFrpcOutWire + 8u);
+                    const uint32_t eof = enuma_fr_rd32(gFrpcOutWire + 12u);
+                    n = snprintf(gFrpcTrace + gFrpcTraceLen, rem,
+                                 "R%u h=%u m=4 rc=%u in=%u out=%u got=%u eof=%u\r\n",
+                                 reqNum, rhandle, retRes, rinLen, outLen, got, eof);
+                } else {
+                    n = snprintf(gFrpcTrace + gFrpcTraceLen, rem,
+                                 "R%u h=%u m=%u rc=%u in=%u out=%u\r\n",
+                                 reqNum, rhandle, (rsc >> 24), retRes, rinLen, outLen);
+                }
                 if (n > 0) {
                     gFrpcTraceLen += (static_cast<uint32_t>(n) < rem) ? static_cast<uint32_t>(n) : (rem - 1u);
                 }
@@ -3399,7 +3404,11 @@ void enuma_sensors_get_telemetry(struct enuma_sensor_telemetry *out) {
 }
 
 const char *enuma_sensors_get_frpc_trace(void) {
-    return gFrpcTrace;
+    readSlpiCrashReason();
+    static char sCombined[1024];
+    snprintf(sCombined, sizeof(sCombined), "%sSLPI_SFR='%s'\r\n",
+             gFrpcTrace, g.crashText[0] ? g.crashText : "(none)");
+    return sCombined;
 }
 
 } // extern "C"

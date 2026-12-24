@@ -589,6 +589,12 @@ static inline uint32_t enuma_frpc_dispatch_reverse(const EnumaAppsStdOps *ops,
         EnumaFrpcOutBuf ob[1] = { {out0, 264u} };
         return enuma_fr_pack_reply(out_wire, out_wire_cap, 1u, ob, out_wire_len);
     }
+    case 29u: { /* apps_std_mkdir(path, mode) */
+        if (n_in < 2u || !enuma_fr_cstr_valid(&ib[1])) return ENUMA_FRPC_AEE_EBADPARM;
+        const char *path = (const char *)ib[1].ptr;
+        if (ops->log_call) ops->log_call(ops->ctx, handle, method, sc, path, ENUMA_FRPC_AEE_SUCCESS);
+        return ENUMA_FRPC_AEE_SUCCESS;
+    }
     case 31u: { /* apps_std_stat(path -> 96-byte apps_std_STAT) */
         if (n_in < 2u || !enuma_fr_cstr_valid(&ib[1]) || !ops->stat_path) return ENUMA_FRPC_AEE_EBADPARM;
         const char *path = (const char *)ib[1].ptr;

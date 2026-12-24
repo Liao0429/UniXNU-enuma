@@ -173,11 +173,35 @@ static inline uint32_t enuma_qrtr_build_hello(uint8_t *out, size_t cap, uint32_t
                                  0u, 0u, 0u, 0u);
 }
 
+static inline uint32_t enuma_qrtr_build_resume_tx_ports(uint8_t *out, size_t cap, uint32_t src_node,
+                                                        uint32_t src_port, uint32_t dst_node, uint32_t dst_port,
+                                                        uint32_t client_node, uint32_t client_port) {
+    const uint32_t total = ENUMA_QRTR_HDR_BYTES + ENUMA_QRTR_CTRL_BYTES;
+    if (!out || cap < total) return 0u;
+    EnumaQrtrHdr h = {
+        ENUMA_QRTR_VERSION_1,
+        ENUMA_QRTR_TYPE_RESUME_TX,
+        src_node,
+        src_port,
+        0u,
+        ENUMA_QRTR_CTRL_BYTES,
+        dst_node,
+        dst_port,
+    };
+    if (!enuma_qrtr_write_hdr(out, cap, &h)) return 0u;
+    enuma_qr_wr32(out + 32, ENUMA_QRTR_TYPE_RESUME_TX);
+    enuma_qr_wr32(out + 36, client_node);
+    enuma_qr_wr32(out + 40, client_port);
+    enuma_qr_wr32(out + 44, 0u);
+    enuma_qr_wr32(out + 48, 0u);
+    return total;
+}
+
 static inline uint32_t enuma_qrtr_build_resume_tx(uint8_t *out, size_t cap, uint32_t src_node,
                                                   uint32_t dst_node, uint32_t client_node, uint32_t client_port) {
-    return enuma_qrtr_build_ctrl(out, cap, ENUMA_QRTR_TYPE_RESUME_TX,
-                                 src_node, dst_node,
-                                 client_node, client_port, 0u, 0u);
+    return enuma_qrtr_build_resume_tx_ports(out, cap, src_node, client_port,
+                                            dst_node, ENUMA_QRTR_PORT_CTRL,
+                                            client_node, client_port);
 }
 
 static inline uint32_t enuma_qrtr_build_new_server(uint8_t *out, size_t cap, uint32_t src_node, uint32_t dst_node,
