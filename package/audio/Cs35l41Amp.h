@@ -183,6 +183,7 @@ struct cs35l41_amp {
     uint8_t stereo_mode;            // 0 = discrete 8-slot TDM (0..7), 1 = stereo L/R slot binding
     uint8_t otp_id;                 // Factory OTP map ID from OTP_MEM0[7:0] (expected 0x01 or 0x08)
     uint8_t otp_trimmed;            // 1 if TRIM_OSC_TRIM_DONE (0x2030 bit 7) is set
+    uint8_t halo_active;            // 1 if CS35L41 Halo DSP firmware booted & DAC routed to DSP1TX1
     int16_t vol_db_q8;              // signed Q8.8 dB
 };
 

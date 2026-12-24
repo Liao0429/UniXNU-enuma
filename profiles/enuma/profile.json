@@ -4973,6 +4973,21 @@
         {
           "path": "package/sensors/EnumaSlpiProbe.cpp",
           "kind": "source"
+        },
+        {
+          "path": "package/audio/Cs35l41Halo.c",
+          "kind": "source",
+          "sha256": "b01240b9f31d6dcad881c2250f91897860aaa318519ca29984e7513e5307ec8b"
+        },
+        {
+          "path": "package/audio/Cs35l41Halo.h",
+          "kind": "source",
+          "sha256": "6243cafbe8bf0d0516472d1c684577bdf935abecee724aabc32236cffc5cc381"
+        },
+        {
+          "path": "scripts/gen_cs35l41_halo_data.py",
+          "kind": "source",
+          "sha256": "79c778ad078d8fd075dfc8ccd08f62908770e086922fba7a770d7fc3f0330af2"
         }
       ],
       "outputs": [

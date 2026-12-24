@@ -215,6 +215,14 @@ def build_board(output, record, headers):
     compile_c(record, wifi_dir / "Qca6390Wifi.c", out / "Qca6390Wifi.o", (out,), call)
     compile_c(record, audio_dir / "BoleroTxMacro.c", out / "BoleroTxMacro.o", (out,), call)
     compile_c(record, audio_dir / "Cs35l41Amp.c", out / "Cs35l41Amp.o", (out,), call)
+    halo_data_c = out / "Cs35l41HaloData.c"
+    halo_fw_dir = DEVICE / ".cache/firmware/audio"
+    run("cs35l41-halo-gen",
+        [sys.executable, DEVICE / "scripts/gen_cs35l41_halo_data.py",
+         "--fw-dir", halo_fw_dir, "--out", halo_data_c],
+        output, output)
+    compile_c(record, audio_dir / "Cs35l41Halo.c", out / "Cs35l41Halo.o", (out, audio_dir), call)
+    compile_c(record, halo_data_c, out / "Cs35l41HaloData.o", (out, audio_dir), call)
     compile_c(record, audio_dir / "J716fFat16.c", out / "J716fFat16.o", (out,), call)
     compile_c(record, audio_dir / "Sm8250LpassAudio.c", out / "Sm8250LpassAudio.o", (out,), call)
     compile_c(record, baseband_dir / "Sm8250Pcie2Modem.c", out / "Sm8250Pcie2Modem.o", (out,), call)
@@ -287,7 +295,8 @@ def build_board(output, record, headers):
                           *ath11k_objs,
                           out / "EnumaAudioDriver.o", audio_hal_late, audio_bind_obj,
                           out / "BoleroTxMacro.o",
-                          out / "Cs35l41Amp.o", out / "J716fFat16.o", out / "Sm8250LpassAudio.o",
+                          out / "Cs35l41Amp.o", out / "Cs35l41Halo.o", out / "Cs35l41HaloData.o",
+                          out / "J716fFat16.o", out / "Sm8250LpassAudio.o",
                           out / "EnumaBasebandDriver.o", out / "coachz_baseband.o",
                           out / "Sm8250Pcie2Modem.o", out / "Sdx55Mhi.o", out / "Sdx55Rmtfs.o",
                           out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",

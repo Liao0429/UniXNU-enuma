@@ -74,6 +74,7 @@ extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_uc_diag[6] __attribute__((weak_import));
 extern "C" uint32_t enuma_appsync_count __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_otp_diag[4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_audio_halo_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_hal_diag[6] __attribute__((weak_import));
 extern "C" int enuma_audio_retry_lpass(void) __attribute__((weak_import));
 extern "C" int enuma_audio_play_test_tone(uint32_t freq_hz, uint32_t duration_ms) __attribute__((weak_import));
@@ -2258,6 +2259,15 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                          __atomic_load_n(&enuma_audio_otp_diag[1], __ATOMIC_RELAXED),
                          __atomic_load_n(&enuma_audio_otp_diag[2], __ATOMIC_RELAXED),
                          __atomic_load_n(&enuma_audio_otp_diag[3], __ATOMIC_RELAXED));
+                tx_enqueue_str(c, line);
+            }
+            if (&enuma_audio_halo_diag) {
+                snprintf(line, sizeof(line),
+                         "AUDIO_HALO ok=%u/8 fail=0x%x rc=%d en=%u\r\n",
+                         __atomic_load_n(&enuma_audio_halo_diag[0], __ATOMIC_RELAXED),
+                         __atomic_load_n(&enuma_audio_halo_diag[1], __ATOMIC_RELAXED),
+                         static_cast<int>(__atomic_load_n(&enuma_audio_halo_diag[2], __ATOMIC_RELAXED)),
+                         __atomic_load_n(&enuma_audio_halo_diag[3], __ATOMIC_RELAXED));
                 tx_enqueue_str(c, line);
             }
             if (&enuma_audio_get_pil_diag) {

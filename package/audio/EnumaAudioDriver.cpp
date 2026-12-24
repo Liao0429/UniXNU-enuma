@@ -32,6 +32,7 @@ extern "C" {
 #include "BoleroTxMacro.h"
 #include "EnumaGeniI2c.h"
 #include "Cs35l41Amp.h"
+#include "Cs35l41Halo.h"
 #include "EnumaAudioAbi.h"
 #include "J716fFat16.h"
 #include "Sm8250LpassAudio.h"
@@ -79,6 +80,8 @@ volatile uint32_t enuma_audio_diag[8] = {};
 volatile uint32_t enuma_audio_uc_diag[6] = {};
 // [0] = otp_ok_count, [1] = first_otp_id, [2] = amps_powered (0/1), [3] = io_active_count
 volatile uint32_t enuma_audio_otp_diag[4] = {};
+// [0] = halo_ok_count, [1] = halo_fail_mask, [2] = halo_first_rc, [3] = halo_enabled
+volatile uint32_t enuma_audio_halo_diag[4] = {};
 // Mic TX capture diag layout:
 // [0]=rc, [1]=stage, [2]=dmic_idx, [3]=sub, [4]=done, [5]=read_bytes, [6]=read_frames,
 // [7]=peak_abs, [8]=nonzero, [9]=mean_abs, [10]=tx_map_handle, [11]=tx_copp,
@@ -1063,6 +1066,7 @@ private:
     struct sm8250_lpass_audio m_lpass = {};
 
     unsigned m_probedCount = 0;
+    unsigned m_haloOkCount = 0;
     int16_t m_volumeDbQ8 = (int16_t)(-12 * 256);
     bool m_muted = false;
     bool m_ampsPowered = false;
@@ -1569,6 +1573,18 @@ bool EnumaAudioDriver::start(IOService *provider)
                                                  ENUMA_AUDIO_SLOT_BITS, ENUMA_AUDIO_BITS);
                 enuma_audio_diag[2] = static_cast<uint32_t>(rc);
                 if (rc == CS35L41_OK) {
+                    uint32_t haloEn = 1u;
+                    PE_parse_boot_argn("enuma-cs35-halo", &haloEn, sizeof(haloEn));
+                    enuma_audio_halo_diag[3] = haloEn ? 1u : 0u;
+                    if (haloEn) {
+                        uint32_t haloFailMask = 0u;
+                        int haloRc = CS35L41_OK;
+                        m_haloOkCount = cs35l41_halo_load_and_start_all(
+                            m_amps, &enuma_cs35l41_halo_bundle, &haloFailMask, &haloRc);
+                        enuma_audio_halo_diag[0] = m_haloOkCount;
+                        enuma_audio_halo_diag[1] = haloFailMask;
+                        enuma_audio_halo_diag[2] = static_cast<uint32_t>(haloRc);
+                    }
                     enuma_audio_diag[0] = m_hw.glink_ready ? 4u : 3u;
                 }
             }
@@ -2239,6 +2255,16 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                     memset(m_tdm8Scratch, 0, byteLen);
                     m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
                     m_wfLpfL = m_wfLpfR = 0;
+                } else if (m_haloOkCount == ENUMA_CS35L41_COUNT) {
+                    // Bypass software 200 Hz / 2400 Hz crossover when all 8 CS35L41 Halo DSPs are active.
+                    const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
+                    for (uint32_t f = 0u; f < chunk; ++f) {
+                        const int16_t xl = src[static_cast<size_t>(f) * 2u + 0u];
+                        const int16_t xr = src[static_cast<size_t>(f) * 2u + 1u];
+                        int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
+                        out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
+                        out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
+                    }
                 } else {
                     auto biquad_step = [](BiquadQ14 &st, int32_t x,
                                           int64_t b0, int64_t b1, int64_t b2,
