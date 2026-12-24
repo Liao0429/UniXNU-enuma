@@ -2278,7 +2278,6 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                         int64_t y = (b0 * x + st.z1) >> 14;
                         st.z1 = b1 * x - a1 * y + st.z2;
                         st.z2 = b2 * x - a2 * y;
-                        if (y > 32767) y = 32767; else if (y < -32768) y = -32768;
                         return static_cast<int32_t>(y);
                     };
                     for (uint32_t f = 0u; f < chunk; ++f) {

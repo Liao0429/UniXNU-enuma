@@ -2297,9 +2297,9 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         uint64_t t = (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime;
         for (UInt32 i = 0u; i < inIOBufferFrameSize; ++i, ++t) {
             int16_t *dst = ring + 2u * (t & (ENUMA_AUDIO_RING_FRAMES - 1u));
-            /* Clean -4 dBFS linear mix + hard clamp; paired with 8.5 dB CS35L41 gain (-5 dB noise floor, -3 dB max). */
-            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 20480.0f);
-            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 20480.0f);
+            /* Clean -6 dBFS linear mix + hard clamp; leaves full headroom for SpeakerEffects + Q14 crossover. */
+            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 16384.0f);
+            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 16384.0f);
             if (sl > 32767) sl = 32767; else if (sl < -32768) sl = -32768;
             if (sr > 32767) sr = 32767; else if (sr < -32768) sr = -32768;
             dst[0] = (int16_t)sl;

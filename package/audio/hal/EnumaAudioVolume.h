@@ -19,10 +19,10 @@
 #define ENUMA_LIMITER_CEILING_S16 20675   /* -4.0 dBFS peak ceiling in s16 scale (prevents biquad overshoot clipping) */
 #define ENUMA_LIMITER_Q16_UNITY   65536u
 
-/* Low-step-quiet, lifted-midrange [-36.0, 0.0] dB curve (-26 dB step 1, -6.0 dB at 50%, -2.5 dB at 75%). */
+/* Low-step-quiet (+1 dB), lifted-midrange [-36.0, 0.0] dB curve (-25 dB step 1, -5.0 dB at 50%, -2.0 dB at 75%). */
 static const float enuma_volume_db_steps[17] = {
-    -36.0f, -26.0f, -21.0f, -16.5f, -13.0f, -10.5f, -8.5f, -7.0f, -6.0f,
-    -5.0f, -4.0f, -3.2f, -2.5f, -1.8f, -1.2f, -0.6f, 0.0f
+    -36.0f, -25.0f, -20.0f, -15.5f, -12.0f, -9.5f, -7.5f, -6.0f, -5.0f,
+    -4.2f, -3.4f, -2.7f, -2.0f, -1.5f, -1.0f, -0.5f, 0.0f
 };
 
 /* Precomputed 10^(enuma_volume_db_steps[i] / 20) for freestanding HAL software gain (no libm). */
