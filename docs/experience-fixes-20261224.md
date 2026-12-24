@@ -58,13 +58,13 @@
 1. **收口 1：在 `v129` 稳定触摸上无损增量接回 4 类 SLPI 传感器 HID**
    - 保持 `HID_SOURCE/NativeHidInput.cpp`（`v129` 触摸驱动）100% 字节级不动；新增独立 `package/sensors/NativeHidSensors.cpp`（`NativeHidSensor : public IOHIDDevice`，覆盖 Accelerometer / Gyroscope / Orientation / Ambient Light `sensorMode=4` `0x20/0x41`，仅对 Orientation 实例挂 `sensor_edge::installOrientOnly`），恢复 `candidates/bootprogress-hid-event-20261126/EnumaHidStandin.cpp` 并接入 `profiles/enuma/binding_hid.py`（`late_init_sym()` + `profile.json` 依赖）。
    - 实机双门禁 PASS：`TOUCH st=6 rc=0 ev=17→34 hr=17→34 edge=1/1→1/2` + `SWIPE_OK x1=1800 y1=800 x2=600 y2=800` + `DPU_DIRECT flips=164→318 mfail=0 slow=0`；**且** `SENSOR st=11 err=0 rdy=1 frpc=1(2494) qrtr=1(1481→1673→20363) accel=6,-986,-192 gyro=286,286,171 als_mlux=35000 orient=1 hid=30/1/1 frpc_err=0 persist=1`。
-2. **收口 2：`COM4 snap` UBWC 4.0 线性截屏（内核 hold 已合入，实测仍需 GPU 单帧 resolve）**
-   - 已在 `profiles/enuma/binding_display.py` 新增 `gEnumaSnapLinearHold` / `enuma_dpu_set_snap_linear_hold()` 并在 `package/usb/EnumaUsbCdc.cpp` `handle_snap_cmd()` 增加抓屏期间 RAII 线性 hold。
-   - 实机拉回 `snap preview` PNG（`384×614 RGB565`）核验确认**仍存在竖条纹**（`DPU VIG0: addr=0xc4014000`）：因 `NativeAdrenoMetalV2.mm:38559` 在创建 WindowServer `'&BGA'` swapchain 纹理时已将其固定为 UBWC 4.0，仅屏蔽新 `DPUQ`/`UBWC` 注册不会使既有纹理转线性。待后续在 `NativeAdrenoMetal` 增加单帧 UBWC→线性 GPU resolve 后彻底消除（系统自身截屏正常）。
-3. **收口 3：`COM4 tap` 横屏坐标基准与 `air-cache.nmpack` 核查**
-   - 确认 `ENUMA_AUTOTEST_DISPLAY_W/H = 2560×1600` 与 `EnumaTouchDriver.cpp:160` 横屏坐标契约一致（`test_autotest` 8/8 PASS ASan+UBSan）。
-   - 使用横屏坐标连续触发 `tap 400 1420` / `tap 900 1420` / `tap 1400 1420` 全部返回 `TAP_OK`（`TOUCH ev 34→36→38→40`），每次均立即拉起 `launch_boost` 全核顶频 `CPU=1804/2419/3187 L3=1612`，`+2.5s` 自动回落 `300/940/844 L3=518`。
-   - 确认 `addons/NativeAdrenoMetal.bundle/air-cache.nmpack`（`853,876 B`）已打包在 `gpuaddon-nativemetal.bin` 内 flat bundle 根目录，匹配 `NativeAdrenoMetalV2.mm:18268` 加载路径。
+2. **收口 2：`COM4 snap` UBWC 4.0 线性截屏（已合入 `v0024` 单帧 UBWC→线性 blit）**
+   - 内核侧：`profiles/enuma/binding_display.py` 新增 `gEnumaSnapLinearHold` / `enuma_dpu_set_snap_linear_hold()` / `enuma_dpu_get_linear_flip_seq()` / `enuma_dpu_snapshot_get_linear_pages()`；`package/usb/EnumaUsbCdc.cpp` `handle_snap_cmd()` 在抓屏期间持线性 hold 并读取 `slot->memory` 线性页。
+   - GPU 侧：新增 `patches/native-metal/0024-a650-ubwc-snap-linear-mirror.diff`（`CDHash=265fce0e330cc35c15a88f9c4f2c144ccf0dfffa`），在 `presentDrawable` 检测 `Method 9 DPUQ` 返回 `kIOReturnUnsupported` 时通过 `nm_v2_batch_blit_copy_texture` 将当前 UBWC 4.0 帧镜像回线性 anchor `IOSurface`（常态零开销）。
+   - 实机验证（`DPU VIG0: addr=0xc2014000` UBWC 4.0 在线、`DPU_DIRECT flips=223 mfail=0 slow=0`、`GPU_REC n=0`）：`snap preview` PNG（`384×614 RGB565`）已 **0 竖条纹**；若抓屏瞬间屏幕处于静止态（未有新帧进入 `presentDrawable`），线性 `slot->memory` 仍保留上一线性帧（如开机苹果 Logo），待后续在 `COM4 snap` 中按需触发 1 帧重绘即可获取实时静止桌面画面。
+3. **收口 3：`COM4 tap` 横屏坐标基准、`air-cache.nmpack` 核查与温和触摸提频修正**
+   - 确认 `ENUMA_AUTOTEST_DISPLAY_W/H = 2560×1600` 与 `EnumaTouchDriver.cpp:160` 横屏坐标契约一致（`test_autotest` 8/8 PASS ASan+UBSan）；`addons/NativeAdrenoMetal.bundle/air-cache.nmpack`（`853,876 B`）已打包在 `gpuaddon-nativemetal.bin` 内 flat bundle 根目录，匹配 `NativeAdrenoMetalV2.mm:18268` 加载路径。
+   - **温和触摸提频修正（参考 `UniXNU-sheng` `HID_GENTLE`）**：`package/power/EnumaCpuFreq.cpp` 将默认 `boost_ms` 调回 `600ms`，并拆分 `full_boost = boot_boost || launch_boost || miss_boost`（100% 睿频）与 `touch_only`（温和响应地板：Silver 75% / Gold 65% / Prime 60%）。实机验证：`tap 400 1420 60` 后 `+150ms` 频率为 **`CPU=1420/1862/2169`**（不再无脑顶死 `1804/2419/3187`），静置回落 `CPU=883/1056/844 L3=825`（`T=35/32/27°C th=0`）。
 4. **收口 4：Wi-Fi 活跃传输期抑制离信道后台扫描（5 轮实机对比 100% 收敛）**
    - 在 `package/wifi/EnumaAth11kNet.cpp` `kScanReq` 路径基于 `enuma_wifi_last_io_ns` + `gRxFrames` 增量（`link == ShengWifiLinkUp && !wantSsid && fresh && ioRecent && rxDelta >= 4`）复用既有 `gCachedScan` 延后非必要后台扫描。
    - 实机同口径 5 轮 `ping -n 40 -l 1400`（200 包，对比修复前 `4/7/55`、`4/4/6`、`4/9/116`、`4/4/7`、`4/11/154` ms）：

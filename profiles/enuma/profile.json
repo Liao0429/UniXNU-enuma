@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "428d725eb8175f127b67da1f8e70d848596dcd18b037e62b4b1a91954a3ee0d4",
+      "sha256": "890f6df11cf94658edff3a75d30f39820fd94869bbc28415a8e2edf545743422",
       "bytes": 140467
     },
     {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "e3be3fd734a3a7b70ca0c82d0138a5dbd890b514accc68934c69377af6187647"
+          "sha256": "ef9c7bfd2a41e30af3c3ccead19a56400386bbdddcb73ec5d0dec1d94b1f51b8"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4740,7 +4740,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "bbb3980fcef2650570ba6d9126cac568092fb1d3a57bf3399585aa2f1d22d38b"
+          "sha256": "ec466031f1d2b6b2e33eb35888664aea43e57a041fdd8b784ed589c17f8411c7"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",
