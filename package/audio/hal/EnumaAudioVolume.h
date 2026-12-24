@@ -19,10 +19,10 @@
 #define ENUMA_LIMITER_CEILING_S16 20675   /* -4.0 dBFS peak ceiling in s16 scale (prevents biquad overshoot clipping) */
 #define ENUMA_LIMITER_Q16_UNITY   65536u
 
-/* Smooth [-36.0, 0.0] dB range (aligned with gts7xlwifi/j716f/pdx203, no -72 dB cliff). */
+/* Low-step-quiet, lifted-midrange [-36.0, 0.0] dB curve (-26 dB step 1, -6.0 dB at 50%, -2.5 dB at 75%). */
 static const float enuma_volume_db_steps[17] = {
-    -36.0f, -24.0f, -21.0f, -18.5f, -16.0f, -14.0f, -12.0f, -10.0f, -8.5f,
-    -7.0f, -5.5f, -4.5f, -3.5f, -2.5f, -1.6f, -0.8f, 0.0f
+    -36.0f, -26.0f, -21.0f, -16.5f, -13.0f, -10.5f, -8.5f, -7.0f, -6.0f,
+    -5.0f, -4.0f, -3.2f, -2.5f, -1.8f, -1.2f, -0.6f, 0.0f
 };
 
 /* Precomputed 10^(enuma_volume_db_steps[i] / 20) for freestanding HAL software gain (no libm). */
