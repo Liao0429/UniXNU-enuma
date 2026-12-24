@@ -38,6 +38,38 @@ def write_fw_blob_header(fw_path, out_path):
     out_path.write_text("\n".join(lines) + "\n")
 
 
+def late_init_sym(hid, path, sym_name):
+    import struct
+    blob = bytearray(path.read_bytes())
+    image = hid["macho"](blob)
+    table, entries = hid["symbols"](blob, image)
+    dys = next(at for kind, at, _ in image['commands'] if kind == 0xb)
+    local, count, ext, next_, _, _ = struct.unpack_from('<6I', blob, dys + 8)
+    i, = [i for i, (name, _, _, _) in enumerate(entries) if name == sym_name]
+    last = local + count - 1
+    assert local <= i <= last and ext == last + 1 and entries[i][1] == 0x0e
+    a, b = table + 16 * i, table + 16 * last
+    if i != last:
+        blob[a:a+16], blob[b:b+16] = blob[b:b+16], blob[a:a+16]
+        remap = {i: last, last: i}
+        for section in hid["sections"](image):
+            start, n = struct.unpack_from('<2I', blob, section['command_offset'] + 56)
+            for at in range(start, start + 8 * n, 8):
+                offset, bits = struct.unpack_from('<2I', blob, at)
+                assert not offset >> 31
+                if bits >> 27 & 1 and (index := bits & 0xffffff) in remap:
+                    struct.pack_into('<I', blob, at + 4, bits & ~0xffffff | remap[index])
+        start, n = struct.unpack_from('<2I', blob, dys + 56)
+        for at in range(start, start + 4 * n, 4):
+            index, = struct.unpack_from('<I', blob, at)
+            if index in remap:
+                struct.pack_into('<I', blob, at, remap[index])
+    blob[b + 4] |= 1
+    struct.pack_into('<4I', blob, dys + 8, local, count - 1, last, next_ + 1)
+    assert not any(s['name'] == '__mod_init_func' for s in hid["sections"](image))
+    path.write_bytes(blob)
+
+
 def build_hid(prelink, output, record):
     hid = runpy.run_path(str(DEVICE / "scripts/build-enuma-r23-hid-standin.py"))
     donor = hid["check_donor"](prelink[0], json.loads(prelink[1].read_text()))
@@ -85,6 +117,8 @@ def build_hid(prelink, output, record):
     obj = out / "NativeHidInput.o"
     hid["compile_cxx"](record, source, obj, out, call)
     hid["compile_cxx"](record, out / "EnumaHidStandin.cpp", out / "EnumaHidStandin.o", out, call)
+    sensors_obj = out / "NativeHidSensors.o"
+    hid["compile_cxx"](record, DEVICE / "package/sensors/NativeHidSensors.cpp", sensors_obj, out, call)
     hid["compile_cxx"](record, touch_dir / "EnumaTouchDriver.cpp", out / "EnumaTouchDriver.o", out, call)
     hid["compile_cxx"](record, touch_dir / "EnumaButtonsDriver.cpp", out / "EnumaButtonsDriver.o", out, call)
     compile_c(record, touch_dir / "Nvt36523.c", out / "Nvt36523.o", (out,), call)
@@ -100,8 +134,11 @@ def build_hid(prelink, output, record):
     hid["late_init"](late)
     require(hid["check_object"](late.read_bytes(), donor) == (bindings, table, owned),
             "late HID ABI changed")
+    sensors_late = out / "NativeHidSensors.late.o"
+    call("sensors-late", ["llvm-objcopy", "--remove-section=__DATA,__mod_init_func", sensors_obj, sensors_late], output)
+    late_init_sym(hid, sensors_late, "__GLOBAL__sub_I_NativeHidSensors.cpp")
     run("hid-archive", ["llvm-ar", "rcsD", output / "libShengHidInputStandin.a",
-                        late, binding, out / "EnumaHidStandin.o",
+                        late, sensors_late, binding, out / "EnumaHidStandin.o",
                         out / "EnumaTouchDriver.o", out / "EnumaButtonsDriver.o",
                         out / "Nvt36523.o", out / "GeniSpi.o"], output, output)
     shutil.copyfile(binding, output / "hid-bindings.o")
