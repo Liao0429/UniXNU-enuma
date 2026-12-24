@@ -130,8 +130,6 @@ private:
     volatile uint32_t m_stopWorker = 0u;
     uint32_t m_hwLevel = ENUMA_BL_INIT_LEVEL;
     volatile uint32_t m_lastNonZeroLevel = ENUMA_BL_INIT_LEVEL;
-    uint32_t m_bootKeepLevel = 0u;
-    uint32_t m_bootKeepMs = 0u;
     uint32_t m_publishedLevel = 0xFFFFFFFFu;
     uint8_t  m_blEnReg = 0x7Fu;
     uint32_t m_fadeFrom = ENUMA_BL_INIT_LEVEL;
@@ -589,17 +587,6 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
             : (static_cast<uint32_t>(requested) > ENUMA_BL_MAX_LEVEL
                    ? ENUMA_BL_MAX_LEVEL
                    : static_cast<uint32_t>(requested));
-        const uint32_t now = bl_uptime_ms();
-        if (goal >= 200u) {
-            m_bootKeepLevel = goal;
-            m_bootKeepMs = now;
-        } else if (goal > 0u && goal <= 100u && m_bootKeepLevel >= 200u &&
-                   (now - m_bootKeepMs) < 3000u) {
-            // CoreBrightness sends a transient low brightness (e.g. 52) ~175 ms after backboardd
-            // restores the remembered boot brightness (e.g. 1010); keep the remembered level.
-            bl_hist_record(3u, static_cast<uint32_t>(requested), m_bootKeepLevel);
-            return kIOReturnSuccess;
-        }
         recordWakeDiag(goal, static_cast<uint32_t>(milliseconds));
         bl_hist_record(3u, static_cast<uint32_t>(requested), goal);
         __atomic_store_n(&enuma_bl_diag[5], goal, __ATOMIC_RELAXED);
