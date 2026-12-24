@@ -79,6 +79,19 @@
      | R4 | 0/40 (0%) | `4 / 4 / 6` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
      | R5 | 0/40 (0%) | `4 / 4 / 8` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
 - **+483.4s 零回归复核**：`CRASH total=4`（0 `AegirPoster`、0 AMFI）、`BATT unplug=0 plug=0 apsd_rerun=0`（`100% / 4459 mV`）、`USB rst=1 disc=0 vd=0`、`AUDIO st=5 amps=8/8 lpass=5 AUDIO_OTP ok=8/8 fr=1060800 txo=0 perr=0 derr=0`、`UFS hci=0x300 fua=0 s35=2174/0 sense=0x0`、`T=38/33/27°C th=0`。
+
+## 追加收口：`v0025` 精准挑入 `UniXNU/NativeMetal` PR #114/#115 + 自动亮度 + `COM4 snap` 零丢包
+
+- **独立补丁**：`patches/native-metal/0025-a650-air-cache-seatbelt-and-no-fullfsync.diff`（116 行，标注上游 `https://github.com/UniXNU/NativeMetal` PR #114 与 PR #115 来源与许可，未同步上游主干，与 `0001`–`0024` 零冲突）：
+  - `cpp/air-to-nir/src/air_cache.cpp`：`mkdir_p()` 先 `stat` 已存在目录避免 iOS Seatbelt 拒绝，`fsync_fd()` 在 iOS 上跳过 `F_FULLFSYNC` 改用 `fsync()`；
+  - `objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm`：`nm_v2_probe_writable_dir()` 先检查最近存在父目录 `access(W_OK|X_OK)`，并在 `#if !TARGET_OS_OSX` 下优先使用 bundle-scoped `com.apple.metal` 与 `NSTemporaryDirectory()` 缓存目录。
+- **构建与门禁**：`macos-vm` 重编 `libair_to_nir.a` 与 pure `arm64` `NativeAdrenoMetal.bundle` 并 4 KiB 签名（`CDHash=2d168b7eebeb1fa7a075f1f41104d213126d9bfd`）；基于 `v107.bak` 重包 `gpuaddon-nativemetal.bin`（55 项，`30,464,960 B`，移除 `firmware/adsp/adsp.mbn`，保留 `air-cache.nmpack` `853,876 B`）与 `owner-trust-nativemetal.bundle`（`62,740 B`）；`bootimg-0.bin` **`182,546,432 B`（`174.09 MiB` < `201,326,592 B`）**；`test_enuma_adt_gate.py` **10/10 PASS**（0.499s）。
+- **实机全量回归验收（`<enuma-serial>`，`fastboot boot`，`boot_a` 不动）**：
+  - `GPU st=10 pub=1 ok=26->87 err=0 fsr=0x400 rbbm=0x1 GPU_REC n=0 sub5=0 sub19=96->769 wait6=96->770 GPU_LF=1026/1026`；
+  - `CRASH total=4`（`launchd`/`MSUEarlyBootTask`/`destinationd`/`MTLAssetUpgraderD`，0 AMFI / 0 `AegirPoster` / 0 沙盒异常）；
+  - `DPU VIG0: addr=0xc4014000`（UBWC 4.0 完整保留）、`DPU_DIRECT flips=88 mfail=0 slow=0 maxus=9598`、`COM4 snap preview`（`5dd8caa`）**`471,584 B` / `hdr_crc=0x991ff2b1` / `MATCH=True`**（`verify-v0025-live.png` 清晰无错位无条纹）；
+  - `TOUCH st=6 rc=0`、`SENSOR st=11 err=0 rdy=1 frpc=1(2496) qrtr=1(4197) accel=7,-986,-191 gyro=286,286,171 als_mlux=34900 orient=1 hid=30/1/1`、`KTZ8866 cfg1=0x33 cfg2=0xcd full=0xb1 lvl=560 sp=7 goal=560`（`d730f6f` 补 `0xFF00:0x0004` 后「自动亮度调节」开关已开启并被 `CoreBrightness` 接管）；
+  - `BATT ext=1 pc_usb=1 unplug=0 plug=0 apsd_rerun=0 m_mv=4452 m_soc=100`、`USB rst=1 disc=0 vd=0`、`Wi-Fi 5200MHz 1200.9 Mbps txdrop=0 dma fail=0`、`AUDIO st=5 amps=8/8 lpass=5 AUDIO_OTP ok=8/8 fr=1060992 txo=0 perr=0 derr=0`、`UFS hci=0x300 fua=0 s35=1484/0 sense=0x0`、`T=40/37/27°C -> 46/35/27°C th=0`。
 - 待用户实机确认：
   1. Safari 播放哔哩哔哩（NV12/YCbCr）视频色彩是否恢复正常（无偏红紫/偏绿）；
   2. 锁屏/解锁音效是否完整、音量与节奏是否均匀（15s 功放空闲保持）；
