@@ -1881,7 +1881,7 @@ void EnumaAudioDriver::setIoActive(bool active)
             // Keep amps powered for 4 s after StopIO so short system sounds (e.g. lock.caf)
             // never get clipped by immediate power-down; runPacingLoop powers them down after idle.
             uint64_t idleDeadline = 0u;
-            clock_interval_to_deadline(4000u, kMillisecondScale, &idleDeadline);
+            clock_interval_to_deadline(15000u, kMillisecondScale, &idleDeadline);
             m_ampIdleDeadline = idleDeadline;
             if (!m_pacingRunning && m_ampsPowered) {
                 m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
