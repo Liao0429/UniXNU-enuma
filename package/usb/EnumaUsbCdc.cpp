@@ -110,6 +110,7 @@ extern "C" int enuma_dpu_snapshot_get_ubwc_info(uint32_t *out_active,
                                                 uint32_t *out_flag_pitch,
                                                 uint32_t *out_total_bytes) __attribute__((weak_import));
 extern "C" void enuma_dpu_set_snap_linear_hold(bool hold) __attribute__((weak_import));
+extern "C" uint32_t enuma_dpu_get_snap_dpuq_hits(void) __attribute__((weak_import));
 extern "C" uint32_t enuma_dpu_get_linear_flip_seq(void) __attribute__((weak_import));
 extern "C" int enuma_dpu_snapshot_get_linear_pages(uint64_t *out_pas, uint32_t max_pages, uint32_t *out_count) __attribute__((weak_import));
 extern "C" unsigned armcpu_stats_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
@@ -1654,6 +1655,8 @@ static void handle_key_cmd(UsbCdcContext *c, const char *args)
     (void)tx_write_str(c, line);
 }
 
+static char g_last_snap_dbg[160] = "SNAP_DBG none";
+
 static void handle_snap_cmd(UsbCdcContext *c, const char *args)
 {
     bool full = false;
@@ -1687,22 +1690,43 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
     if (ubwc_active != 0u && &enuma_dpu_set_snap_linear_hold != nullptr) {
         const uint32_t seq0 = (&enuma_dpu_get_linear_flip_seq != nullptr)
             ? enuma_dpu_get_linear_flip_seq() : 0u;
+        const uint32_t hits0 = (&enuma_dpu_get_snap_dpuq_hits != nullptr)
+            ? enuma_dpu_get_snap_dpuq_hits() : 0u;
         enuma_dpu_set_snap_linear_hold(true);
         linear_hold_taken = true;
         if (&enuma_dpu_get_linear_flip_seq != nullptr) {
-            for (uint32_t retry = 0u; retry < 30u; ++retry) {
+            bool woken = false;
+            for (uint32_t retry = 0u; retry < 25u; ++retry) {
                 IOSleep(20u);
-                if (enuma_dpu_get_linear_flip_seq() >= seq0 + 2u) break;
+                const uint32_t cur_seq = enuma_dpu_get_linear_flip_seq();
+                if (cur_seq >= seq0 + 1u) break;
+                if (!woken && retry == 5u && cur_seq == seq0 && &enuma_touch_inject_point != nullptr) {
+                    woken = true;
+                    (void)enuma_touch_inject_point(1, 1, 1);
+                    IOSleep(10u);
+                    (void)enuma_touch_inject_point(1, 1, 0);
+                }
             }
         } else {
             IOSleep(80u);
         }
+        uint32_t lin_cnt = 0u;
         if (&enuma_dpu_snapshot_get_linear_pages != nullptr) {
-            uint32_t lin_cnt = 0u;
             if (enuma_dpu_snapshot_get_linear_pages(g_snap_pas, 8192u, &lin_cnt) == 0 && lin_cnt > 0u) {
                 page_count = lin_cnt;
             }
         }
+        const uint32_t seq1 = (&enuma_dpu_get_linear_flip_seq != nullptr)
+            ? enuma_dpu_get_linear_flip_seq() : 0u;
+        const uint32_t hits1 = (&enuma_dpu_get_snap_dpuq_hits != nullptr)
+            ? enuma_dpu_get_snap_dpuq_hits() : 0u;
+        snprintf(g_last_snap_dbg, sizeof(g_last_snap_dbg),
+                 "SNAP_DBG ubwc=%u seq=%u->%u dpuq_hits=%u->%u lin_cnt=%u w=%u h=%u stride=%u",
+                 ubwc_active, seq0, seq1, hits0, hits1, lin_cnt, w, h, stride);
+    } else {
+        snprintf(g_last_snap_dbg, sizeof(g_last_snap_dbg),
+                 "SNAP_DBG ubwc=%u w=%u h=%u stride=%u pages=%u",
+                 ubwc_active, w, h, stride, page_count);
     }
     struct SnapLinearGuard {
         bool held;
@@ -2081,6 +2105,8 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         tx_enqueue_str(c, "=== END UFS ===\r\n");
     } else if (strcmp(cmd, "dpu") == 0) {
         emit_dpu_probe(c);
+        tx_enqueue_str(c, g_last_snap_dbg);
+        tx_enqueue_str(c, "\r\n");
         tx_enqueue_str(c, "=== END DPU ===\r\n");
     } else if (strcmp(cmd, "fps") == 0) {
         char line[224];

@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "890f6df11cf94658edff3a75d30f39820fd94869bbc28415a8e2edf545743422",
+      "sha256": "f315e3fd31c0ce54cc3c41ab25340dff89f9589073e39cf726bd571781072098",
       "bytes": 140467
     },
     {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "ef9c7bfd2a41e30af3c3ccead19a56400386bbdddcb73ec5d0dec1d94b1f51b8"
+          "sha256": "d7be5132a9aaf463024e839a4b432a4d5fdf737cbdaf7e11836d77770e2037e9"
         },
         {
           "path": "profiles/enuma/direct-board.py",

@@ -1,34 +1,103 @@
---- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
-+++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
-@@ -22768,6 +22768,31 @@
-                 }
-             }
-         }
-+        // Linear snapshot mirror: when COM4 snap sets gEnumaSnapLinearHold, Method 9 DPUQ returns
-+        // kIOReturnUnsupported; blit the current UBWC 4.0 frame back to its paired linear IOSurface
-+        // anchor so COM4 snap reads crisp linear BGRA pixels with zero steady-state overhead.
-+        if (base == nmTex && base->_layout == NM_LAYOUT_UBWC_4 && base->_iosurfaceRoot &&
-+            base->_iosurfaceRoot->_res.token_id != 0ULL &&
-+            base->_iosurfaceRoot->_res.token_id != base->_res.token_id) {
-+            NMV2DeviceState *dSt = nm_v2_state(base->_device);
+--- /Users/wh1stl3/enuma-nativemetal-21h461/src/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm.v0023.bak	2026-12-24 14:37:11
++++ /Users/wh1stl3/enuma-nativemetal-21h461/src/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm	2026-12-24 15:38:27
+@@ -11449,6 +11449,7 @@
+     NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
+     std::vector<MTLCommandBufferHandler> _completedHandlers;
+     NSMutableArray<NMV2PendingPresent *> *_presentedDrawables;
++    NMV2Texture *_wsSnapMirrorTex;
+     NSMutableArray<NMV2PendingEventOp *> *_pendingEventWaits;
+     NSMutableArray<NMV2PendingEventOp *> *_pendingEventSignals;
+     NSMutableArray<NMV2CmdSegment *> *_segments;
+@@ -21935,6 +21936,76 @@
+ - (void)_commitBuffer:(NMV2CommandBuffer *)cb preferInline:(BOOL)preferInline {
+     if (!cb) return;
+     [cb _runCommitTimeUboCopies];
++    {
++        NMV2Texture *snapBase = cb->_wsSnapMirrorTex;
++        cb->_wsSnapMirrorTex = nil;
++        if (snapBase && cb->_batch && !cb->_inRenderPass &&
++            snapBase->_layout == NM_LAYOUT_UBWC_4 && snapBase->_iosurfaceRoot) {
++            NMV2DeviceState *dSt = nm_v2_state(snapBase->_device);
 +            if (dSt && dSt->_dev) {
-+                const int32_t dpuqRc = nm_v2_resource_pair_ubwc_companion(
-+                    dSt->_dev,
-+                    base->_iosurfaceRoot->_res.token_id, base->_iosurfaceRoot->_res.token_generation,
-+                    base->_iosurfaceRoot->_res.token_kind, base->_iosurfaceRoot->_res.token_flags,
-+                    0ULL, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
-+                if (dpuqRc != NM_V2_OK) {
-+                    const NmV2ResourceInfo &linDst = base->_iosurfaceRoot->_res;
-+                    if (nm_v2_batch_barrier(_batch, 1u, 1u) == NM_V2_OK) {
-+                        (void)nm_v2_batch_blit_copy_texture(
-+                            _batch,
-+                            base->_res.token_id, base->_res.token_generation, base->_res.token_kind, base->_res.token_flags,
-+                            linDst.token_id, linDst.token_generation, linDst.token_kind, linDst.token_flags,
-+                            uint32_t(base->_desc.width), uint32_t(base->_desc.height));
++                if (snapBase->_retiredWsLinearRes.token_id == 0ULL &&
++                    snapBase->_iosurfaceRoot->_ubwcAnchorSurface != nullptr) {
++                    IOSurfaceRef anc = snapBase->_iosurfaceRoot->_ubwcAnchorSurface;
++                    const uint32_t ancId = IOSurfaceGetID(anc);
++                    const uint32_t aw = (uint32_t)IOSurfaceGetWidth(anc);
++                    const uint32_t ah = (uint32_t)IOSurfaceGetHeight(anc);
++                    const uint32_t abpr = (uint32_t)IOSurfaceGetBytesPerRow(anc);
++                    const size_t aalloc = IOSurfaceGetAllocSize(anc);
++                    if (ancId != 0u && aw > 0u && ah > 0u && abpr >= aw * 4u && aalloc > 0u &&
++                        IOSurfaceLock(anc, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess) {
++                        void *abase = IOSurfaceGetBaseAddress(anc);
++                        IOSurfaceUnlock(anc, kIOSurfaceLockReadOnly, nullptr);
++                        const uint64_t aaddr = (uint64_t)(uintptr_t)abase;
++                        if (aaddr != 0ULL && (aaddr & 4095ULL) == 0ULL) {
++                            const uint64_t apin = ((uint64_t)aalloc + 4095ULL) & ~4095ULL;
++                            int32_t ancRc = NM_V2_OK;
++                            const uint16_t aFmt = snapBase->_nmPixelFormat
++                                ? snapBase->_nmPixelFormat : nm_v2_map_mtl_pixel_format((uint64_t)snapBase->_desc.pixelFormat);
++                            NMV2IoSurfaceRoot *ancRoot = [dSt _acquireIoSurfaceRootForDevice:snapBase->_device
++                                                                                   iosurface:anc
++                                                                             pageAlignedBase:aaddr
++                                                                               totalPinBytes:apin
++                                                                                 iosurfaceId:ancId
++                                                                                 pixelFormat:aFmt
++                                                                                       width:aw
++                                                                                      height:ah
++                                                                                 strideBytes:abpr
++                                                                             wantGpuReadOnly:NO
++                                                                                   wantUbwc4:NO
++                                                                                       outRc:&ancRc
++                                                                            outAliasConflict:nullptr];
++                            if (ancRoot && ancRoot->_res.token_id != 0ULL &&
++                                ancRoot->_res.token_id != snapBase->_res.token_id) {
++                                snapBase->_retiredWsLinearRoot = ancRoot;
++                                snapBase->_retiredWsLinearRes = ancRoot->_res;
++                            }
++                        }
++                    }
++                }
++                if (snapBase->_retiredWsLinearRes.token_id != 0ULL &&
++                    snapBase->_retiredWsLinearRes.token_id != snapBase->_res.token_id) {
++                    const NmV2ResourceInfo &linDst = snapBase->_retiredWsLinearRes;
++                    const int32_t dpuqRc = nm_v2_resource_pair_ubwc_companion(
++                        dSt->_dev,
++                        linDst.token_id, linDst.token_generation,
++                        linDst.token_kind, linDst.token_flags,
++                        0ULL, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
++                    if (dpuqRc != NM_V2_OK) {
++                        const int32_t bRc = nm_v2_batch_barrier(cb->_batch, 1u, 1u);
++                        if (bRc == NM_V2_OK) {
++                            (void)nm_v2_batch_blit_copy_texture(
++                                cb->_batch,
++                                snapBase->_res.token_id, snapBase->_res.token_generation,
++                                snapBase->_res.token_kind, snapBase->_res.token_flags,
++                                linDst.token_id, linDst.token_generation,
++                                linDst.token_kind, linDst.token_flags,
++                                uint32_t(snapBase->_desc.width), uint32_t(snapBase->_desc.height));
++                        }
 +                    }
 +                }
 +            }
 +        }
-         // The display barrier follows the last writer of the selected backing.
-         const int32_t rc = nm_v2_batch_present_drawable(
-             _batch,
++    }
+     NSArray<NMV2ResidencySet *> *queueSets = nil;
+     NMV2_LOCK(self) {
+         if (_residencySets.count > 0) queueSets = [_residencySets copy];
+@@ -26474,6 +26545,15 @@
+         if (__builtin_expect(i == 0u && tex->_wsUbwcCandidate && att.level == 0u && att.slice == 0u, 0)) {
+             nm_v2_try_promote_ws_ubwc_texture(tex, (uint64_t)(uintptr_t)self, "ren");
+         }
++        if (i == 0u && att.level == 0u && att.slice == 0u) {
++            NMV2Texture *mBase = tex;
++            while (mBase->_parentTexture) mBase = mBase->_parentTexture;
++            if (mBase->_layout == NM_LAYOUT_UBWC_4 && mBase->_iosurfaceRoot &&
++                (mBase->_retiredWsLinearRes.token_id != 0ULL ||
++                 mBase->_iosurfaceRoot->_ubwcAnchorSurface != nullptr)) {
++                _wsSnapMirrorTex = mBase;
++            }
++        }
+         const BOOL is3dAtt = (tex->_descPodValid && tex->_cachedTexType == MTLTextureType3D);
+         if (is3dAtt && (att.level > 0 || att.depthPlane > 0)) {
+             const NSUInteger lw = (tex->_desc.width >> att.level) ? (tex->_desc.width >> att.level) : 1;
