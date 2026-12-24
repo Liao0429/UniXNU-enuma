@@ -489,11 +489,11 @@ int cs35l41_configure_tdm(struct cs35l41_amp *amp, uint32_t sample_rate_hz,
     // Without Halo DSP excursion/limiter firmware, 3.5 dB provides 2 dB extra analog headroom across 8 parallel amps.
     rc = cs35l41_reg_update_bits(amp, CS35L41_REG_DAC_PCM1_SRC, 0x3Fu, 0x08u);
     if (rc != CS35L41_OK) return rc;
-    // 8.5 dB (0x08 << 5): matches sibling CS35L41 tablets (j716f 9.5 dB, gts7xlwifi 12.5 dB)
+    // 13.5 dB (0x0D << 5): matches full CS35L41 tablet loudness (gts7xlwifi 12.5 dB, Android 17.5 dB)
     // while keeping full -6 dBFS digital headroom in HAL for Q14 biquad crossover transients.
     rc = cs35l41_reg_update_bits(amp, CS35L41_REG_AMP_GAIN_CTRL,
                                  (0x1Fu << 5) | CS35L41_AMP_GAIN_ZC_BIT,
-                                 (0x08u << 5) | CS35L41_AMP_GAIN_ZC_BIT);
+                                 (0x0Du << 5) | CS35L41_AMP_GAIN_ZC_BIT);
     if (rc != CS35L41_OK) return rc;
 
     // Enable ASP RX1 and TX1.

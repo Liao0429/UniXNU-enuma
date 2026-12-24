@@ -1923,15 +1923,22 @@ void EnumaAudioDriver::setIoActive(bool active)
             m_ioActiveCount--;
         }
         if (m_ioActiveCount == 0u) {
-            // Clear unread future ring slots on StopIO so rapid ringtone switches
-            // never mix or collide with the previous sound's queued tail.
+            // De-click & clear unread future ring slots on StopIO so rapid ringtone switches
+            // never mix with the previous tail or emit a step-function end-of-tone pop.
             if (m_ring) {
                 const uint64_t head = m_paceNextFrame;
+                constexpr uint32_t kRampFrames = 64u;
                 for (uint32_t i = 0u; i < ENUMA_AUDIO_RING_FRAMES / 2u; ++i) {
                     const uint32_t idx = static_cast<uint32_t>((head + i) & (ENUMA_AUDIO_RING_FRAMES - 1u));
                     int16_t *slot = m_ring + static_cast<size_t>(idx) * ENUMA_AUDIO_OUT_CHANNELS;
-                    slot[0] = 0;
-                    slot[1] = 0;
+                    if (i < kRampFrames) {
+                        const int32_t g = static_cast<int32_t>(kRampFrames - i);
+                        slot[0] = static_cast<int16_t>((static_cast<int32_t>(slot[0]) * g) / static_cast<int32_t>(kRampFrames));
+                        slot[1] = static_cast<int16_t>((static_cast<int32_t>(slot[1]) * g) / static_cast<int32_t>(kRampFrames));
+                    } else {
+                        slot[0] = 0;
+                        slot[1] = 0;
+                    }
                 }
             }
             // Keep amps powered for 15 s after StopIO so short system sounds (e.g. lock.caf)
