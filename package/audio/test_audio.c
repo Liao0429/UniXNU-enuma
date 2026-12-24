@@ -2315,21 +2315,21 @@ static float test_bits_to_f32(uint32_t bits)
 static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
 {
     // 1. Perceptual 17-point volume curve: endpoints, monotonicity, round-trip, NaN/clamp safety
-    assert(enuma_volume_to_db(0.0f) == -72.0f);
-    assert(enuma_volume_to_db(0.5f) == -6.0f);
+    assert(enuma_volume_to_db(0.0f) == -36.0f);
+    assert(enuma_volume_to_db(0.5f) == -8.5f);
     assert(enuma_volume_to_db(1.0f) == 0.0f);
-    assert(enuma_volume_to_scalar(-72.0f) == 0.0f);
-    assert(enuma_volume_to_scalar(-6.0f) == 0.5f);
+    assert(enuma_volume_to_scalar(-36.0f) == 0.0f);
+    assert(enuma_volume_to_scalar(-8.5f) == 0.5f);
     assert(enuma_volume_to_scalar(0.0f) == 1.0f);
 
     const float nan_f = test_bits_to_f32(0x7FC00000u);
     const float pinf_f = test_bits_to_f32(0x7F800000u);
     const float ninf_f = test_bits_to_f32(0xFF800000u);
-    assert(enuma_volume_to_db(-0.5f) == -72.0f);
+    assert(enuma_volume_to_db(-0.5f) == -36.0f);
     assert(enuma_volume_to_db(1.5f) == 0.0f);
-    assert(enuma_volume_to_db(nan_f) == -72.0f);
-    assert(enuma_volume_to_db(pinf_f) == -72.0f);
-    assert(enuma_volume_to_db(ninf_f) == -72.0f);
+    assert(enuma_volume_to_db(nan_f) == -36.0f);
+    assert(enuma_volume_to_db(pinf_f) == -36.0f);
+    assert(enuma_volume_to_db(ninf_f) == -36.0f);
     const float near_one_db = enuma_volume_to_db(test_bits_to_f32(0x3F7FFFFFu));
     assert(near_one_db <= 0.0f && near_one_db > -1e-5f); // 1.0f - 1 ULP
 
