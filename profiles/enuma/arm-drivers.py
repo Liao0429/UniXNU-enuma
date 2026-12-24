@@ -120,6 +120,7 @@ def build(headers_archive, xnu_archive, output):
                 '                                                        boolean_t (*migrate_local_timers) (void)) __attribute__((weak_import));\n'
                 'extern "C" void (*arm64_platform_idle_resume_hook) (cpu_id_t cpu_id) __attribute__((weak_import));\n'
                 'extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));\n'
+                'extern "C" volatile uint32_t native_external_display_active __attribute__((weak_import));\n'
                 'extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak_import));\n'
                 'extern "C" bool sheng_sched_has_active_gpu_render (void) __attribute__((weak_import));'
             )
@@ -129,6 +130,7 @@ def build(headers_archive, xnu_archive, output):
                 '                                                        boolean_t (*migrate_local_timers) (void)) __attribute__((weak)) = nullptr;\n'
                 'extern "C" void (*arm64_platform_idle_resume_hook) (cpu_id_t cpu_id) __attribute__((weak)) = nullptr;\n'
                 'extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak)) = 0;\n'
+                'extern "C" volatile uint32_t native_external_display_active __attribute__((weak)) = 0;\n'
                 'extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak)) = 0;\n'
                 'extern "C" __attribute__((weak)) bool sheng_sched_has_active_gpu_render (void) { return false; }'
             )
@@ -205,22 +207,33 @@ def build(headers_archive, xnu_archive, output):
                 '        }\n'
                 '      }'
             )
-            t_sgi_old = '      wokenBy (core, 1);\n      ipiTaken (core, fromIdle);\n      armcpu_irq_phase=4;'
+            t_sgi_old = (
+                '    } else if (intid == 0) {\n'
+                '      armcpu_ipi_interrupts = armcpu_ipi_interrupts + 1;\n'
+                '      armcpu_core_sgi[slot] = armcpu_core_sgi[slot] + 1;\n'
+                '      wokenBy (core, 1);\n'
+                '      ipiTaken (core, fromIdle);\n'
+                '      armcpu_irq_phase = 4;'
+            )
             t_sgi_new = (
-                '      wokenBy (core, 1);\n      ipiTaken (core, fromIdle);\n'
-                '      { const uint32_t sc = armcpu_core_sgi[logicalId & 7];\n'
+                '    } else if (intid == 0) {\n'
+                '      armcpu_ipi_interrupts = armcpu_ipi_interrupts + 1;\n'
+                '      armcpu_core_sgi[slot] = armcpu_core_sgi[slot] + 1;\n'
+                '      wokenBy (core, 1);\n'
+                '      ipiTaken (core, fromIdle);\n'
+                '      { const uint32_t sc = armcpu_core_sgi[slot];\n'
                 '        if (sc < 64U || (sc & 63U) == 0U) {\n'
-                '          enuma_ct_write (logicalId & 7, 2U, 0U, 0U, sc, armcpu_core_timer[logicalId & 7], static_cast<uint32_t>(armcpu_ipi_sent), affinity);\n'
+                '          enuma_ct_write (slot & 7, 2U, 0U, 0U, sc, armcpu_core_timer[slot], static_cast<uint32_t>(armcpu_ipi_sent), affinity);\n'
                 '        }\n'
                 '      }\n'
-                '      armcpu_irq_phase=4;'
+                '      armcpu_irq_phase = 4;'
             )
-            t_sig_old = '  ArmCpuCoreStats &core = gCore[logicalId & 7];\n  core.sent = core.sent + 1;'
+            t_sig_old = '  ArmCpuCoreStats &core = gCore[logicalId & ARMCPU_SMP_SLOT_MASK];\n  core.sent = core.sent + 1;'
             t_sig_new = (
-                '  ArmCpuCoreStats &core = gCore[logicalId & 7];\n  core.sent = core.sent + 1;\n'
+                '  ArmCpuCoreStats &core = gCore[logicalId & ARMCPU_SMP_SLOT_MASK];\n  core.sent = core.sent + 1;\n'
                 '  { const uint32_t sn = core.sent;\n'
                 '    if (sn < 64U || (sn & 63U) == 0U) {\n'
-                '      enuma_ct_write (logicalId & 7, 4U, 0U, peer->logicalId & 7, armcpu_core_sgi[logicalId & 7], armcpu_core_timer[logicalId & 7], static_cast<uint32_t>(armcpu_ipi_sent), affinity);\n'
+                '      enuma_ct_write (logicalId & 7, 4U, 0U, peer->logicalId & 7, armcpu_core_sgi[logicalId & ARMCPU_SMP_SLOT_MASK], armcpu_core_timer[logicalId & ARMCPU_SMP_SLOT_MASK], static_cast<uint32_t>(armcpu_ipi_sent), affinity);\n'
                 '    }\n'
                 '  }'
             )

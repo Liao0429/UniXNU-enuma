@@ -88,7 +88,7 @@ KERNEL_ARGS = (
     "ml-timeout-lock-panic-scale=40", "kt_fixed_zones=120", "use_contiguous_hint=0",
     "sheng-no-lc=1", "enuma-cpufreq=2",
     "sheng-staged-apps=1", "sheng-touch-hid=1", "dk=0", "sheng-smp=1", "smp=1", "armcpu-diagnostics=1",
-    "armcpu-self-ipi=1", "armcpu-edge=1", "armcpu-psci-idle=0", "boot-progress=2", "enuma-gpu=1", "enuma-usb-cdc=1", "enuma-usb-pc-icl-ma=1500", "enuma-wifi=1", "enuma-bt=1",
+    "armcpu-self-ipi=1", "armcpu-spi-ipi=0", "armcpu-edge=1", "armcpu-psci-idle=0", "boot-progress=2", "enuma-gpu=1", "enuma-usb-cdc=1", "enuma-usb-pc-icl-ma=1500", "enuma-wifi=1", "enuma-bt=1",
     "enuma-camera=1", "sheng-data-persist=2", "sheng-data-auto-init=1",
     "sched_preemption_disable_debug_mode=0", "interrupt-masked-debug-mode=0", "validation_disables=0x11040",
     "wallpaper-freeze=1",

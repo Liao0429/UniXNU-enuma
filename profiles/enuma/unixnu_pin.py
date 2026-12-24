@@ -40,7 +40,13 @@ def verify_unixnu_base(base: Path, pin_file: Path = PIN_FILE) -> Path:
     manifest = base / "PINNED_MANIFEST.txt"
     mismatches: list[str] = []
 
-    if (base / ".git").exists():
+    if manifest.is_file():
+        actual = _parse_manifest(manifest)
+        for key, expected in pins.items():
+            got = actual.get(key, "<missing>")
+            if got != expected:
+                mismatches.append(f"{key}: expected {expected[:12]}, got {got[:12]}")
+    elif (base / ".git").exists():
         for key, expected in pins.items():
             repo = base if key == "UniXNU" else base / key
             if not repo.exists():
@@ -51,12 +57,6 @@ def verify_unixnu_base(base: Path, pin_file: Path = PIN_FILE) -> Path:
             except Exception as exc:
                 mismatches.append(f"{key}: git rev-parse failed ({exc})")
                 continue
-            if got != expected:
-                mismatches.append(f"{key}: expected {expected[:12]}, got {got[:12]}")
-    elif manifest.is_file():
-        actual = _parse_manifest(manifest)
-        for key, expected in pins.items():
-            got = actual.get(key, "<missing>")
             if got != expected:
                 mismatches.append(f"{key}: expected {expected[:12]}, got {got[:12]}")
     else:
