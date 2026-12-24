@@ -1100,6 +1100,28 @@ static void test_terminate_auto_kick_recharge(void)
     printf("PASS: test_terminate_auto_kick_recharge\n");
 }
 
+static void test_99pct_terminate_stability_and_unplug(void)
+{
+    uint8_t full = 0u, raw_chg = 0u;
+    uint8_t latched_full = 0u;
+    /* 99% SOC, PM8150B in TERMINATE (0x45), healthy USBIN, 10 consecutive ticks: zero flapping */
+    for (int t = 0; t < 10; ++t) {
+        int fl = enuma_chg_update_full_latch(99u, 100u, &latched_full);
+        assert(fl == 0 && latched_full == 0u);
+        enuma_chg_resolve_status(1u, (uint8_t)fl, 1u, 0x45u, 1u, 0u,
+                                 4450u, -69, 99u, &full, &raw_chg);
+        assert(full == 0u && raw_chg == 1u);
+        assert(enuma_buck_should_kick_terminate(1u, 1u, latched_full, 1u, 0x45u, 1u,
+                                                99u, 4450u, 4500u,
+                                                (uint64_t)(t + 1) * 10000u, 0u) == 0);
+    }
+    /* Immediate unplug (ext=0): drops cleanly to not-charging with latched_full=0 */
+    enuma_chg_resolve_status(0u, latched_full, 1u, 0x45u, 0u, 0u,
+                             4450u, -69, 99u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 0u);
+    printf("PASS: test_99pct_terminate_stability_and_unplug\n");
+}
+
 int main(void)
 {
     test_bq25970_init_adc_and_faults();
@@ -1116,6 +1138,7 @@ int main(void)
     test_pc_usb_buck_icl_decoupling();
     test_buck_4500mv_and_terminate_status();
     test_terminate_auto_kick_recharge();
-    printf("ALL 14 FASTCHG TIER3 UNIT TESTS PASSED\n");
+    test_99pct_terminate_stability_and_unplug();
+    printf("ALL 15 FASTCHG TIER3 UNIT TESTS PASSED\n");
     return 0;
 }
