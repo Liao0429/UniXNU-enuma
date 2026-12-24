@@ -20,8 +20,8 @@
 #define ENUMA_LIMITER_Q16_UNITY   65536u
 
 static const float enuma_volume_db_steps[17] = {
-    -72.0f, -40.0f, -35.0f, -30.5f, -26.5f, -22.5f, -19.0f, -16.0f, -13.0f,
-    -10.5f, -8.5f, -6.5f, -5.0f, -3.5f, -2.0f, -1.0f, 0.0f
+    -72.0f, -31.64f, -27.56f, -23.77f, -20.25f, -17.02f, -14.06f, -11.39f, -9.0f,
+    -6.89f, -5.06f, -3.52f, -2.25f, -1.27f, -0.56f, -0.14f, 0.0f
 };
 
 static inline int enuma_f32_isfinite(float x)
