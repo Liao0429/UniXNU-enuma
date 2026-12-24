@@ -110,6 +110,8 @@ extern "C" int enuma_dpu_snapshot_get_ubwc_info(uint32_t *out_active,
                                                 uint32_t *out_flag_pitch,
                                                 uint32_t *out_total_bytes) __attribute__((weak_import));
 extern "C" void enuma_dpu_set_snap_linear_hold(bool hold) __attribute__((weak_import));
+extern "C" uint32_t enuma_dpu_get_linear_flip_seq(void) __attribute__((weak_import));
+extern "C" int enuma_dpu_snapshot_get_linear_pages(uint64_t *out_pas, uint32_t max_pages, uint32_t *out_count) __attribute__((weak_import));
 extern "C" unsigned armcpu_stats_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 extern "C" int armcpu_psci_idle_control(int set, int value) __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
@@ -1683,24 +1685,23 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
     }
     bool linear_hold_taken = false;
     if (ubwc_active != 0u && &enuma_dpu_set_snap_linear_hold != nullptr) {
+        const uint32_t seq0 = (&enuma_dpu_get_linear_flip_seq != nullptr)
+            ? enuma_dpu_get_linear_flip_seq() : 0u;
         enuma_dpu_set_snap_linear_hold(true);
         linear_hold_taken = true;
-        for (uint32_t retry = 0u; retry < 30u; ++retry) {
-            IOSleep(20u);
-            uint32_t cur_active = 0u;
-            if (enuma_dpu_snapshot_get_ubwc_info(&cur_active, &ubwc_poff, &ubwc_ppitch, &ubwc_fpitch, &ubwc_total) == 0 &&
-                cur_active == 0u) {
-                ubwc_active = 0u;
-                break;
+        if (&enuma_dpu_get_linear_flip_seq != nullptr) {
+            for (uint32_t retry = 0u; retry < 30u; ++retry) {
+                IOSleep(20u);
+                if (enuma_dpu_get_linear_flip_seq() >= seq0 + 2u) break;
             }
+        } else {
+            IOSleep(80u);
         }
-        uint32_t re_pages = 0u, re_w = 0u, re_h = 0u, re_stride = 0u;
-        if (enuma_dpu_snapshot_get_pages(g_snap_pas, 8192u, &re_pages, &re_w, &re_h, &re_stride) == 0 &&
-            re_pages > 0u && re_w > 0u && re_h > 0u && re_stride >= re_w * 4u && re_stride <= sizeof(g_snap_row_bgra)) {
-            page_count = re_pages;
-            w = re_w;
-            h = re_h;
-            stride = re_stride;
+        if (&enuma_dpu_snapshot_get_linear_pages != nullptr) {
+            uint32_t lin_cnt = 0u;
+            if (enuma_dpu_snapshot_get_linear_pages(g_snap_pas, 8192u, &lin_cnt) == 0 && lin_cnt > 0u) {
+                page_count = lin_cnt;
+            }
         }
     }
     struct SnapLinearGuard {

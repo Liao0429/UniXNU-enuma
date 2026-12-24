@@ -1,0 +1,34 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -22768,6 +22768,31 @@
+                 }
+             }
+         }
++        // Linear snapshot mirror: when COM4 snap sets gEnumaSnapLinearHold, Method 9 DPUQ returns
++        // kIOReturnUnsupported; blit the current UBWC 4.0 frame back to its paired linear IOSurface
++        // anchor so COM4 snap reads crisp linear BGRA pixels with zero steady-state overhead.
++        if (base == nmTex && base->_layout == NM_LAYOUT_UBWC_4 && base->_iosurfaceRoot &&
++            base->_iosurfaceRoot->_res.token_id != 0ULL &&
++            base->_iosurfaceRoot->_res.token_id != base->_res.token_id) {
++            NMV2DeviceState *dSt = nm_v2_state(base->_device);
++            if (dSt && dSt->_dev) {
++                const int32_t dpuqRc = nm_v2_resource_pair_ubwc_companion(
++                    dSt->_dev,
++                    base->_iosurfaceRoot->_res.token_id, base->_iosurfaceRoot->_res.token_generation,
++                    base->_iosurfaceRoot->_res.token_kind, base->_iosurfaceRoot->_res.token_flags,
++                    0ULL, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
++                if (dpuqRc != NM_V2_OK) {
++                    const NmV2ResourceInfo &linDst = base->_iosurfaceRoot->_res;
++                    if (nm_v2_batch_barrier(_batch, 1u, 1u) == NM_V2_OK) {
++                        (void)nm_v2_batch_blit_copy_texture(
++                            _batch,
++                            base->_res.token_id, base->_res.token_generation, base->_res.token_kind, base->_res.token_flags,
++                            linDst.token_id, linDst.token_generation, linDst.token_kind, linDst.token_flags,
++                            uint32_t(base->_desc.width), uint32_t(base->_desc.height));
++                    }
++                }
++            }
++        }
+         // The display barrier follows the last writer of the selected backing.
+         const int32_t rc = nm_v2_batch_present_drawable(
+             _batch,
