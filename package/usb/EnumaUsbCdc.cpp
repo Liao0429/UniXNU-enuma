@@ -497,6 +497,8 @@ static int tx_write_all(UsbCdcContext *c, const uint8_t *buf, size_t len)
         if (tx_wait_bulk_in_idle(c, 3000u) != 0)
             return -1;
         off += chunk;
+        if (len > 4096u && off < len && (off % 8192u) == 0u)
+            IOSleep(1u);
         __atomic_fetch_add(&enuma_usb_cdc_hb, 1u, __ATOMIC_RELAXED);
     }
     return 0;
@@ -1696,17 +1698,21 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
         linear_hold_taken = true;
         if (&enuma_dpu_get_linear_flip_seq != nullptr) {
             bool woken = false;
-            for (uint32_t retry = 0u; retry < 25u; ++retry) {
+            for (uint32_t retry = 0u; retry < 35u; ++retry) {
                 IOSleep(20u);
                 const uint32_t cur_seq = enuma_dpu_get_linear_flip_seq();
-                if (cur_seq >= seq0 + 1u) break;
-                if (!woken && retry == 5u && cur_seq == seq0 && &enuma_touch_inject_point != nullptr) {
+                const uint32_t cur_hits = (&enuma_dpu_get_snap_dpuq_hits != nullptr)
+                    ? enuma_dpu_get_snap_dpuq_hits() : (hits0 + 1u);
+                if (cur_seq > seq0 && cur_hits > hits0) break;
+                if (!woken && retry == 4u && &enuma_touch_inject_point != nullptr) {
                     woken = true;
                     (void)enuma_touch_inject_point(1, 1, 1);
                     IOSleep(10u);
                     (void)enuma_touch_inject_point(1, 1, 0);
                 }
             }
+            // Wait briefly for the GPU UBWC->linear blit to retire to memory.
+            IOSleep(20u);
         } else {
             IOSleep(80u);
         }
@@ -1720,6 +1726,8 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
             ? enuma_dpu_get_linear_flip_seq() : 0u;
         const uint32_t hits1 = (&enuma_dpu_get_snap_dpuq_hits != nullptr)
             ? enuma_dpu_get_snap_dpuq_hits() : 0u;
+        enuma_dpu_set_snap_linear_hold(false);
+        linear_hold_taken = false;
         snprintf(g_last_snap_dbg, sizeof(g_last_snap_dbg),
                  "SNAP_DBG ubwc=%u seq=%u->%u dpuq_hits=%u->%u lin_cnt=%u w=%u h=%u stride=%u",
                  ubwc_active, seq0, seq1, hits0, hits1, lin_cnt, w, h, stride);
@@ -1775,7 +1783,11 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
                                      ENUMA_SNAP_FMT_RGB565, payload_bytes, crc);
         enuma_autotest_snap_hdr_encode(&hdr, wire_hdr);
         if (tx_write_all(c, wire_hdr, sizeof(wire_hdr)) == 0) {
-            (void)tx_write_all(c, payload_ptr, payload_bytes);
+            if (tx_write_all(c, payload_ptr, payload_bytes) == 0 &&
+                (payload_bytes % 512u) == 0u) {
+                const uint8_t flush_nl = '\n';
+                (void)tx_write_all(c, &flush_nl, 1u);
+            }
         }
     } else {
         const uint32_t payload_bytes = stride * h;
@@ -1798,12 +1810,21 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
             rdr.release();
             return;
         }
+        bool full_ok = true;
         for (uint32_t y = 0u; y < h; ++y) {
             const uint64_t row_off = static_cast<uint64_t>(y) * static_cast<uint64_t>(stride);
-            if (!rdr.read_range(row_off, g_snap_row_bgra, stride))
+            if (!rdr.read_range(row_off, g_snap_row_bgra, stride)) {
+                full_ok = false;
                 break;
-            if (tx_write_all(c, g_snap_row_bgra, stride) != 0)
+            }
+            if (tx_write_all(c, g_snap_row_bgra, stride) != 0) {
+                full_ok = false;
                 break;
+            }
+        }
+        if (full_ok && (payload_bytes % 512u) == 0u) {
+            const uint8_t flush_nl = '\n';
+            (void)tx_write_all(c, &flush_nl, 1u);
         }
     }
     rdr.release();
