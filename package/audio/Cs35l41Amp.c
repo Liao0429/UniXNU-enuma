@@ -489,11 +489,11 @@ int cs35l41_configure_tdm(struct cs35l41_amp *amp, uint32_t sample_rate_hz,
     // Without Halo DSP excursion/limiter firmware, 3.5 dB provides 2 dB extra analog headroom across 8 parallel amps.
     rc = cs35l41_reg_update_bits(amp, CS35L41_REG_DAC_PCM1_SRC, 0x3Fu, 0x08u);
     if (rc != CS35L41_OK) return rc;
-    // 13.5 dB (0x0D << 5): lower max loudness slightly while keeping high SNR, paired with
-    // -3.3 dBFS HAL scale (22528) & soft-knee above 18000 for Q14 biquad headroom.
+    // 14.5 dB (0x0E << 5): high-SNR loudness (still below Android 17.5 dB) paired with
+    // -2 dBFS HAL scale & soft-knee above 22528 for Q14 biquad headroom.
     rc = cs35l41_reg_update_bits(amp, CS35L41_REG_AMP_GAIN_CTRL,
                                  (0x1Fu << 5) | CS35L41_AMP_GAIN_ZC_BIT,
-                                 (0x0Du << 5) | CS35L41_AMP_GAIN_ZC_BIT);
+                                 (0x0Eu << 5) | CS35L41_AMP_GAIN_ZC_BIT);
     if (rc != CS35L41_OK) return rc;
 
     // Enable ASP RX1 and TX1.

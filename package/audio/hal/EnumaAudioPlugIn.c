@@ -2297,22 +2297,22 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         uint64_t t = (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime;
         for (UInt32 i = 0u; i < inIOBufferFrameSize; ++i, ++t) {
             int16_t *dst = ring + 2u * (t & (ENUMA_AUDIO_RING_FRAMES - 1u));
-            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 22528.0f);
-            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 22528.0f);
-            /* Smooth soft-knee compression above +/-24576 (-2.5 dBFS) so single-stream audio stays 100% linear (0% THD). */
-            if (sl > 24576) {
-                int32_t ov = sl - 24576;
-                sl = 24576 + (ov * 6143) / (ov + 6143);
-            } else if (sl < -24576) {
-                int32_t ov = -24576 - sl;
-                sl = -24576 - (ov * 6144) / (ov + 6144);
+            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 26000.0f);
+            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 26000.0f);
+            /* Smooth soft-knee compression above +/-22528 (-3.3 dBFS) for Q14 biquad headroom & high SNR. */
+            if (sl > 22528) {
+                int32_t ov = sl - 22528;
+                sl = 22528 + (ov * 10239) / (ov + 10239);
+            } else if (sl < -22528) {
+                int32_t ov = -22528 - sl;
+                sl = -22528 - (ov * 10240) / (ov + 10240);
             }
-            if (sr > 24576) {
-                int32_t ov = sr - 24576;
-                sr = 24576 + (ov * 6143) / (ov + 6143);
-            } else if (sr < -24576) {
-                int32_t ov = -24576 - sr;
-                sr = -24576 - (ov * 6144) / (ov + 6144);
+            if (sr > 22528) {
+                int32_t ov = sr - 22528;
+                sr = 22528 + (ov * 10239) / (ov + 10239);
+            } else if (sr < -22528) {
+                int32_t ov = -22528 - sr;
+                sr = -22528 - (ov * 10240) / (ov + 10240);
             }
             dst[0] = (int16_t)sl;
             dst[1] = (int16_t)sr;
