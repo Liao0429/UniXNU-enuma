@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "e3782970b872f7329f9ed064ecb74dcd2361bbe8028ba27203500d28b2c308d3"
+          "sha256": "031f8abed97ce694c6bfaaa5b344d67500478fe527af7ff748d000e9342fd3ee"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4414,7 +4414,7 @@
         {
           "path": "profiles/enuma/binding_gpu.py",
           "kind": "source",
-          "sha256": "e65bf36656d957236b2f61987c203b81b58b9c270e9a374f292aa0b378458156"
+          "sha256": "476abef5e9cedd4be8940439c1bfdbbf453adc7aff9b2813990504fae7266451"
         },
         {
           "path": "profiles/enuma/direct-board.py",
