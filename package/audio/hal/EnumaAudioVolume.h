@@ -20,8 +20,17 @@
 #define ENUMA_LIMITER_Q16_UNITY   65536u
 
 static const float enuma_volume_db_steps[17] = {
-    -72.0f, -31.64f, -27.56f, -23.77f, -20.25f, -17.02f, -14.06f, -11.39f, -9.0f,
-    -6.89f, -5.06f, -3.52f, -2.25f, -1.27f, -0.56f, -0.14f, 0.0f
+    -72.0f, -40.0f, -35.0f, -30.5f, -26.5f, -22.5f, -19.0f, -16.0f, -13.0f,
+    -10.5f, -8.5f, -6.5f, -5.0f, -3.5f, -2.0f, -1.0f, 0.0f
+};
+
+/* Precomputed 10^(enuma_volume_db_steps[i] / 20) for freestanding HAL software gain (no libm). */
+static const float enuma_volume_gain_steps[17] = {
+    0.0f,
+    0.0100000f, 0.0177828f, 0.0298538f, 0.0473151f,
+    0.0749894f, 0.1122018f, 0.1584893f, 0.2238721f,
+    0.2985383f, 0.3758374f, 0.4731513f, 0.5623413f,
+    0.6683439f, 0.7943282f, 0.8912509f, 1.0f
 };
 
 static inline int enuma_f32_isfinite(float x)
@@ -31,6 +40,53 @@ static inline int enuma_f32_isfinite(float x)
         return 0;
     }
     return (x >= -0x1.fffffep+127f) && (x <= 0x1.fffffep+127f);
+}
+
+static inline float enuma_volume_to_gain(float s)
+{
+    if (!enuma_f32_isfinite(s) || s <= 0.0f) {
+        return 0.0f;
+    }
+    if (s >= 1.0f) {
+        return 1.0f;
+    }
+    const float step = s * 16.0f;
+    unsigned lower = (unsigned)step;
+    if (lower >= 16u) {
+        return 1.0f;
+    }
+    const float lo = enuma_volume_gain_steps[lower];
+    const float hi = enuma_volume_gain_steps[lower + 1u];
+    return lo + (hi - lo) * (step - (float)lower);
+}
+
+static inline uint32_t enuma_audio_hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
+/* Match UniXNU-sheng TPDF dither + clamp to [-32768, 32767]. */
+static inline int16_t enuma_audio_quantize(float x, uint32_t *seed)
+{
+    if (!enuma_f32_isfinite(x)) {
+        return 0;
+    }
+    float scaled = x * 32767.0f;
+    if (seed) {
+        uint32_t s = *seed + 1u;
+        *seed = s;
+        float r1 = (float)(enuma_audio_hash(s) & 0xFFFFu) * (1.0f / 65536.0f);
+        float r2 = (float)(enuma_audio_hash(s ^ 0x9E3779B9u) & 0xFFFFu) * (1.0f / 65536.0f);
+        scaled += (r1 - r2);
+    }
+    int32_t v = (int32_t)(scaled >= 0.0f ? scaled + 0.5f : scaled - 0.5f);
+    if (v > 32767) return 32767;
+    if (v < -32768) return -32768;
+    return (int16_t)v;
 }
 
 static inline float enuma_volume_to_db(float s)
