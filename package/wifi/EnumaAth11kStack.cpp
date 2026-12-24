@@ -52,6 +52,12 @@ extern void enuma_wifi_net_stats(uint32_t *up, uint32_t *ioctls, uint32_t *scanR
 extern void enuma_wifi_net_stats_ext(char *ip_out, size_t ip_cap,
                                      uint64_t *pkts_in, uint64_t *pkts_out,
                                      uint32_t *rx_ok, uint32_t *rx_err, uint32_t *tx_drop);
+extern kern_return_t kernel_thread_start_priority(
+    thread_continue_t continuation,
+    void *parameter,
+    integer_t priority,
+    thread_t *new_thread) __attribute__((weak_import));
+extern volatile uint64_t enuma_wifi_last_io_ns;
 extern void enuma_wifi_net_kinds(char *out, size_t cap);
 extern void enuma_wifi_net_diag(char *out, size_t cap);
 extern volatile int native_cryptex_os_stage __attribute__((weak_import));
@@ -705,9 +711,13 @@ void wifiWorker(void *, wait_result_t) {
                 IOSleep(1);
             }
             sliceStarted = pNowNs();
-        } else if (pNowNs() - sliceStarted >= 2000000ULL) {
-            thread_yield_to_preemption();
-            sliceStarted = pNowNs();
+        } else {
+            const uint64_t nowNs = pNowNs();
+            __atomic_store_n(&enuma_wifi_last_io_ns, nowNs, __ATOMIC_RELEASE);
+            if (nowNs - sliceStarted >= 8000000ULL) {
+                thread_yield_to_preemption();
+                sliceStarted = pNowNs();
+            }
         }
     }
 }
@@ -744,6 +754,8 @@ extern "C" void enuma_wifi_wake(void) {
 extern "C" void enuma_wifi_publish_early_dt(void) {
     publishWifiMac();
 }
+
+extern "C" volatile uint64_t enuma_wifi_last_io_ns = 0ULL;
 
 extern "C" void enuma_wifi_stack_start_async(void) {
     publishWifiMac();

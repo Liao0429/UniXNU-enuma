@@ -38,6 +38,8 @@ extern "C" uint32_t sched_mach_factor;
 extern "C" uint32_t processor_avail_count;
 extern "C" volatile uint64_t enuma_last_touch_ns;
 extern "C" volatile uint64_t enuma_last_frame_miss_ns __attribute__((weak_import));
+extern "C" volatile uint64_t enuma_wifi_last_io_ns __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_ufs_gate_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern "C" struct NativeAdrenoMetalDiag {
     uint32_t opens, busy, bad, closes, reports, property_reads, foreign_opens, foreign_type;
@@ -233,7 +235,7 @@ static void cpufreq_worker(void *, wait_result_t)
 {
     uint32_t mode = 0u;
     PE_parse_boot_argn("enuma-cpufreq", &mode, sizeof(mode));
-    uint32_t boost_ms = 600u;
+    uint32_t boost_ms = 1200u;
     PE_parse_boot_argn("enuma-cpufreq-boost-ms", &boost_ms, sizeof(boost_ms));
     uint32_t idle_drop_ms = 3000u;
     PE_parse_boot_argn("enuma-idle-drop-ms", &idle_drop_ms, sizeof(idle_drop_ms));
@@ -299,6 +301,9 @@ static void cpufreq_worker(void *, wait_result_t)
     uint32_t prev_gpu_calls = __atomic_load_n(&native_adreno_metal_diag.calls, __ATOMIC_RELAXED);
     uint32_t prev_flips = (&native_legacy_swapstat)
         ? __atomic_load_n(&native_legacy_swapstat[9], __ATOMIC_RELAXED) : 0u;
+    uint32_t prev_ufs_io = (&enuma_ufs_gate_diag)
+        ? __atomic_load_n(&enuma_ufs_gate_diag[3], __ATOMIC_RELAXED) : 0u;
+    uint64_t launch_boost_until_ns = 0ULL;
     uint64_t last_frame_ns = 0ULL;
     uint8_t gpu_win[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     uint32_t gpu_win_idx = 0u;
@@ -354,7 +359,17 @@ static void cpufreq_worker(void *, wait_result_t)
         const bool boot_boost = thermal_boost_ok && !ui_ready && boot_boost_time_ok;
         const bool miss_boost = thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
                                 (now_ns <= last_miss_ns || (now_ns - last_miss_ns) <= frame_miss_boost_ns);
-        const bool touch_boost = boot_boost || miss_boost ||
+        const uint32_t cur_ufs_io = (&enuma_ufs_gate_diag)
+            ? __atomic_load_n(&enuma_ufs_gate_diag[3], __ATOMIC_RELAXED) : 0u;
+        const uint32_t ufs_io_delta = cur_ufs_io - prev_ufs_io;
+        prev_ufs_io = cur_ufs_io;
+        const bool recent_touch_3s = (last_touch_ns != 0ULL) &&
+                                     (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 3000ULL * 1000000ULL);
+        if (thermal_boost_ok && ui_ready && recent_touch_3s && ufs_io_delta >= 4u) {
+            launch_boost_until_ns = now_ns + 1500ULL * 1000000ULL;
+        }
+        const bool launch_boost = thermal_boost_ok && ui_ready && (now_ns < launch_boost_until_ns);
+        const bool touch_boost = boot_boost || miss_boost || launch_boost ||
                                  (thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
                                   (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns));
 
@@ -375,8 +390,12 @@ static void cpufreq_worker(void *, wait_result_t)
             frame_floor_until_ns = now_ns + 250ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
+        const uint64_t last_wifi_io_ns = (&enuma_wifi_last_io_ns)
+            ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0ULL;
+        const bool wifi_active = (last_wifi_io_ns != 0ULL) &&
+                                 (now_ns <= last_wifi_io_ns || (now_ns - last_wifi_io_ns) <= 500ULL * 1000000ULL);
         const bool bright_idle_drop = ui_ready && !boot_boost && !touch_boost && !miss_boost &&
-                                      !frame_floor && (idle_drop_ms > 0u) &&
+                                      !frame_floor && !wifi_active && (idle_drop_ms > 0u) &&
                                       (__atomic_load_n(&native_adreno_metal_diag.inflight, __ATOMIC_RELAXED) == 0u) &&
                                       (last_activity_ns == 0ULL || (now_ns > last_activity_ns && (now_ns - last_activity_ns) >= idle_drop_ns));
 
