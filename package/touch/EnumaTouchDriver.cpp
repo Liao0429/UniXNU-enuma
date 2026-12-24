@@ -430,13 +430,9 @@ static void touch_worker(void *, wait_result_t)
             enuma_touch_diag[2] = (static_cast<uint32_t>(pt[0]) << 16) |
                                   (static_cast<uint32_t>(pt[1]) << 8) |
                                   static_cast<uint32_t>(pt[2]);
-            bool wdt_tail = true;
-            for (unsigned i = 1; i < 6; ++i)
-                wdt_tail = wdt_tail && (pt[i] == 0xFDu || pt[i] == 0xFEu);
-            bool wdt_ff = !display_off;
+            bool wdt = true;
             for (unsigned i = 0; i < 6; ++i)
-                wdt_ff = wdt_ff && (pt[i] == 0xFFu);
-            bool wdt = (wdt_tail && (pt[0] == 0xFDu || pt[0] == 0xFEu || pt[0] == 0xFFu)) || wdt_ff;
+                wdt = wdt && (pt[i] == 0xFDu || pt[i] == 0xFEu);
             if (wdt) {
                 if (++wdt_run > 10) {
                     wdt_run = 0;

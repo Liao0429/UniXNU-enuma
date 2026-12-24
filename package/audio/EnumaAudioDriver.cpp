@@ -1659,21 +1659,39 @@ void EnumaAudioDriver::runPacingLoop()
         return;
     }
     const uint64_t ticks_per_frame_q32 = m_ctrl->ticks_per_frame_q32;
-    const uint64_t anchor = mach_absolute_time();
-    uint32_t seq = m_ctrl->out_seq;
-    if (seq & 1u) seq++;
-    m_ctrl->out_seq = seq + 1u;
-    __asm__ volatile("dmb ishst" ::: "memory");
-    m_ctrl->out_anchor_host = anchor;
-    m_ctrl->out_frames = 0u;
-    m_ctrl->out_written = 0u;
-    m_ctrl->out_late = 0u;
-    m_ctrl->state = 1u;
-    __asm__ volatile("dmb ishst" ::: "memory");
-    m_ctrl->out_seq = seq + 2u;
-
-    memset(m_ring, 0, ENUMA_AUDIO_RING_BYTES);
-    m_paceNextFrame = 0u;
+    auto frames_since = [](uint64_t now_t, uint64_t anchor_t) -> uint64_t {
+        if (now_t <= anchor_t) return 0u;
+        uint64_t ns = 0u;
+        absolutetime_to_nanoseconds(now_t - anchor_t, &ns);
+        return (ns / 1000ULL) * 48ULL / 1000ULL;
+    };
+    uint64_t anchor = m_ctrl->out_anchor_host;
+    if (anchor == 0u) {
+        anchor = mach_absolute_time();
+        uint32_t seq = m_ctrl->out_seq;
+        if (seq & 1u) seq++;
+        m_ctrl->out_seq = seq + 1u;
+        __asm__ volatile("dmb ishst" ::: "memory");
+        m_ctrl->out_anchor_host = anchor;
+        m_ctrl->out_frames = 0u;
+        m_ctrl->out_written = 0u;
+        m_ctrl->out_late = 0u;
+        m_ctrl->state = 1u;
+        __asm__ volatile("dmb ishst" ::: "memory");
+        m_ctrl->out_seq = seq + 2u;
+        memset(m_ring, 0, ENUMA_AUDIO_RING_BYTES);
+        m_paceNextFrame = 0u;
+    } else {
+        // Keep the boot-anchored timeline so CoreAudio never jumps or loses early samples on StartIO.
+        const uint64_t now = mach_absolute_time();
+        const uint64_t cur_frame = frames_since(now, anchor);
+        const uint64_t aligned = ((cur_frame + ENUMA_AUDIO_PERIOD_FRAMES - 1u) / ENUMA_AUDIO_PERIOD_FRAMES)
+                                 * ENUMA_AUDIO_PERIOD_FRAMES;
+        m_paceNextFrame = aligned;
+        m_ctrl->out_frames = m_paceNextFrame;
+        m_ctrl->state = 1u;
+        __asm__ volatile("dmb ishst" ::: "memory");
+    }
     int16_t chunk[ENUMA_AUDIO_PERIOD_FRAMES * ENUMA_AUDIO_OUT_CHANNELS];
 
     while (!m_pacingStop) {
@@ -1719,6 +1737,12 @@ void EnumaAudioDriver::runPacingLoop()
             clock_delay_until(deadline);
         } else {
             m_ctrl->out_late = m_ctrl->out_late + 1u;
+            // Prevent bursting back-to-back periods after a late wake (plays fast).
+            const uint64_t cur_frame = frames_since(now, anchor);
+            if (cur_frame > m_paceNextFrame + ENUMA_AUDIO_PERIOD_FRAMES) {
+                m_paceNextFrame = (cur_frame / ENUMA_AUDIO_PERIOD_FRAMES) * ENUMA_AUDIO_PERIOD_FRAMES;
+                m_ctrl->out_frames = m_paceNextFrame;
+            }
         }
     }
 
@@ -2161,7 +2185,7 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
         const uint16_t activeCh = (m_lpass.active_channels >= 2u) ? m_lpass.active_channels
                                                                   : ENUMA_AUDIO_CHANNELS;
         const uint32_t numPeriods = m_lpass.pcm_dma_size / kPcmPeriodBytes;
-        const uint32_t maxInFlight = (numPeriods > 0u) ? numPeriods : 1u;
+        const uint32_t maxInFlight = (numPeriods > 4u) ? 4u : ((numPeriods > 0u) ? numPeriods : 1u);
 
         uint32_t offset = 0u;
         while (offset < frames) {
