@@ -2262,31 +2262,16 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                     memset(m_tdm8Scratch, 0, byteLen);
                     m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
                     m_wfLpfL = m_wfLpfR = 0;
-                } else if (m_haloOkCount == ENUMA_CS35L41_COUNT) {
-                    // Bypass software 200 Hz / 2400 Hz crossover when all 8 CS35L41 Halo DSPs are active.
+                } else {
                     const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
-                    if (m_speakerFxMode != 0u && chunk <= kStreamChunkFrames) {
-                        int16_t fxBuf[kStreamChunkFrames * 2u];
+                    int16_t fxBuf[kStreamChunkFrames * 2u];
+                    if (m_haloOkCount == ENUMA_CS35L41_COUNT && m_speakerFxMode != 0u && chunk <= kStreamChunkFrames) {
                         memcpy(fxBuf, src, chunk * 2u * sizeof(int16_t));
                         sheng_effects_process(&m_speakerFx, fxBuf, chunk, m_speakerFxPeriod++,
                                               m_speakerFxMode, 1u << 24);
-                        for (uint32_t f = 0u; f < chunk; ++f) {
-                            const int16_t xl = fxBuf[static_cast<size_t>(f) * 2u + 0u];
-                            const int16_t xr = fxBuf[static_cast<size_t>(f) * 2u + 1u];
-                            int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
-                            out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
-                            out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
-                        }
-                    } else {
-                        for (uint32_t f = 0u; f < chunk; ++f) {
-                            const int16_t xl = src[static_cast<size_t>(f) * 2u + 0u];
-                            const int16_t xr = src[static_cast<size_t>(f) * 2u + 1u];
-                            int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
-                            out8[0] = xl; out8[1] = xl; out8[2] = xl; out8[3] = xl;
-                            out8[4] = xr; out8[5] = xr; out8[6] = xr; out8[7] = xr;
-                        }
+                        src = fxBuf;
                     }
-                } else {
+                    // Always run 200 Hz / 2400 Hz crossover so tweeters never receive low-frequency bass.
                     auto biquad_step = [](BiquadQ14 &st, int32_t x,
                                           int64_t b0, int64_t b1, int64_t b2,
                                           int64_t a1, int64_t a2) -> int32_t {
@@ -2296,7 +2281,6 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                         if (y > 32767) y = 32767; else if (y < -32768) y = -32768;
                         return static_cast<int32_t>(y);
                     };
-                    const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
                     for (uint32_t f = 0u; f < chunk; ++f) {
                         const int32_t xl = src[static_cast<size_t>(f) * 2u + 0u];
                         const int32_t xr = src[static_cast<size_t>(f) * 2u + 1u];

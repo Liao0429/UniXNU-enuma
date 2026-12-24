@@ -653,13 +653,12 @@ static void kernel_notify_io_locked(Boolean active)
 
 static void kernel_sync_volume_locked(Float32 scalar)
 {
-    (void)scalar;
     io_service_t svc = get_kernel_audio_service_locked();
     if (svc == 0) {
         return;
     }
-    /* Match UniXNU-sheng: keep hardware digital volume locked at 0 dB; apply volume in HAL WriteMix. */
-    SInt32 db_q8 = 0;
+    Float32 db = enuma_volume_to_db(scalar);
+    SInt32 db_q8 = (SInt32)(db * 256.0f);
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 1,
         kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks);
@@ -2294,29 +2293,17 @@ static OSStatus Enuma_DoIOOperation(AudioServerPlugInDriverRef inDriver,
     EnumaAudioControl *ctrl = __atomic_load_n(&gAudioCtrl, __ATOMIC_ACQUIRE);
     int16_t *ring = gAudioRing;
     if (ctrl && ring && inIOCycleInfo) {
-        static float sCurrentGain = -1.0f;
-        static uint32_t sDitherSeed = 0x12345678u;
-        const float targetGain = gMuted ? 0.0f : enuma_volume_to_gain(gVolumeScalar);
-        if (sCurrentGain < 0.0f) {
-            sCurrentGain = targetGain;
-        }
-        const float rampStep = (targetGain - sCurrentGain) * (1.0f / 480.0f);
         const Float32 *src = (const Float32 *)ioMainBuffer;
         uint64_t t = (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime;
         for (UInt32 i = 0u; i < inIOBufferFrameSize; ++i, ++t) {
-            if (sCurrentGain != targetGain) {
-                sCurrentGain += rampStep;
-                if ((rampStep > 0.0f && sCurrentGain >= targetGain) ||
-                    (rampStep < 0.0f && sCurrentGain <= targetGain)) {
-                    sCurrentGain = targetGain;
-                }
-            }
-            const float g = sCurrentGain;
             int16_t *dst = ring + 2u * (t & (ENUMA_AUDIO_RING_FRAMES - 1u));
-            const float ml = (float)dst[0] * (1.0f / 32767.0f) + src[2u * i + 0u] * g;
-            const float mr = (float)dst[1] * (1.0f / 32767.0f) + src[2u * i + 1u] * g;
-            dst[0] = enuma_audio_quantize(ml, &sDitherSeed);
-            dst[1] = enuma_audio_quantize(mr, &sDitherSeed);
+            /* Clean -6 dBFS linear mix + hard clamp; hardware CS35L41 applies digital volume (low noise floor). */
+            int32_t sl = (int32_t)dst[0] + (int32_t)(src[2u * i + 0u] * 16384.0f);
+            int32_t sr = (int32_t)dst[1] + (int32_t)(src[2u * i + 1u] * 16384.0f);
+            if (sl > 32767) sl = 32767; else if (sl < -32768) sl = -32768;
+            if (sr > 32767) sr = 32767; else if (sr < -32768) sr = -32768;
+            dst[0] = (int16_t)sl;
+            dst[1] = (int16_t)sr;
         }
         if (t > ctrl->out_written) {
             ctrl->out_written = t;

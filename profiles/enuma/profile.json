@@ -4797,7 +4797,7 @@
         {
           "path": "package/audio/EnumaAudioDriver.cpp",
           "kind": "source",
-          "sha256": "b8f0ba07a8fae9465eea45aee48b8285f2441f6fd9339b18c9a419085be83b7d"
+          "sha256": "fe36d8bf0e82b6dff92c40617ea2c613624e63ee90963c1fd4d3ef1d20fa59de"
         },
         {
           "path": "package/wifi/EnumaWifiDriver.cpp",
@@ -4978,7 +4978,7 @@
         {
           "path": "package/audio/Cs35l41Halo.c",
           "kind": "source",
-          "sha256": "8bc549dba31a2f1fdb0d37478cab92f15204a2af9c2910187ac7bc36773ae60e"
+          "sha256": "7d2b8f5a92e17585103672b9e42bff74e2aa633d9f598e74f77cb3e832260438"
         },
         {
           "path": "package/audio/Cs35l41Halo.h",
