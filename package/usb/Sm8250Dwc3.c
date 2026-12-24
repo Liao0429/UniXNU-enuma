@@ -690,6 +690,7 @@ static void dwc3_handle_devt(struct sm8250_dwc3 *dev, uint32_t evt)
         (void)dwc3_update_ep0_mps(dev, 64u);
         (void)dwc3_ep0_start_setup(dev);
     } else if (type == DWC3_DEVT_DISCONN) {
+        ++dev->disconnects;
         dev->connected = 0u;
         dev->configuration = 0u;
         dev->dtr = 0u;
@@ -906,6 +907,7 @@ void sm8250_dwc3_set_vbus_valid(struct sm8250_dwc3 *dev, uint32_t present)
     }
     uint32_t hs_ctrl = rd32(dev, SM8250_DWC3_SPACE_QSCRATCH, 0x10u);
     if (present == 0u) {
+        ++dev->vbus_drops;
         // Drop UTMI_OTG_VBUS_VALID (BIT20) while keeping SW_SESSVLD_SEL (BIT28)
         // so DWC3 sees genuine VBUS removal and stops holding stale PC USB host state.
         hs_ctrl &= ~(1u << 20);

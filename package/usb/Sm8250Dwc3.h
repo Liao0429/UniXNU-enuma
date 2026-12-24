@@ -298,6 +298,8 @@ struct sm8250_dwc3 {
     uint32_t tx_bytes;
     uint32_t rx_bytes;
     uint32_t bus_resets;
+    uint32_t disconnects;
+    uint32_t vbus_drops;
 };
 
 // Safely halt any active UEFI DWC3 controller (DCTL.RUN_STOP=0, poll DSTS.DEVCTRLHLT=1).

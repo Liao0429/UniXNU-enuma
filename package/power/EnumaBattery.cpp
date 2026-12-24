@@ -966,8 +966,12 @@ void EnumaBattery::fastchgThreadLoop()
                         }
                     }
                 } else if (prev_raw_usbin) {
-                    // Require 2 consecutive physically detached samples (~1s) before clearing DWC3.
-                    if (++raw_unplug_streak >= 2u) {
+                    // Require 4 consecutive physically detached samples (~2s) AND valid SPMI reads
+                    // for both USBIN and TYPEC_MISC before clearing DWC3, preventing transient SPMI
+                    // glitches from dropping COM4.
+                    if (!raw_spmi.usbin_ok || !raw_spmi.misc_ok) {
+                        raw_unplug_streak = 0u;
+                    } else if (++raw_unplug_streak >= 4u) {
                         raw_unplug_streak = 0u;
                         prev_raw_usbin = false;
                         __atomic_fetch_add(&m_hotplugUnplugCnt, 1u, __ATOMIC_RELAXED);
@@ -1595,11 +1599,16 @@ void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &
 
     // On cable replug, clear stale ICL_OVERRIDE and trigger APSD_RERUN so PM8150B re-detects
     // DCP/HVDCP/Type-C adapter type cleanly after swapping from a PC USB host.
+    // NEVER fire APSD_RERUN while DWC3 is actively enumerated on a PC USB host, because
+    // BC1.2 D+/D- detection briefly hijacks the USB2 data lines and drops COM4.
+    const uint32_t usb_st_pre = (&enuma_usb_diag != nullptr)
+        ? __atomic_load_n(&enuma_usb_diag[0], __ATOMIC_RELAXED)
+        : 0u;
     if (__atomic_exchange_n(&m_needApsdRerun, 0u, __ATOMIC_ACQ_REL) != 0u) {
         m_hvdcpConfigured = false;
         m_hasAppliedFastchg = false;
         m_appliedApsdRes = 0u;
-        if (m_usbinChnl.va) {
+        if (m_usbinChnl.va && usb_st_pre < 4u) {
             (void)spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_CMD_ICL_OVERRIDE,
                               PMIC_USBIN_ICL_OVERRIDE_BIT, 0u);
             (void)spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_CMD_APSD, 0x01u, 0x01u);

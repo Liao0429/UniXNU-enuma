@@ -1036,11 +1036,17 @@ static void test_buck_4500mv_and_terminate_status(void)
     // 6. BQ25970 PPS cutoff invariant strictly unchanged at 4450 mV
     assert(ENUMA_PPS_VBAT_CUTOFF_MV == 4450u);
 
-    // 7. TERMINATE (stage=5) with ext=1, usbin_healthy=1, soc>=98% -> FullyCharged=1, raw_charging=0
+    // 7. TERMINATE (stage=5) at 100% (or full_in=1) -> FullyCharged=1, raw_charging=0
+    //    At 98-99% with full_in=0, report topping-off (full=0, raw_charging=1) to prevent
+    //    UI charging icon flicker during taper/TERMINATE transitions.
     uint8_t full = 0u, raw_chg = 0u;
     enuma_chg_resolve_status(1u, 0u, 1u, 0x05u, 1u, 0u, 4495u, 15, 98u, &full, &raw_chg);
-    assert(full == 1u && raw_chg == 0u);
+    assert(full == 0u && raw_chg == 1u);
     enuma_chg_resolve_status(1u, 0u, 1u, 0x15u, 1u, 0u, 4500u, 0, 99u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
+    enuma_chg_resolve_status(1u, 1u, 1u, 0x15u, 1u, 0u, 4500u, 0, 99u, &full, &raw_chg);
+    assert(full == 1u && raw_chg == 0u);
+    enuma_chg_resolve_status(1u, 0u, 1u, 0x15u, 1u, 0u, 4500u, 0, 100u, &full, &raw_chg);
     assert(full == 1u && raw_chg == 0u);
 
     // 8. TERMINATE below 98% (e.g. thermal/abnormal stop at 85%) must NOT falsely report FullyCharged
@@ -1077,6 +1083,9 @@ static void test_terminate_auto_kick_recharge(void)
                                             100u, 4400u, 4500u, 100000u, 0u) == 0);
     assert(enuma_buck_should_kick_terminate(1u, 1u, 1u, 1u, 0x45u, 1u,
                                             98u, 4400u, 4500u, 100000u, 0u) == 0);
+    // At 99% SOC near full, suppress TERMINATE auto-kick to avoid status flapping
+    assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, 0x45u, 1u,
+                                            99u, 4400u, 4500u, 100000u, 0u) == 0);
 
     // Non-TERMINATE stage (TAPER=4), unplugged, unhealthy USBIN, or target_chg_en=0 -> never kick
     assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, 0x44u, 1u,

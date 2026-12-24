@@ -42,6 +42,9 @@ extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_touch_diag[6] __attribute__((weak_import));
+extern "C" volatile uint32_t native_touch_hid_reports __attribute__((weak_import));
+extern "C" volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_surfaces[14] __attribute__((weak_import));
@@ -101,6 +104,11 @@ extern "C" int enuma_buttons_inject_key(int key, int down) __attribute__((weak_i
 extern "C" int enuma_dpu_snapshot_get_pages(uint64_t *out_pas, uint32_t max_pages,
                                             uint32_t *out_count, uint32_t *out_w,
                                             uint32_t *out_h, uint32_t *out_stride) __attribute__((weak_import));
+extern "C" int enuma_dpu_snapshot_get_ubwc_info(uint32_t *out_active,
+                                                uint32_t *out_pixel_offset,
+                                                uint32_t *out_pixel_pitch,
+                                                uint32_t *out_flag_pitch,
+                                                uint32_t *out_total_bytes) __attribute__((weak_import));
 extern "C" unsigned armcpu_stats_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 extern "C" int armcpu_psci_idle_control(int set, int value) __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
@@ -165,6 +173,11 @@ extern volatile uint32_t native_adreno_method_stats[24][4] __attribute__((weak_i
 
 // Exported USB diagnostic counters: [0]=stage, [1]=gsnpsid, [2]=dsts, [3]=events, [4]=tx_bytes, [5]=rx_bytes
 extern "C" volatile uint32_t enuma_usb_diag[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+extern "C" kern_return_t kernel_thread_start_priority(
+    thread_continue_t continuation,
+    void *parameter,
+    integer_t priority,
+    thread_t *new_thread) __attribute__((weak_import));
 // Heartbeat bumped every main loop iteration (2ms) so EnumaPowerControl's APCS WDT can detect wedges.
 extern "C" volatile uint32_t enuma_usb_cdc_hb = 0u;
 extern "C" void enuma_wdog_disarm_for_reboot(void) __attribute__((weak_import));
@@ -1008,10 +1021,11 @@ static void emit_status_line(UsbCdcContext *c)
 
     char line[384];
     snprintf(line, sizeof(line),
-             "[%u.%03us] CPU=%u/%u/%u L3=%u | GPU st=%u pub=%u lvl=%u busy=%u ok=%u err=%u rc=%u | T=%d/%d/%d th=%u | BATT icl=%u rb=%u aps=0x%x ch=0x%x | USB ev=%u tx=%u rx=%u | SPMI=%u/%u | sa=%d/%d/%d/%d | appsync=%u\r\n",
+             "[%u.%03us] CPU=%u/%u/%u L3=%u | GPU st=%u pub=%u lvl=%u busy=%u ok=%u err=%u rc=%u | T=%d/%d/%d th=%u | BATT icl=%u rb=%u aps=0x%x ch=0x%x | USB ev=%u tx=%u rx=%u rst=%u disc=%u vd=%u | SPMI=%u/%u | sa=%d/%d/%d/%d | appsync=%u\r\n",
              up_s, up_ms, c0, c1, c2, c3, g_st, g_pub, g_lvl, g_busy, g_ok, g_err, g_rc,
              t_cpu, t_gpu, t_bat, th_lvl, b_icl, b_rb, b_aps, b_ch,
-             c->dev.events_total, c->dev.tx_bytes, c->dev.rx_bytes, spmi_rdy, spmi_apid,
+             c->dev.events_total, c->dev.tx_bytes, c->dev.rx_bytes,
+             c->dev.bus_resets, c->dev.disconnects, c->dev.vbus_drops, spmi_rdy, spmi_apid,
              sa_st, sa_files, sa_fail, sa_err, appsync_cnt);
     (void)g_vs; (void)g_ve; (void)g_q0; (void)g_q1; (void)g_pw; (void)g_in;
     tx_enqueue_str(c, line);
@@ -1150,6 +1164,18 @@ static void emit_dpu_probe(UsbCdcContext *c)
                  "BTN ev=%u mask=0x%x t=%ums err=%u\r\n",
                  enuma_btn_diag[0], enuma_btn_diag[1],
                  enuma_btn_diag[2], enuma_btn_diag[3]);
+        tx_enqueue_str(c, line);
+    }
+    if (&enuma_touch_diag) {
+        const uint32_t hr = (&native_touch_hid_reports) ? native_touch_hid_reports : 0u;
+        const uint32_t e0 = (&native_touch_edge_stats) ? native_touch_edge_stats[0] : 0u;
+        const uint32_t e1 = (&native_touch_edge_stats) ? native_touch_edge_stats[1] : 0u;
+        snprintf(line, sizeof(line),
+                 "TOUCH st=%u rc=%d d2=0x%x d3=0x%x ev=%u last=0x%x hr=%u edge=%u/%u\r\n",
+                 enuma_touch_diag[0], static_cast<int>(enuma_touch_diag[1]),
+                 enuma_touch_diag[2], enuma_touch_diag[3],
+                 enuma_touch_diag[4], enuma_touch_diag[5],
+                 hr, e0, e1);
         tx_enqueue_str(c, line);
     }
     if (&enuma_batt_wake_diag) {
@@ -1652,6 +1678,11 @@ static void handle_snap_cmd(UsbCdcContext *c, const char *args)
 
     SnapPageReader rdr;
     rdr.init(g_snap_pas, page_count);
+    uint32_t ubwc_active = 0u, ubwc_poff = 0u, ubwc_ppitch = 0u, ubwc_fpitch = 0u, ubwc_total = 0u;
+    if (&enuma_dpu_snapshot_get_ubwc_info != nullptr) {
+        (void)enuma_dpu_snapshot_get_ubwc_info(&ubwc_active, &ubwc_poff, &ubwc_ppitch, &ubwc_fpitch, &ubwc_total);
+    }
+    (void)ubwc_poff; (void)ubwc_ppitch; (void)ubwc_fpitch; (void)ubwc_total;
 
     if (!full) {
         const uint32_t out_w = w / 4u;

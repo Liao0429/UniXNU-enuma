@@ -901,8 +901,16 @@ void enuma_chg_resolve_status(uint8_t ext,
 
     if (ext && chgr_ok && usbin_healthy &&
         stage == ENUMA_PMIC_CHGR_STAGE_TERMINATE && soc_pct >= 98u) {
-        full = 1u;
-        raw_chg = 0u;
+        /* Avoid 98-99% UI charging flicker between TERMINATE auto-kick cycles:
+         * keep full=1 latched via full_in only at >=100% (or charge limit), and
+         * when still below 100% report topping-off (raw_chg=1) until full_in sets. */
+        if (full || soc_pct >= 100u) {
+            full = 1u;
+            raw_chg = 0u;
+        } else {
+            full = 0u;
+            raw_chg = 1u;
+        }
     } else if (ext && !full) {
         const uint8_t stage_active = (uint8_t)((stage >= 1u && stage <= 4u) ||
                                                (stage == 0u && volt_mv < 3200u));
@@ -932,6 +940,11 @@ int enuma_buck_should_kick_terminate(uint8_t ext,
         return 0;
     }
     if (soc_pct >= 100u) {
+        return 0;
+    }
+    if (soc_pct >= 99u) {
+        /* At 99% SOC near full, skip periodic TERMINATE re-kick to prevent
+         * charger status oscillation and charging icon flicker. */
         return 0;
     }
     if (target_fv_mv <= ENUMA_BUCK_TERMINATE_KICK_MARGIN_MV ||
