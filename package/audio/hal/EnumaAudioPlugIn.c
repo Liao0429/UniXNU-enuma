@@ -1155,6 +1155,7 @@ static OSStatus Enuma_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver,
         case kAudioObjectPropertyClass:
             *outDataSize = sizeof(AudioClassID); return kAudioHardwareNoError;
         case kAudioObjectPropertyOwner:
+            *outDataSize = sizeof(AudioObjectID); return kAudioHardwareNoError;
         case kAudioObjectPropertyOwnedObjects:
         case kAudioPlugInPropertyDeviceList:
             *outDataSize = 2u * sizeof(AudioObjectID); return kAudioHardwareNoError;

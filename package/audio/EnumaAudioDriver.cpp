@@ -1068,6 +1068,7 @@ private:
     bool m_ampsPowered = false;
     bool m_adspBringupSpawned = false;
     uint32_t m_ioActiveCount = 0u;
+    uint64_t m_ampIdleDeadline = 0u;
     IOLock *m_inLock = nullptr;
     uint32_t m_inRefCount = 0u;
     volatile uint32_t m_inRunning = 0u;
@@ -1695,6 +1696,9 @@ void EnumaAudioDriver::runPacingLoop()
             (static_cast<unsigned __int128>(m_paceNextFrame) * ticks_per_frame_q32) >> 32);
         const uint64_t deadline = anchor + rel_ticks;
         const uint64_t now = mach_absolute_time();
+        if (m_ioActiveCount == 0u && m_ampIdleDeadline != 0u && now >= m_ampIdleDeadline) {
+            break;
+        }
         if (now < deadline) {
             clock_delay_until(deadline);
         } else {
@@ -1704,6 +1708,15 @@ void EnumaAudioDriver::runPacingLoop()
 
     m_ctrl->state = 0u;
     IOLockLock(m_lock);
+    if (m_ioActiveCount == 0u && m_ampsPowered) {
+        m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
+        m_wfLpfL = m_wfLpfR = 0;
+        (void)cs35l41_array_set_mute(m_amps, 1);
+        (void)cs35l41_array_set_power(m_amps, 0);
+        m_ampsPowered = false;
+        m_ampIdleDeadline = 0u;
+        enuma_audio_otp_diag[2] = 0u;
+    }
     m_pacingRunning = false;
     IOLockUnlock(m_lock);
 }
@@ -1840,6 +1853,7 @@ void EnumaAudioDriver::setIoActive(bool active)
     IOLockLock(m_lock);
     if (active) {
         m_ioActiveCount++;
+        m_ampIdleDeadline = 0u;
         if (m_ioActiveCount == 1u) {
             m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
             m_wfLpfL = m_wfLpfR = 0;
@@ -1864,13 +1878,18 @@ void EnumaAudioDriver::setIoActive(bool active)
             m_ioActiveCount--;
         }
         if (m_ioActiveCount == 0u) {
-            m_pacingStop = true;
-            if (m_ampsPowered) {
+            // Keep amps powered for 4 s after StopIO so short system sounds (e.g. lock.caf)
+            // never get clipped by immediate power-down; runPacingLoop powers them down after idle.
+            uint64_t idleDeadline = 0u;
+            clock_interval_to_deadline(4000u, kMillisecondScale, &idleDeadline);
+            m_ampIdleDeadline = idleDeadline;
+            if (!m_pacingRunning && m_ampsPowered) {
                 m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
                 m_wfLpfL = m_wfLpfR = 0;
                 (void)cs35l41_array_set_mute(m_amps, 1);
                 (void)cs35l41_array_set_power(m_amps, 0);
                 m_ampsPowered = false;
+                m_ampIdleDeadline = 0u;
             }
         }
     }
@@ -2756,15 +2775,19 @@ void EnumaAudioDriver::runInputLoop()
             IOLockLock(m_lock);
             const uint32_t before = m_lpass.tx_frames_completed;
             int src = sm8250_lpass_audio_submit_capture_buf(&m_lpass, txDmaPa + off, kTxChunkBytes);
+            bool got = false;
+            IOLockUnlock(m_lock);
             if (src == LPASS_OK) {
-                for (unsigned poll = 0u; poll < 100u && m_lpass.tx_frames_completed == before &&
+                for (unsigned poll = 0u; poll < 100u &&
                                           __atomic_load_n(&m_inRunning, __ATOMIC_ACQUIRE); ++poll) {
+                    IOLockLock(m_lock);
                     pollGlinkResponses(8u);
-                    if (m_lpass.tx_frames_completed == before) IOSleep(2u);
+                    got = (m_lpass.tx_frames_completed != before);
+                    IOLockUnlock(m_lock);
+                    if (got) break;
+                    IOSleep(2u); // sleep OUTSIDE m_lock so RX 10 ms pacing thread is never stalled
                 }
             }
-            const bool got = (src == LPASS_OK && m_lpass.tx_frames_completed != before);
-            IOLockUnlock(m_lock);
             if (!got) break;
             clean_inv_dcache_range(txDmaVa + off, kTxChunkBytes);
             const int16_t *pcm = reinterpret_cast<const int16_t *>(txDmaVa + off);
