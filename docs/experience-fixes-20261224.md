@@ -52,6 +52,30 @@
   - 原先 `+305s` 时 `AegirPoster` 因补丁 `0020` 在 A650 上统一令 `supportsExtendedXR10Formats` 返回 `NO` 而抛出 `CAMetalLayerInvalid: 'unsupported extended range format'`（`CRASH total=16`）。
   - 方案 1：仅在 `getprogname()` 包含 `AegirPoster` 时返回 `YES`，其余进程（WebKit / QuartzCore / SpringBoard）保持 `NO`。在 `macos-vm` 重编并 4 KiB 签名（`CDHash=654f582abb51c59f3cf112e8d0e535bdaa47064a`），基于 `v107.bak` 重包并移除 `firmware/adsp/adsp.mbn`，`bootimg-0.bin` 仍为 `182,546,432 B`（`174.09 MiB`）。
   - 实机复核（`+360.3s`，越过 `+305s` 窗口）：`CRASH total=4`（**0 `AegirPoster` 崩溃**，仅 `launchd`、`MSUEarlyBootTask` 及 `+173s destinationd`、`+195s MTLAssetUpgraderD`），`GPU st=10 pub=1 ok=143 err=0 fsr=0x400 GPU_REC n=0`、`GPU_LF calls=14 hits=14`、`USB rst=1 disc=0 vd=0`、`T=38/34/27°C th=0`。
+
+## 4 项精准收口验收（`bootimg-0.bin` `182,546,432 B` / `174.09 MiB`，`boot_a` 未动）
+
+1. **收口 1：在 `v129` 稳定触摸上无损增量接回 4 类 SLPI 传感器 HID**
+   - 保持 `HID_SOURCE/NativeHidInput.cpp`（`v129` 触摸驱动）100% 字节级不动；新增独立 `package/sensors/NativeHidSensors.cpp`（`NativeHidSensor : public IOHIDDevice`，覆盖 Accelerometer / Gyroscope / Orientation / Ambient Light `sensorMode=4` `0x20/0x41`，仅对 Orientation 实例挂 `sensor_edge::installOrientOnly`），恢复 `candidates/bootprogress-hid-event-20261126/EnumaHidStandin.cpp` 并接入 `profiles/enuma/binding_hid.py`（`late_init_sym()` + `profile.json` 依赖）。
+   - 实机双门禁 PASS：`TOUCH st=6 rc=0 ev=17→34 hr=17→34 edge=1/1→1/2` + `SWIPE_OK x1=1800 y1=800 x2=600 y2=800` + `DPU_DIRECT flips=164→318 mfail=0 slow=0`；**且** `SENSOR st=11 err=0 rdy=1 frpc=1(2494) qrtr=1(1481→1673→20363) accel=6,-986,-192 gyro=286,286,171 als_mlux=35000 orient=1 hid=30/1/1 frpc_err=0 persist=1`。
+2. **收口 2：`COM4 snap` UBWC 4.0 线性截屏（内核 hold 已合入，实测仍需 GPU 单帧 resolve）**
+   - 已在 `profiles/enuma/binding_display.py` 新增 `gEnumaSnapLinearHold` / `enuma_dpu_set_snap_linear_hold()` 并在 `package/usb/EnumaUsbCdc.cpp` `handle_snap_cmd()` 增加抓屏期间 RAII 线性 hold。
+   - 实机拉回 `snap preview` PNG（`384×614 RGB565`）核验确认**仍存在竖条纹**（`DPU VIG0: addr=0xc4014000`）：因 `NativeAdrenoMetalV2.mm:38559` 在创建 WindowServer `'&BGA'` swapchain 纹理时已将其固定为 UBWC 4.0，仅屏蔽新 `DPUQ`/`UBWC` 注册不会使既有纹理转线性。待后续在 `NativeAdrenoMetal` 增加单帧 UBWC→线性 GPU resolve 后彻底消除（系统自身截屏正常）。
+3. **收口 3：`COM4 tap` 横屏坐标基准与 `air-cache.nmpack` 核查**
+   - 确认 `ENUMA_AUTOTEST_DISPLAY_W/H = 2560×1600` 与 `EnumaTouchDriver.cpp:160` 横屏坐标契约一致（`test_autotest` 8/8 PASS ASan+UBSan）。
+   - 使用横屏坐标连续触发 `tap 400 1420` / `tap 900 1420` / `tap 1400 1420` 全部返回 `TAP_OK`（`TOUCH ev 34→36→38→40`），每次均立即拉起 `launch_boost` 全核顶频 `CPU=1804/2419/3187 L3=1612`，`+2.5s` 自动回落 `300/940/844 L3=518`。
+   - 确认 `addons/NativeAdrenoMetal.bundle/air-cache.nmpack`（`853,876 B`）已打包在 `gpuaddon-nativemetal.bin` 内 flat bundle 根目录，匹配 `NativeAdrenoMetalV2.mm:18268` 加载路径。
+4. **收口 4：Wi-Fi 活跃传输期抑制离信道后台扫描（5 轮实机对比 100% 收敛）**
+   - 在 `package/wifi/EnumaAth11kNet.cpp` `kScanReq` 路径基于 `enuma_wifi_last_io_ns` + `gRxFrames` 增量（`link == ShengWifiLinkUp && !wantSsid && fresh && ioRecent && rxDelta >= 4`）复用既有 `gCachedScan` 延后非必要后台扫描。
+   - 实机同口径 5 轮 `ping -n 40 -l 1400`（200 包，对比修复前 `4/7/55`、`4/4/6`、`4/9/116`、`4/4/7`、`4/11/154` ms）：
+     | 轮次 | 丢包 | min / avg / max (ms) | `scans` 变化 | `rate` / `txdrop` / `dma fail` |
+     | --- | --- | --- | --- | --- |
+     | R1 | 0/40 (0%) | `4 / 4 / 7` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
+     | R2 | 0/40 (0%) | `4 / 4 / 6` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
+     | R3 | 0/40 (0%) | `4 / 4 / 6` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
+     | R4 | 0/40 (0%) | `4 / 4 / 6` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
+     | R5 | 0/40 (0%) | `4 / 4 / 8` | `2 → 2`（已抑制） | `1200.9 Mbps / 0 / 0` |
+- **+483.4s 零回归复核**：`CRASH total=4`（0 `AegirPoster`、0 AMFI）、`BATT unplug=0 plug=0 apsd_rerun=0`（`100% / 4459 mV`）、`USB rst=1 disc=0 vd=0`、`AUDIO st=5 amps=8/8 lpass=5 AUDIO_OTP ok=8/8 fr=1060800 txo=0 perr=0 derr=0`、`UFS hci=0x300 fua=0 s35=2174/0 sense=0x0`、`T=38/33/27°C th=0`。
 - 待用户实机确认：
   1. Safari 播放哔哩哔哩（NV12/YCbCr）视频色彩是否恢复正常（无偏红紫/偏绿）；
   2. 锁屏/解锁音效是否完整、音量与节奏是否均匀（15s 功放空闲保持）；

@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "4452d146c56cfaf38691b28d271da19e65426d3ba81c972943eca45a90c07c3d",
+      "sha256": "428d725eb8175f127b67da1f8e70d848596dcd18b037e62b4b1a91954a3ee0d4",
       "bytes": 140467
     },
     {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "0161f6f6bbac78ca6b2027f571a188afe4a1087712d10ff9651d8bca654d7eab"
+          "sha256": "e3be3fd734a3a7b70ca0c82d0138a5dbd890b514accc68934c69377af6187647"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -3861,6 +3861,10 @@
         },
         {
           "path": "package/power/EnumaGeniI2c.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/sensors/NativeHidSensors.cpp",
           "kind": "source"
         }
       ],
