@@ -670,8 +670,11 @@ static void rx_dispatcher_thread(void *, wait_result_t)
                     enuma_venus_media_diag[9] = (rlen >= 20u) ? le32(rx + 16u) : 1u;
                     push_evt(batch, bcnt, MediaEvtError, sid, 0u);
                 } else if (evt_id == 2u) {
-                    enuma_venus_media_diag[9] = (rlen >= 20u) ? le32(rx + 16u) : 2u;
-                    push_evt(batch, bcnt, MediaEvtError, sid, 0u);
+                    uint32_t err_code = (rlen >= 20u) ? le32(rx + 16u) : 2u;
+                    if (err_code != 0x1008u) { /* ignore benign UNSUPPORTED_PROPERTY warning */
+                        enuma_venus_media_diag[9] = err_code;
+                        push_evt(batch, bcnt, MediaEvtError, sid, 0u);
+                    }
                 }
             }
             IOLockUnlock(g_media_lock);
@@ -975,7 +978,9 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
         break;
     }
     case IocSubscribeEvent:
+        break;
     case IocSCtrl:
+        rc = 22; /* Venus runs in display order; tell VtHost honestly so it does not deadlock on AsyncInFlight=3 */
         break;
     case IocGCtrl: {
         auto *ctrl = static_cast<V4l2Control *>(payload);
@@ -1037,8 +1042,20 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
                     (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
                 }
             }
+        } else if (cmd->cmd == DecCmdStart && s->hfi_open && s->cap_streaming) {
+            queue_all_dpbs(s);
+            uint8_t pkt[64];
+            size_t plen = 0u;
+            for (unsigned i = 0; i < kMaxCaptures; ++i) {
+                if (s->cap[i].mapped && !s->cap[i].queued) {
+                    if (enuma_venus_encode_ftb_stream(pkt, sizeof(pkt), s->id, 1u,
+                                                      s->cap[i].iova, s->cap[i].length, i, &plen) == 0 &&
+                        enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen)) == 0) {
+                        s->cap[i].queued = true;
+                    }
+                }
+            }
         }
-        (void)DecCmdStart;
         break;
     }
     default:
