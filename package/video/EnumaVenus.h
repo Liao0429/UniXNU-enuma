@@ -26,6 +26,12 @@ extern char enuma_venus_fw_ver[64];
 void enuma_venus_start(void);
 int enuma_venus_run_self_test(char *out_buf, int out_cap);
 
+/* Thin HFI transport hooks for EnumaVenusMedia (IrisMedia.h adapter). */
+int enuma_venus_is_ready(void);
+void enuma_venus_dcache_sync(const void *va, uint32_t len);
+int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len);
+int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *out_len);
+
 #ifdef __cplusplus
 }
 #endif

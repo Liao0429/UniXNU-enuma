@@ -31,7 +31,7 @@ IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*fn)(void *), void *
 void enuma_wait_lockscreen_flips(uint32_t min_flips, uint32_t timeout_ms)
     __attribute__((weak_import));
 extern volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
-int enuma_vtpv_probe_publish(void) __attribute__((weak_import));
+int vt_paravirt_attach(void) __attribute__((weak_import));
 
 volatile uint32_t enuma_venus_diag[8] = {0};
 char enuma_venus_fw_ver[64] = "(none)";
@@ -1301,6 +1301,51 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
     return (cycles_ok == 10u) ? 0 : -1;
 }
 
+extern "C" int enuma_venus_is_ready(void)
+{
+    return (enuma_venus_diag[0] == static_cast<uint32_t>(ENUMA_VENUS_HFI_READY) &&
+            g_hfi_va != nullptr && g_vidc_va != nullptr) ? 1 : 0;
+}
+
+extern "C" void enuma_venus_dcache_sync(const void *va, uint32_t len)
+{
+    venus_dcache_clean_inv(va, static_cast<size_t>(len));
+}
+
+extern "C" int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len)
+{
+    if (!enuma_venus_is_ready() || !pkt || len == 0u) return -19;
+    if (!g_venus_lock) g_venus_lock = IOLockAlloc();
+    IOLockLock(g_venus_lock);
+    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
+    int rc = enuma_hfi_queue_write(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, static_cast<size_t>(len));
+    if (rc == 0) {
+        struct enuma_hfi_queue_header *mq = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+        if (mq) mq->rx_req = 1u;
+        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+        mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+        __asm__ volatile("dsb sy" : : : "memory");
+    }
+    IOLockUnlock(g_venus_lock);
+    return rc;
+}
+
+extern "C" int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *out_len)
+{
+    if (!enuma_venus_is_ready() || !out_pkt || cap < 4u) return -19;
+    if (!g_venus_lock) g_venus_lock = IOLockAlloc();
+    IOLockLock(g_venus_lock);
+    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+    size_t rlen = 0u;
+    int rc = enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, out_pkt, static_cast<size_t>(cap), &rlen);
+    if (rc == 0) {
+        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
+        if (out_len) *out_len = static_cast<uint32_t>(rlen);
+    }
+    IOLockUnlock(g_venus_lock);
+    return rc;
+}
+
 extern "C" void enuma_venus_start(void)
 {
     static uint32_t s_started = 0u;
@@ -1311,9 +1356,9 @@ extern "C" void enuma_venus_start(void)
     if (!PE_parse_boot_argn("enuma-venus", &enabled, sizeof(enabled)) || enabled == 0u) {
         return;
     }
-    /* Publish VideoToolbox paravirt probe early before mediaserverd starts */
-    if (&enuma_vtpv_probe_publish) {
-        (void)enuma_vtpv_probe_publish();
+    /* Publish VideoToolbox paravirtualization driver early before mediaserverd starts */
+    if (&vt_paravirt_attach) {
+        (void)vt_paravirt_attach();
     }
     thread_t th = THREAD_NULL;
     if (kernel_thread_start(venus_bringup_worker, nullptr, &th) == KERN_SUCCESS && th) {

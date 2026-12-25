@@ -131,6 +131,8 @@ def build_board(output, record, headers):
     shutil.copyfile(video_dir / "EnumaVenusCore.h", out / "EnumaVenusCore.h")
     shutil.copyfile(video_dir / "EnumaVenus.h", out / "EnumaVenus.h")
     shutil.copyfile(video_dir / "EnumaVenusTestFrame.h", out / "EnumaVenusTestFrame.h")
+    shutil.copyfile(video_dir / "IrisMedia.h", out / "IrisMedia.h")
+    shutil.copyfile(video_dir / "VtWire.h", out / "VtWire.h")
     for shdr in ("EnumaSlpiBoard.h", "EnumaFastRpcCore.h", "EnumaQrtrCore.h",
                  "EnumaSensorsPack.h", "J716fExt4Ro.h"):
         shutil.copyfile(sensors_dir / shdr, out / shdr)
@@ -170,7 +172,9 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, baseband_dir / "EnumaBasebandDriver.cpp", out / "EnumaBasebandDriver.o", out, call)
     hid["compile_cxx"](record, camera_dir / "EnumaCameraDriver.cpp", out / "EnumaCameraDriver.o", out, call)
     hid["compile_cxx"](record, video_dir / "EnumaVenus.cpp", out / "EnumaVenus.o", out, call)
-    hid["compile_cxx"](record, video_dir / "EnumaVtParavirtProbe.cpp", out / "EnumaVtParavirtProbe.o", out, call)
+    hid["compile_cxx"](record, video_dir / "EnumaVenusMedia.cpp", out / "EnumaVenusMedia.o", out, call)
+    hid["compile_cxx"](record, video_dir / "VtParavirt.cpp", out / "VtParavirt.o", out, call)
+    hid["compile_cxx"](record, video_dir / "VtHost.cpp", out / "VtHost.o", out, call)
     hid["compile_cxx"](record, sensors_dir / "EnumaSlpiProbe.cpp", out / "EnumaSlpiProbe.o", out, call)
     compile_cxx_relaxed(record, qcom_bb_dir / "coachz_baseband.cpp", out / "coachz_baseband.o",
                         (qcom_bb_dir, qcom_ipa_dir), call)
@@ -309,7 +313,7 @@ def build_board(output, record, headers):
                           out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",
                           out / "Sm8250Camss.o", out / "EnumaCameraSensor.o",
                           out / "EnumaVenus.o", out / "EnumaVenusCore.o",
-                          out / "EnumaVtParavirtProbe.o",
+                          out / "EnumaVenusMedia.o", out / "VtParavirt.o", out / "VtHost.o",
                           out / "EnumaSlpiProbe.o", out / "J716fExt4Ro.o",
                           out / "EnumaGeniI2c.o", out / "Sm8250Dwc3.o",
                           out / "EnumaFrameTrace.o", out / "EnumaAutotestCore.o",

@@ -74,11 +74,18 @@ extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
 extern "C" char enuma_venus_fw_ver[64] __attribute__((weak_import));
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap) __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_vtpv_stage __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_vtpv_opens __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_vtpv_messages __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_vtpv_last_pid __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_vtpv_last_sel __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_stage __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_opens __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_messages __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_sent __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_dropped __attribute__((weak_import));
+extern "C" volatile uint32_t vt_paravirt_selectors[8] __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_sessions __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_frames_in __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_frames_out __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_errors __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_error_stage __attribute__((weak_import));
+extern "C" volatile int32_t vt_host_error_value __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
 extern "C" const char *enuma_sensors_get_frpc_trace(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
@@ -2643,12 +2650,19 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         }
         tx_enqueue_str(c, "=== END VENUS_TEST ===\r\n");
     } else if (strcmp(cmd, "vtpv") == 0) {
-        char line[192];
-        if (&enuma_vtpv_stage) {
+        char line[256];
+        if (&vt_paravirt_stage) {
             snprintf(line, sizeof(line),
-                     "VTPV stage=%u opens=%u msgs=%u pid=%u sel=%u\r\n",
-                     enuma_vtpv_stage, enuma_vtpv_opens, enuma_vtpv_messages,
-                     enuma_vtpv_last_pid, enuma_vtpv_last_sel);
+                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u err=%u(%u:%d)\r\n",
+                     vt_paravirt_stage, vt_paravirt_opens, vt_paravirt_messages,
+                     vt_paravirt_sent, vt_paravirt_dropped,
+                     vt_paravirt_selectors[0], vt_paravirt_selectors[3],
+                     &vt_host_sessions ? vt_host_sessions : 0u,
+                     &vt_host_frames_in ? vt_host_frames_in : 0u,
+                     &vt_host_frames_out ? vt_host_frames_out : 0u,
+                     &vt_host_errors ? vt_host_errors : 0u,
+                     &vt_host_error_stage ? vt_host_error_stage : 0u,
+                     &vt_host_error_value ? vt_host_error_value : 0);
             tx_enqueue_str(c, line);
         } else {
             tx_enqueue_str(c, "VTPV not linked\r\n");

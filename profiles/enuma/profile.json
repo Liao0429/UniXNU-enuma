@@ -4909,7 +4909,23 @@
           "kind": "source"
         },
         {
-          "path": "package/video/EnumaVtParavirtProbe.cpp",
+          "path": "package/video/IrisMedia.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/VtWire.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/VtParavirt.cpp",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/VtHost.cpp",
+          "kind": "source"
+        },
+        {
+          "path": "package/video/EnumaVenusMedia.cpp",
           "kind": "source"
         },
         {

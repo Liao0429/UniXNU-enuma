@@ -84,13 +84,14 @@ iPadOS App (Safari / Bilibili / Photos)
   - **实机 `COM4 venus-test` 遥测（`task-5735` & `task-5822`）**：
     - `cyc=10/10 last=0 ib=3 ld=0 st=0 irq=58 c=298/298 m=1138/1138 cs=0x40000001`（`tr=[21001:2/1008 221009:1 221001:0 221002:0 21001:1000003/1000002 221007:0 221008:0 221008:1 221003:0 22100a:0]`）：**10/10 会话开闭零泄漏、`LOAD_RESOURCES=0`、`START=0`、硬件解析 H.264 SPS/PPS/IDR 触发 `SEQUENCE_CHANGED (0x1000003/0x1000002)`、返回 `EBD (0x221007)` + `FBD(0/1) (0x221008)`、`STOP=0`、`RELEASE_RES=0`、`SESSION_END=0`、`smmu=0`、零 panic**。
     - `0xFFFFF000ULL` 修复后稳定 `ib=3 ld=0 st=0 irq=96 c=516/516 m=1572/1572 cs=0x40000001`（`EBD×4`）；在 `0x1000003` 内尝试二次重查 `BUFFER_REQUIREMENTS`（`ib=5`）返回 `21001:1/11`，后续收尾仅需在重配路径避免重复 `SET_BUFFERS`、按 `OUTPUT`/`OUTPUT2` 精确补齐 `DPB` 槽位即可拿到非零线性 NV12 `FBD` 与 CRC32。
-- **阶段 3（已完成 `21H461` 实机 `VTPV` 探测，并给出用户态 `VTDecoder` 插件设计评估）**：
-  - 新增最小探测桩 `package/video/EnumaVtParavirtProbe.cpp`（`BSD-2-Clause-Patent`，仅协议接口参考 `pubglite55-UniXNU-nuwa/drivers/QcomIris/kernel/VtParavirt.cpp`，零跨用硬件/固件资产），并在 `enuma_venus_start()` 早启阶段（`mediaserverd` 启动前）发布 `AppleVideoToolboxParavirtualizationDriver` 到 `IOResources`，新增 `COM4 vtpv` 遥测命令。
-  - **实机 `COM4 vtpv` 实证**：启动、锁屏就绪（`flips=63`）、解锁桌面并点击 Dock 后均持续保持 **`VTPV stage=2 opens=0 msgs=0 pid=0 sel=0`**。
-  - **结论**：iPadOS 17.7.11 (`21H461`) 未在该启动路径下主动打开 `AppleVideoToolboxParavirtualizationDriver`（与 `nuwa` 针对 iPadOS 27 `24A446` 的 `VideoToolboxParavirtualizationSupport.framework` 不同）。后续接入优先走 **用户态 `IOUserClient` + 4 KiB 签名 `VTDecoder` 插件** 方案：
-    1. **内核态（`EnumaVenusUserClient`）**：在 `EnumaVenus` 上导出最小有状态 `IOUserClient`（`open/close/initSession/queueInput/dequeueOutput/flush`），通过 `IOMemoryDescriptor` 共享 H.264/HEVC 码流缓冲与线性 NV12 `IOSurface` 物理/内核映射（`dc civac` 同步）。
-    2. **用户态（`macos-vm` 构建并 4 KiB 签名）**：实现 `CMVideoDecoder` / `VTVideoDecoder` 插件（仅暴露 H.264/HEVC 硬解注册入口，输出 `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` `IOSurface` 供 `NativeMetal` BT.709 直采），同步更新 `trust bundle`（`owner-trust-nativemetal.bundle` 或独立 trust cache）并纳入 `gpuaddon` 打包。
-    3. **回退与门控**：全程保持 `enuma-venus=0` 默认关闭；若硬解会话返回错误或分辨率不受支持，插件直接回退 `VideoToolbox` 原生软解，确保零崩溃零黑屏。
+- **阶段 3（分支 A 实机打通！`21H461` 原生 `VtParavirt + VtHost + VtWire + EnumaVenusMedia` 双向握手成功）**：
+  - **实播复核实锤分支 A**：此前仅在桌面与点 Dock 时查询 `COM4 vtpv` 为 `opens=0`；启动内置 Safari 后，实机 `COM4 vtpv` 立即上报 **`VTPV stage=2 opens=1 msgs=0 pid=331 sel=0`**，实锤 iPadOS 17.7.11 (`21H461`) 原生内置 `AppleVideoToolboxParavirtualizationDriver` 通道！
+  - **芯片无关协议复用（严守许可与红线）**：按 `BSD-2-Clause-Patent`（`IrisMedia.h` 为 `GPL-2.0-only`）仅复用 `pubglite55-UniXNU-nuwa/drivers/QcomIris/kernel/{VtParavirt.cpp,VtHost.cpp,VtWire.h,IrisMedia.h}`（零 `nuwa` 硬件/固件资产），新增 `package/video/EnumaVenusMedia.cpp` 实现 8 函数 `IrisMedia.h` 解码器抽象接口对接 `EnumaVenus` HFI V6（`enuma-venus=1` 门控，默认 `0` 关闭，零 `-Wno-*`）。
+  - **实机双向握手验收（内置 Safari 启动后）**：
+    - `BEFORE SAFARI`: `VENUS st=3 err=0 fw=1974900 irq=6 hfi=ok smmu=0 ctrl=0x40000001 pas=0 ver=14:VIDEO.VPU.1.0-00099-PROD-1`、`VTPV stage=2 opens=0 msgs=0 sent=0 drop=0 sel0=0 sel3=0 sess=0 in=0 out=0 err=0(0:0)`
+    - `AFTER SAFARI`: **`VTPV stage=2 opens=1 msgs=1 sent=1 drop=0 sel0=1 sel3=1 sess=0 in=0 out=0 err=0(0:0)`**（Safari/`WebKit.GPU` 完成 `IOUserClient` 打开、缓冲/队列映射 `sel0=1`、发送 `'vtpv'` `decs` 发现请求 `sel3=1` 并零丢包收到 `VtHost` 应答 `sent=1 drop=0 err=0(0:0)`）。
+    - 全栈零回归：`DPU_DIRECT flips=638 map=6 mfail=0 slow=0 maxus=8365`、`smmu=0`、零崩溃。
+  - **留待下轮收尾**：① 阶段 2：在 `EnumaVenus.cpp` 中查明 `SEQUENCE_CHANGED` 后 `SFR` 报 `NOC error: isr_status:0x40, PC1:0xdeadbead, PC2:0x0, CPU access`（已在 `137251d` 加入 `RELEASE_BUFFERS (0x21100b)` + `320×240` IDR + `SFR` 打印，`RELEASE_BUFFERS` 已实测 `22100c:0 22100c:0`），拿到非零线性 NV12 `FBD` 与确定性 CRC32；② 阶段 3：补齐 `EnumaVenusMedia.cpp` 的后台 HFI RX 事件分发线程（`MediaEvtDqbuf` / `MediaEvtEvent`），在内置 Safari 播放 1080p H.264/HEVC 视频验收 `sess > 0, in > 0, out > 0, smmu = 0` 与画面色彩。
 
 ## 6. 关键风险与缓解
 
