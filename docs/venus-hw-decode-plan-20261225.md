@@ -73,13 +73,24 @@ iPadOS App (Safari / Bilibili / Photos)
   - `EnumaVenus.{h,cpp}`（门控 `enuma-venus=1`，默认 `0`）：先启 `GCC_VIDEO_{AHB,XO,AXI0}` + `VIDEOCC` `mvs0c`/`mvs0`（fail-closed 保护），UFS LUN 4 `modem_a/modem_b` 只读加载 20 段 `venus.mdt` + `.bXX`（**`1,974,900 B`，对 `boot.img` 0 字节增量**），TrustZone `PAS 0x09`（`INIT`/`MEM`/`AUTH_AND_RESET` 全部 **`rc=0`**），6 参数 ABI 挂接 `GIC SPI 206`（`rc=0x0`），`1 MiB` 对齐 `UC_REGION_ADDR`，`sm8250_reg_preset`（`0x000B0088=0`），`4096 B` MSG 队列接收缓冲。
   - **实机 `COM4 venus` 遥测**：`VENUS st=3 err=0 fw=1974900 irq=4 hfi=ok smmu=0 ctrl=0x40000001 pas=0`；`SMMU venus_ns(0x2100) found=1 slot=77 smr=0x80002100 s2cr=0x00000008 gfsr=0x00000000`。
   - **零回归**：`GPU st=10 pub=1 ok=55 err=0`、`UFS sense=0x0 rv=1758/450`、`USB disc=0 vd=0`、`T=40/36/28 th=0`。
-- **阶段 2（已落地并实机读取固件版本串，`SFR` 实证）**：
-  - 新增 HFI V6 会话生命周期编码器（`SESSION_INIT`/`SESSION_END`/`LOAD_RESOURCES`/`START`/`STOP`/`RELEASE_RESOURCES`/`ETB`/`FTB`）与 IEEE CRC32；内置 `64×64` H.264 Annex-B IDR 测试帧（`EnumaVenusTestFrame.h`，`1,695 B`）；新增 `COM4 venus-test` 与 `SYS_INIT` 顺序修复 + `SFR` 诊断导出。
-  - **实机 `COM4 venus-test` 遥测**：`VENUS_TEST cycles=0/10 last=-110 irq=4 smmu=0 t=0x0 c=7/12 m=812/812 st=0x3 sfr=QC_IMAGE_VERSION_STRING=VIDEO.VPU.1.0-00099-PROD`。
-  - 证实固件身份为 **`VIDEO.VPU.1.0-00099-PROD`**，`CMD` 已消费 `SYS_INIT` + `GET_PROPERTY`（7 DWORD），`MSG` 已返回 `812` DWORD（3,248 B）；待后续专项排查 `SESSION_INIT` 提交后 `st=0x3` 的 `CMD read_idx` 未推进问题（如 `rx_req` / `CPU_IC_SOFTINT_V6` 或 `VPU` 时钟投票）。
-- **阶段 3（前置条件已明确，未做无依据私有钩子）**：
-  - `nuwa` 的 `VtParavirt` 目标为 **iPadOS 27 (`24A446`)** 的 `VideoToolboxParavirtualizationSupport.framework`；本地磁盘未存放完整 `21H461` `dyld_shared_cache` 且 `COM4 ls` 屏蔽 `/System/Library/PrivateFrameworks`。
-  - 后续步骤：先从 `21H461` IPSW 或设备提取 `VideoToolbox.framework` / `VideoToolboxParavirtualizationSupport.framework` 核实接口，再决定走纯内核 `AppleVideoToolboxParavirtualizationDriver` 或在 `macos-vm` 构建 4 KiB 签名用户态 `VTDecoder` 插件。
+- **阶段 2（已完成 10/10 会话闭环与 `SEQUENCE_CHANGED`/`EBD`/`FBD` 实机验证，待收尾非零 NV12 CRC32）**：
+  - 修复并对齐上游 Linux `drivers/media/platform/qcom/venus/{hfi_cmds.h,hfi_helper.h,hfi_msgs.h,hfi_cmds.c,vdec.c,helpers.c}` 全部 V6/Iris2 协议定义：
+    - `ENUMA_HFI_CMD_SYS_SET_PROPERTY=0x10005`、`GET_PROPERTY=0x10006`（根治此前误发 `0x10005` 引发的 `CTRL_STATUS=0x3` 与 `CMD read_idx` 停滞）；
+    - `ENUMA_HFI_VIDEO_CODEC_HEVC=0x2000`、`ETB=60 B`、`FTB stream_id=0/1`、`sys_image_version` `str_off=16`（完整读取 `14:VIDEO.VPU.1.0-00099-PROD-1`）、`FBD` 偏移 `+20/+52/+56/+80`；
+    - `HFI_PROPERTY_SYS_CODEC_POWER_PLANE_CTRL=0`、双端口 UBWC DPB (`OUTPUT`, `0x8002`) + 线性 NV12 OPB (`OUTPUT2`, `0x02`)、`WORK_MODE=1`、`WORK_ROUTE=4`、`MULTI_STREAM`、`PLANE_CONSTRAINTS (0x201002)`、`BUFFER_COUNT_ACTUAL`、`BUFFER_SIZE_ACTUAL`、`BUFFER_REQUIREMENTS (0x202001)` 自动分配内部缓冲；
+    - 修复 `IOBufferMemoryDescriptor::inTaskWithPhysicalMask` 掩码误清第 29 位（`0xDFFFF000ULL → 0xFFFFF000ULL`），稳定 `ib=3`；
+    - 内置 `ffmpeg` 生成的 `128×128` H.264 Baseline Annex-B IDR 测试帧（`EnumaVenusTestFrame.h`，`2,662 B`，帧头 `00 00 00 01 67`）与 4 槽独立 `DPB`/`OPB` 缓冲池。
+  - **实机 `COM4 venus` 遥测**：`VENUS st=3 err=0 fw=1974900 irq=5 hfi=ok smmu=0 ctrl=0x40000001 pas=0 ver=14:VIDEO.VPU.1.0-00099-PROD-1`。
+  - **实机 `COM4 venus-test` 遥测（`task-5735` & `task-5822`）**：
+    - `cyc=10/10 last=0 ib=3 ld=0 st=0 irq=58 c=298/298 m=1138/1138 cs=0x40000001`（`tr=[21001:2/1008 221009:1 221001:0 221002:0 21001:1000003/1000002 221007:0 221008:0 221008:1 221003:0 22100a:0]`）：**10/10 会话开闭零泄漏、`LOAD_RESOURCES=0`、`START=0`、硬件解析 H.264 SPS/PPS/IDR 触发 `SEQUENCE_CHANGED (0x1000003/0x1000002)`、返回 `EBD (0x221007)` + `FBD(0/1) (0x221008)`、`STOP=0`、`RELEASE_RES=0`、`SESSION_END=0`、`smmu=0`、零 panic**。
+    - `0xFFFFF000ULL` 修复后稳定 `ib=3 ld=0 st=0 irq=96 c=516/516 m=1572/1572 cs=0x40000001`（`EBD×4`）；在 `0x1000003` 内尝试二次重查 `BUFFER_REQUIREMENTS`（`ib=5`）返回 `21001:1/11`，后续收尾仅需在重配路径避免重复 `SET_BUFFERS`、按 `OUTPUT`/`OUTPUT2` 精确补齐 `DPB` 槽位即可拿到非零线性 NV12 `FBD` 与 CRC32。
+- **阶段 3（已完成 `21H461` 实机 `VTPV` 探测，并给出用户态 `VTDecoder` 插件设计评估）**：
+  - 新增最小探测桩 `package/video/EnumaVtParavirtProbe.cpp`（`BSD-2-Clause-Patent`，仅协议接口参考 `pubglite55-UniXNU-nuwa/drivers/QcomIris/kernel/VtParavirt.cpp`，零跨用硬件/固件资产），并在 `enuma_venus_start()` 早启阶段（`mediaserverd` 启动前）发布 `AppleVideoToolboxParavirtualizationDriver` 到 `IOResources`，新增 `COM4 vtpv` 遥测命令。
+  - **实机 `COM4 vtpv` 实证**：启动、锁屏就绪（`flips=63`）、解锁桌面并点击 Dock 后均持续保持 **`VTPV stage=2 opens=0 msgs=0 pid=0 sel=0`**。
+  - **结论**：iPadOS 17.7.11 (`21H461`) 未在该启动路径下主动打开 `AppleVideoToolboxParavirtualizationDriver`（与 `nuwa` 针对 iPadOS 27 `24A446` 的 `VideoToolboxParavirtualizationSupport.framework` 不同）。后续接入优先走 **用户态 `IOUserClient` + 4 KiB 签名 `VTDecoder` 插件** 方案：
+    1. **内核态（`EnumaVenusUserClient`）**：在 `EnumaVenus` 上导出最小有状态 `IOUserClient`（`open/close/initSession/queueInput/dequeueOutput/flush`），通过 `IOMemoryDescriptor` 共享 H.264/HEVC 码流缓冲与线性 NV12 `IOSurface` 物理/内核映射（`dc civac` 同步）。
+    2. **用户态（`macos-vm` 构建并 4 KiB 签名）**：实现 `CMVideoDecoder` / `VTVideoDecoder` 插件（仅暴露 H.264/HEVC 硬解注册入口，输出 `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` `IOSurface` 供 `NativeMetal` BT.709 直采），同步更新 `trust bundle`（`owner-trust-nativemetal.bundle` 或独立 trust cache）并纳入 `gpuaddon` 打包。
+    3. **回退与门控**：全程保持 `enuma-venus=0` 默认关闭；若硬解会话返回错误或分辨率不受支持，插件直接回退 `VideoToolbox` 原生软解，确保零崩溃零黑屏。
 
 ## 6. 关键风险与缓解
 

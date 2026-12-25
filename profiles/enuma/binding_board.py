@@ -170,6 +170,7 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, baseband_dir / "EnumaBasebandDriver.cpp", out / "EnumaBasebandDriver.o", out, call)
     hid["compile_cxx"](record, camera_dir / "EnumaCameraDriver.cpp", out / "EnumaCameraDriver.o", out, call)
     hid["compile_cxx"](record, video_dir / "EnumaVenus.cpp", out / "EnumaVenus.o", out, call)
+    hid["compile_cxx"](record, video_dir / "EnumaVtParavirtProbe.cpp", out / "EnumaVtParavirtProbe.o", out, call)
     hid["compile_cxx"](record, sensors_dir / "EnumaSlpiProbe.cpp", out / "EnumaSlpiProbe.o", out, call)
     compile_cxx_relaxed(record, qcom_bb_dir / "coachz_baseband.cpp", out / "coachz_baseband.o",
                         (qcom_bb_dir, qcom_ipa_dir), call)
@@ -308,6 +309,7 @@ def build_board(output, record, headers):
                           out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",
                           out / "Sm8250Camss.o", out / "EnumaCameraSensor.o",
                           out / "EnumaVenus.o", out / "EnumaVenusCore.o",
+                          out / "EnumaVtParavirtProbe.o",
                           out / "EnumaSlpiProbe.o", out / "J716fExt4Ro.o",
                           out / "EnumaGeniI2c.o", out / "Sm8250Dwc3.o",
                           out / "EnumaFrameTrace.o", out / "EnumaAutotestCore.o",

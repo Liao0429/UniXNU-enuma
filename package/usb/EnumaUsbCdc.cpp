@@ -74,6 +74,11 @@ extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
 extern "C" char enuma_venus_fw_ver[64] __attribute__((weak_import));
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap) __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vtpv_stage __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vtpv_opens __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vtpv_messages __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vtpv_last_pid __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_vtpv_last_sel __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
 extern "C" const char *enuma_sensors_get_frpc_trace(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
@@ -2628,7 +2633,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         }
         tx_enqueue_str(c, "=== END VENUS ===\r\n");
     } else if (strcmp(cmd, "venus-test") == 0) {
-        char line[256];
+        char line[384];
         if (&enuma_venus_run_self_test) {
             (void)enuma_venus_run_self_test(line, static_cast<int>(sizeof(line)));
             tx_enqueue_str(c, line);
@@ -2637,6 +2642,18 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             tx_enqueue_str(c, "VENUS_TEST not linked\r\n");
         }
         tx_enqueue_str(c, "=== END VENUS_TEST ===\r\n");
+    } else if (strcmp(cmd, "vtpv") == 0) {
+        char line[192];
+        if (&enuma_vtpv_stage) {
+            snprintf(line, sizeof(line),
+                     "VTPV stage=%u opens=%u msgs=%u pid=%u sel=%u\r\n",
+                     enuma_vtpv_stage, enuma_vtpv_opens, enuma_vtpv_messages,
+                     enuma_vtpv_last_pid, enuma_vtpv_last_sel);
+            tx_enqueue_str(c, line);
+        } else {
+            tx_enqueue_str(c, "VTPV not linked\r\n");
+        }
+        tx_enqueue_str(c, "=== END VTPV ===\r\n");
     } else if (strcmp(cmd, "crash") == 0) {
         emit_crash_ring(c);
         tx_enqueue_str(c, "=== END CRASH ===\r\n");
