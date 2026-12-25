@@ -110,6 +110,17 @@ iPadOS App (Safari / Bilibili / Photos)
       - `VMEDIA2 etb_tx=45967 ftb_tx=46112 sfail=0x0/0x0 pll=0xd8000007 rcg=0x100101`
       - 实测温度与电量：`soc_max=50.2°C`、`gpu=49.4°C`、`batt m_soc=99 m_mv=4471 m_ma=+314 m_t=28°C`（净补电）；Webcam 逐帧核验 `25.0 FPS` 满速推进、无乱序抽搐、无偏绿、无花屏。
     - **收口门禁**：`test_venus`（`-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined`）PASS、`scripts/test_enuma_adt_gate.py` 10/10 PASS、`bk check inputs --deny-history` 458/458 PASS；默认保持 `enuma-venus=0`。
+    - **同场景硬解 vs 软解 A/B 对比（同一内核 `8de83ea`、内置 Safari 1080p B 站视频、`KTZ8866 lvl=591`、`USB ICL=1500 mA`）**：
+      | 指标 | Venus 硬解（`enuma-venus=1`，稳态 `T=40..90s`） | 软解（`enuma-venus=0`，`T=0..90s`） | 差异（硬解 vs 软解） |
+      | --- | ---: | ---: | ---: |
+      | `DPU_DIRECT` flips/s | **25.6 fps** | 119.3 fps | **-78.5%（4.66× 更低）** |
+      | `GPU busy` 均值 / 峰值 | **136.7 / 800** | 274.5 / 934 | **-50.2%（2.0× 更低）** |
+      | `gpu` 温度均值 / 峰值 | **47.5°C / 50.6°C** | 49.3°C / 51.0°C | **-1.8°C** |
+      | `wlan` 温度均值 / 峰值 | **44.6°C / 47.5°C** | 47.6°C / 49.4°C | **-3.0°C** |
+      | `batt` 温度均值（起→止） | **27.7°C**（27→28°C） | 29.2°C（29→30°C） | **-1.5°C** |
+      | `soc_max` 均值 / 峰值 | 50.8°C / 51.1°C | 50.6°C / 51.1°C | +0.2°C（均触及调频稳态） |
+      | `CPU` 均值 (S/G/P/L3 MHz) | 1804 / 2419 / 3187 / 1612 | 1689 / 2290 / 2978 / 1612 | 均处于高频（受 `vt-direct=0` 拷贝与 `EnumaCpuFreq` 策略影响） |
+      | `m_ma` 均值（范围） | -259.2 mA（-321..-217） | -245.8 mA（-318..-221） | 接近（差 13.4 mA；后续 `vt-direct=1` 零拷贝 + 降 CPU 提频可进一步省电） |
 
 ## 6. 关键风险与缓解
 
