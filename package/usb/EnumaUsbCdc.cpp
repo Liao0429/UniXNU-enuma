@@ -72,7 +72,7 @@ extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
-extern "C" volatile uint32_t enuma_venus_media_diag[10] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_venus_media_diag[14] __attribute__((weak_import));
 extern "C" char enuma_venus_fw_ver[64] __attribute__((weak_import));
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap) __attribute__((weak_import));
 extern "C" volatile uint32_t vt_paravirt_stage __attribute__((weak_import));
@@ -2649,6 +2649,11 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                          enuma_venus_media_diag[4], enuma_venus_media_diag[5],
                          enuma_venus_media_diag[6], enuma_venus_media_diag[7],
                          enuma_venus_media_diag[8], enuma_venus_media_diag[9]);
+                tx_enqueue_str(c, line);
+                snprintf(line, sizeof(line),
+                         "VMEDIA2 etb_tx=%u ftb_tx=%u sfail=0x%x/0x%x\r\n",
+                         enuma_venus_media_diag[10], enuma_venus_media_diag[11],
+                         enuma_venus_media_diag[12], enuma_venus_media_diag[13]);
                 tx_enqueue_str(c, line);
             }
         } else {

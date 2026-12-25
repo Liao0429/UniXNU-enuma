@@ -135,7 +135,7 @@ constexpr unsigned OutputBuffers = 4, MaxCaptureBuffers = 32, MaxInputs = 4096;
 // CAPTURE buffers queued at once. the reference decoder asks for 12 (MIN_BUFFERS_FOR_CAPTURE) and is given 14, but decodes the aerials with
 // 6 queued (5 with layers 0-1; none with 4). Direct, each held a 4K P010 pool surface
 // (26.7 MB) of the player's: four sessions' 14 were the aerials' 1.49 GB, killed at its memory limit (11-04 on the reference device).
-constexpr unsigned CaptureInFlight = 12;
+constexpr unsigned CaptureInFlight = 20;
 // Synchronous dfrms waiting for their frame (the guest sends the next only once one is answered: one at a time per thread).
 constexpr unsigned MaxSyncReplies = 8;
 // Asynchronous frames given and not handed over before a dfrm's reply waits (Apple's host: at most 3 in flight).
