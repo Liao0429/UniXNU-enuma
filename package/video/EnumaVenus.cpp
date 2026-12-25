@@ -30,6 +30,8 @@ IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*fn)(void *), void *
     __attribute__((weak_import));
 void enuma_wait_lockscreen_flips(uint32_t min_flips, uint32_t timeout_ms)
     __attribute__((weak_import));
+bool enuma_apps_smmu_lock(void) __attribute__((weak_import));
+void enuma_apps_smmu_unlock(void) __attribute__((weak_import));
 extern volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
 int vt_paravirt_attach(void) __attribute__((weak_import));
 
@@ -90,6 +92,328 @@ static void venus_dcache_clean_inv(const void *va, size_t len)
         __asm__ volatile("dc civac, %0" : : "r"(p) : "memory");
     }
     __asm__ volatile("dsb sy" : : : "memory");
+}
+
+static void venus_dcache_clean(const void *va, size_t len)
+{
+    if (!va || len == 0u) return;
+    uintptr_t start = reinterpret_cast<uintptr_t>(va) & ~static_cast<uintptr_t>(63u);
+    uintptr_t end = (reinterpret_cast<uintptr_t>(va) + len + 63u) & ~static_cast<uintptr_t>(63u);
+    for (uintptr_t p = start; p < end; p += 64u) {
+        __asm__ volatile("dc cvac, %0" : : "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
+}
+
+static bool venus_map_mmio(uint64_t phys, uint64_t size,
+                           IOMemoryDescriptor **out_desc,
+                           IOMemoryMap **out_map,
+                           void **out_va);
+
+/* SM8250 apps_smmu@15000000 CB8 Stage-1 mapper (shared with audio 1:1 identity).
+ *   T0SZ=30 (16 GiB VA, L1[0..15]):
+ *     L1[1..15] (0x40000000..0x3FFFFFFFF) = 1 GiB 1:1 identity blocks (keeps audio & HFI glitch-free)
+ *     L1[0]     (0x00000000..0x3FFFFFFF)  = L2 table (Page 1):
+ *       L2[304..431] (0x26000000..0x35FFFFFF, 256 MiB = 65536 x 4 KiB) -> L3 pages 2..129
+ *       All other L2[j] = 2 MiB 1:1 identity blocks. */
+namespace {
+
+constexpr uint32_t kVenusIovaBase     = 0x26000000u;
+constexpr uint32_t kVenusIovaL2Start  = 304u; /* 0x26000000 / 2 MiB */
+constexpr uint32_t kVenusIovaL2Count  = 128u; /* 256 MiB */
+constexpr uint32_t kVenusIovaPages    = kVenusIovaL2Count * 512u; /* 65536 */
+constexpr uint32_t kVenusPtPages      = 2u + kVenusIovaL2Count;   /* 130 pages = 520 KiB */
+
+constexpr uint64_t kSmmuDescBlock = 0x1ULL;
+constexpr uint64_t kSmmuDescTable = 0x3ULL;
+constexpr uint64_t kSmmuDescPage  = 0x3ULL;
+constexpr uint64_t kSmmuDescApRw  = 1ULL << 6;  /* AP[2:1]=0b01: RW for privileged & unprivileged */
+constexpr uint64_t kSmmuDescAf    = 1ULL << 10;
+constexpr uint64_t kSmmuDescShOut = 2ULL << 8;
+constexpr uint64_t kSmmuDescAttr0 = 0ULL << 2; /* MAIR[0] = 0x44 (Normal NC) */
+constexpr uint64_t kSmmuPaMask    = 0x0000FFFFFFFFF000ULL;
+
+struct VenusSmmuCtx {
+    IOMemoryDescriptor *smmuDesc;
+    IOMemoryMap *smmuMap;
+    void *smmuVa;
+    uint32_t cb;
+    uint32_t cbOff;
+    uint32_t origSctlr;
+    IOBufferMemoryDescriptor *ptDesc;
+    uint64_t *ptVa;
+    uint64_t ptPa;
+    uint32_t bitmap[kVenusIovaPages / 32u]; /* 8 KiB */
+    IOLock *lock;
+    bool ready;
+};
+
+static VenusSmmuCtx g_vsmmu = {};
+
+static void vsmmu_tlbi_sync_locked(void)
+{
+    if (!g_vsmmu.smmuVa) return;
+    mmio_wr32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x618u, 0u); /* CB_TLBIALL */
+    __asm__ volatile("dsb sy" : : : "memory");
+    mmio_wr32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x7F0u, 0u); /* CB_TLBSYNC */
+    __asm__ volatile("dsb sy" : : : "memory");
+    for (unsigned i = 0u; i < 10000u; ++i) {
+        if ((mmio_rd32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x7F4u) & 1u) == 0u) break;
+        IODelay(1u);
+    }
+}
+
+static bool vsmmu_bitmap_test(uint32_t idx)
+{
+    return (g_vsmmu.bitmap[idx >> 5] & (1u << (idx & 31u))) != 0u;
+}
+
+static void vsmmu_bitmap_set(uint32_t idx)
+{
+    g_vsmmu.bitmap[idx >> 5] |= (1u << (idx & 31u));
+}
+
+static void vsmmu_bitmap_clear(uint32_t idx)
+{
+    g_vsmmu.bitmap[idx >> 5] &= ~(1u << (idx & 31u));
+}
+
+static bool venus_smmu_init_cb8(void)
+{
+    if (g_vsmmu.ready) return true;
+    if (!g_vsmmu.lock) g_vsmmu.lock = IOLockAlloc();
+    if (!venus_map_mmio(ENUMA_APPS_SMMU_PHYS, ENUMA_APPS_SMMU_SIZE,
+                        &g_vsmmu.smmuDesc, &g_vsmmu.smmuMap, &g_vsmmu.smmuVa)) {
+        enuma_venus_diag[5] = 0xDEAD0001u;
+        return false;
+    }
+
+    const uint32_t idr0 = mmio_rd32(g_vsmmu.smmuVa, 0x20u);
+    const uint32_t idr1 = mmio_rd32(g_vsmmu.smmuVa, 0x24u);
+    const uint32_t idr2 = mmio_rd32(g_vsmmu.smmuVa, 0x28u);
+    const uint32_t gfsr = mmio_rd32(g_vsmmu.smmuVa, 0x48u);
+    const bool exids = (idr0 & (1u << 8)) != 0u;
+    uint32_t num_smr = idr0 & 0xFFu;
+    if (num_smr == 0u || num_smr > 128u) num_smr = 128u;
+    const uint32_t pg = (idr1 & (1u << 31)) ? 0x10000u : 0x1000u;
+    const uint32_t num_pages = 1u << (((idr1 >> 28) & 0x7u) + 1u);
+    const uint32_t cb_base = num_pages * pg;
+    const uint32_t gr1_base = pg;
+    const uint32_t id_bits = exids ? 0xFFFFu : 0x7FFFu;
+
+    int found_cb = -1;
+    uint32_t f_slot = 0u, f_smr = 0u, f_s2cr = 0u;
+    for (uint32_t i = 0u; i < num_smr; ++i) {
+        const uint32_t smr = mmio_rd32(g_vsmmu.smmuVa, 0x800u + i * 4u);
+        const uint32_t s2cr = mmio_rd32(g_vsmmu.smmuVa, 0xC00u + i * 4u);
+        const bool valid = exids ? ((s2cr & (1u << 10)) != 0u) : ((smr & (1u << 31)) != 0u);
+        if (!valid) continue;
+        const uint32_t id = smr & id_bits;
+        const uint32_t mask = (smr >> 16) & id_bits;
+        if ((id & ~mask) == (ENUMA_VENUS_SMMU_NS_SID & ~mask) && ((s2cr >> 16) & 3u) == 0u) {
+            found_cb = static_cast<int>(s2cr & 0xFFu);
+            f_slot = i; f_smr = smr; f_s2cr = s2cr;
+            break;
+        }
+    }
+    IOLog("EnumaVenus: SMMU venus_ns(0x2100) found=%d cb=%d slot=%u smr=0x%08x s2cr=0x%08x gfsr=0x%08x\n",
+          found_cb >= 0 ? 1 : 0, found_cb, f_slot, f_smr, f_s2cr, gfsr);
+    if (found_cb < 0) {
+        enuma_venus_diag[5] = gfsr ? gfsr : 0xDEAD2100u;
+        return false;
+    }
+
+    const uint32_t cb = static_cast<uint32_t>(found_cb);
+    const uint32_t cb_off = cb_base + cb * pg;
+    if (cb_off + pg > ENUMA_APPS_SMMU_SIZE) {
+        enuma_venus_diag[5] = 0xDEAD0002u;
+        return false;
+    }
+
+    const uint32_t cbar = mmio_rd32(g_vsmmu.smmuVa, gr1_base + cb * 4u);
+    const uint32_t cba2r = mmio_rd32(g_vsmmu.smmuVa, gr1_base + 0x800u + cb * 4u);
+    const uint32_t sctlr = mmio_rd32(g_vsmmu.smmuVa, cb_off + 0x00u);
+    IOLog("EnumaVenus: CB%u cbar=0x%08x cba2r=0x%08x sctlr=0x%08x\n", cb, cbar, cba2r, sctlr);
+    if ((sctlr & 1u) != 0u || (cba2r & 1u) == 0u) {
+        enuma_venus_diag[5] = 0xDEAD0003u;
+        return false;
+    }
+
+    const size_t pt_bytes = static_cast<size_t>(kVenusPtPages) * 4096u;
+    g_vsmmu.ptDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+        static_cast<mach_vm_size_t>(pt_bytes), 0xFFFFFFFFULL);
+    if (!g_vsmmu.ptDesc || g_vsmmu.ptDesc->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        enuma_venus_diag[5] = 0xDEAD0004u;
+        return false;
+    }
+    IOByteCount seg = 0;
+    const uint64_t pt_pa = static_cast<uint64_t>(g_vsmmu.ptDesc->getPhysicalSegment(0, &seg, kIOMemoryMapperNone));
+    uint64_t *pt_va = static_cast<uint64_t *>(g_vsmmu.ptDesc->getBytesNoCopy());
+    if (!pt_va || !pt_pa || seg < pt_bytes) {
+        enuma_venus_diag[5] = 0xDEAD0005u;
+        return false;
+    }
+    memset(pt_va, 0, pt_bytes);
+
+    uint64_t *l1 = pt_va;
+    uint64_t *l2 = pt_va + 512u;
+    const uint64_t l2_pa = pt_pa + 4096ULL;
+    l1[0] = (l2_pa & kSmmuPaMask) | kSmmuDescTable;
+    for (uint32_t i = 1u; i < 16u; ++i) {
+        l1[i] = (static_cast<uint64_t>(i) << 30) | kSmmuDescAf | kSmmuDescShOut | kSmmuDescApRw | kSmmuDescAttr0 | kSmmuDescBlock;
+    }
+    for (uint32_t j = 0u; j < 512u; ++j) {
+        if (j >= kVenusIovaL2Start && j < kVenusIovaL2Start + kVenusIovaL2Count) {
+            const uint32_t l3_idx = j - kVenusIovaL2Start;
+            const uint64_t l3_pa = pt_pa + static_cast<uint64_t>(2u + l3_idx) * 4096ULL;
+            l2[j] = (l3_pa & kSmmuPaMask) | kSmmuDescTable;
+        } else {
+            l2[j] = (static_cast<uint64_t>(j) << 21) | kSmmuDescAf | kSmmuDescShOut | kSmmuDescApRw | kSmmuDescAttr0 | kSmmuDescBlock;
+        }
+    }
+    venus_dcache_clean(pt_va, pt_bytes);
+
+    g_vsmmu.cb = cb;
+    g_vsmmu.cbOff = cb_off;
+    g_vsmmu.origSctlr = sctlr;
+    g_vsmmu.ptVa = pt_va;
+    g_vsmmu.ptPa = pt_pa;
+
+    const bool locked = (&enuma_apps_smmu_lock) ? enuma_apps_smmu_lock() : false;
+    const uint32_t oas = (idr2 >> 4) & 0x7u;
+    const uint32_t tcr2 = (7u << 15) | (1u << 4) | (oas & 0x7u);
+    const uint32_t tcr  = (2u << 30) | 0x2000u | 30u | (1u << 23); /* T0SZ=30 -> 16 GiB VA */
+    const uint64_t asid_hi = static_cast<uint64_t>(cb) << 48;
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x10u, tcr2);
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x30u, tcr);
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x20u, static_cast<uint32_t>(pt_pa & 0xFFFFFFFFULL));
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x24u, static_cast<uint32_t>((pt_pa | asid_hi) >> 32));
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x28u, 0u);
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x2Cu, static_cast<uint32_t>(asid_hi >> 32));
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x38u, 0x0000FF44u);
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x3Cu, 0u);
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x58u, 0xFFFFFFFFu);
+    __asm__ volatile("dsb sy" : : : "memory");
+    vsmmu_tlbi_sync_locked();
+    mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x00u, 0x1167u);
+    __asm__ volatile("dsb sy" : : : "memory");
+    IODelay(50u);
+    const uint32_t fsr = mmio_rd32(g_vsmmu.smmuVa, cb_off + 0x58u);
+    if ((fsr & 0xC00001FEu) != 0u) {
+        mmio_wr32(g_vsmmu.smmuVa, cb_off + 0x00u, sctlr);
+        __asm__ volatile("dsb sy" : : : "memory");
+        if (locked && &enuma_apps_smmu_unlock) enuma_apps_smmu_unlock();
+        enuma_venus_diag[5] = fsr;
+        IOLog("EnumaVenus: CB%u enable FAULT fsr=0x%08x (rolled back)\n", cb, fsr);
+        return false;
+    }
+    if (locked && &enuma_apps_smmu_unlock) enuma_apps_smmu_unlock();
+    g_vsmmu.ready = true;
+    enuma_venus_diag[5] = 0u;
+    IOLog("EnumaVenus: CB%u Stage-1 active (T0SZ=30, IOVA 0x%08x..0x%08x)\n",
+          cb, kVenusIovaBase, kVenusIovaBase + kVenusIovaPages * 4096u);
+    return true;
+}
+
+} // namespace
+
+static void vsmmu_refresh_fsr(void)
+{
+    if (!g_vsmmu.ready || !g_vsmmu.smmuVa) return;
+    const uint32_t fsr = mmio_rd32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x58u);
+    if ((fsr & 0xC00001FEu) != 0u) enuma_venus_diag[5] = fsr;
+}
+
+extern "C" int enuma_venus_smmu_map_desc(void *iomem_desc, uint32_t size, uint32_t *out_iova)
+{
+    if (!g_vsmmu.ready || !iomem_desc || size == 0u || !out_iova) return -22;
+    auto *desc = static_cast<IOMemoryDescriptor *>(iomem_desc);
+    const uint32_t npages = (size + 4095u) >> 12;
+    if (npages == 0u || npages > kVenusIovaPages) return -12;
+
+    if (!g_vsmmu.lock) g_vsmmu.lock = IOLockAlloc();
+    IOLockLock(g_vsmmu.lock);
+    uint32_t run_start = 0u, run_len = 0u;
+    for (uint32_t i = 0u; i < kVenusIovaPages; ++i) {
+        if (!vsmmu_bitmap_test(i)) {
+            if (run_len == 0u) run_start = i;
+            if (++run_len == npages) break;
+        } else {
+            run_len = 0u;
+        }
+    }
+    if (run_len < npages) {
+        IOLockUnlock(g_vsmmu.lock);
+        return -12;
+    }
+
+    uint64_t *l3_base = g_vsmmu.ptVa + 2u * 512u;
+    IOByteCount off = 0;
+    for (uint32_t p = 0u; p < npages; ++p) {
+        IOByteCount seg = 0;
+        uint64_t pa = static_cast<uint64_t>(desc->getPhysicalSegment(off, &seg, kIOMemoryMapperNone));
+        if (pa == 0ULL || seg == 0u) {
+            for (uint32_t q = 0u; q < p; ++q) l3_base[run_start + q] = 0ULL;
+            venus_dcache_clean(l3_base + run_start, size_t(p) * sizeof(uint64_t));
+            IOLockUnlock(g_vsmmu.lock);
+            return -14;
+        }
+        l3_base[run_start + p] = (pa & kSmmuPaMask) | kSmmuDescAf | kSmmuDescShOut | kSmmuDescApRw | kSmmuDescAttr0 | kSmmuDescPage;
+        vsmmu_bitmap_set(run_start + p);
+        off += 4096u;
+    }
+    venus_dcache_clean(l3_base + run_start, size_t(npages) * sizeof(uint64_t));
+    const bool smmu_lk = (&enuma_apps_smmu_lock) ? enuma_apps_smmu_lock() : false;
+    vsmmu_tlbi_sync_locked();
+    if (smmu_lk && &enuma_apps_smmu_unlock) enuma_apps_smmu_unlock();
+    IOLockUnlock(g_vsmmu.lock);
+    *out_iova = kVenusIovaBase + (run_start << 12);
+    return 0;
+}
+
+extern "C" void enuma_venus_smmu_unmap(uint32_t iova, uint32_t size)
+{
+    if (!g_vsmmu.ready || iova < kVenusIovaBase || size == 0u) return;
+    const uint32_t start = (iova - kVenusIovaBase) >> 12;
+    const uint32_t npages = (size + 4095u) >> 12;
+    if (start >= kVenusIovaPages || start + npages > kVenusIovaPages) return;
+
+    IOLockLock(g_vsmmu.lock);
+    uint64_t *l3_base = g_vsmmu.ptVa + 2u * 512u;
+    for (uint32_t p = 0u; p < npages; ++p) {
+        l3_base[start + p] = 0ULL;
+        vsmmu_bitmap_clear(start + p);
+    }
+    venus_dcache_clean(l3_base + start, size_t(npages) * sizeof(uint64_t));
+    const bool smmu_lk = (&enuma_apps_smmu_lock) ? enuma_apps_smmu_lock() : false;
+    vsmmu_tlbi_sync_locked();
+    if (smmu_lk && &enuma_apps_smmu_unlock) enuma_apps_smmu_unlock();
+    IOLockUnlock(g_vsmmu.lock);
+}
+
+static IOBufferMemoryDescriptor *venus_alloc_paged_mapped(size_t size, IODirection dir,
+                                                          uint32_t *out_iova, void **out_va)
+{
+    if (size == 0u || !out_iova || !out_va) return nullptr;
+    *out_iova = 0u;
+    *out_va = nullptr;
+    IOBufferMemoryDescriptor *bm = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, dir | kIOMemoryPageable, static_cast<mach_vm_size_t>(size), 4096u);
+    if (!bm || bm->prepare(dir) != kIOReturnSuccess) {
+        if (bm) bm->release();
+        return nullptr;
+    }
+    void *va = bm->getBytesNoCopy();
+    uint32_t iova = 0u;
+    if (!va || enuma_venus_smmu_map_desc(bm, static_cast<uint32_t>(size), &iova) != 0) {
+        bm->complete(dir);
+        bm->release();
+        return nullptr;
+    }
+    *out_iova = iova;
+    *out_va = va;
+    return bm;
 }
 
 static void venus_delay_us(void *, uint32_t us)
@@ -552,43 +876,8 @@ static void venus_bringup_worker(void *, wait_result_t)
         enuma_venus_diag[1] = static_cast<uint32_t>(-41);
         return;
     }
-    /* 5b. Read-only SMMU-500 check for venus_ns (SID 0x2100) & GFSR */
-    {
-        IOMemoryDescriptor *smmu_desc = nullptr;
-        IOMemoryMap *smmu_map = nullptr;
-        void *smmu_va = nullptr;
-        if (venus_map_mmio(ENUMA_APPS_SMMU_PHYS, ENUMA_APPS_SMMU_SIZE,
-                           &smmu_desc, &smmu_map, &smmu_va)) {
-            uint32_t idr0 = mmio_rd32(smmu_va, 0x20u);
-            uint32_t gfsr = mmio_rd32(smmu_va, 0x48u);
-            uint32_t num_smr = idr0 & 0xFFu;
-            if (num_smr == 0u || num_smr > 128u) num_smr = 128u;
-            bool exids = (idr0 & (1u << 8)) != 0u;
-            uint32_t id_bits = exids ? 0xFFFFu : 0x7FFFu;
-            bool found = false;
-            uint32_t f_slot = 0u, f_smr = 0u, f_s2cr = 0u;
-            for (uint32_t i = 0u; i < num_smr; ++i) {
-                uint32_t smr = mmio_rd32(smmu_va, 0x800u + i * 4u);
-                uint32_t s2cr = mmio_rd32(smmu_va, 0xC00u + i * 4u);
-                bool valid = exids ? ((s2cr & (1u << 10)) != 0u) : ((smr & (1u << 31)) != 0u);
-                if (!valid) continue;
-                uint32_t id = smr & id_bits;
-                uint32_t mask = (smr >> 16) & id_bits;
-                if ((id & ~mask) == (ENUMA_VENUS_SMMU_NS_SID & ~mask)) {
-                    found = true;
-                    f_slot = i;
-                    f_smr = smr;
-                    f_s2cr = s2cr;
-                    break;
-                }
-            }
-            enuma_venus_diag[5] = (gfsr != 0u ? gfsr : (found ? 0u : 0xDEAD2100u));
-            IOLog("EnumaVenus: SMMU venus_ns(0x2100) found=%d slot=%u smr=0x%08x s2cr=0x%08x gfsr=0x%08x\n",
-                  found ? 1 : 0, f_slot, f_smr, f_s2cr, gfsr);
-            OSSafeReleaseNULL(smmu_map);
-            OSSafeReleaseNULL(smmu_desc);
-        }
-    }
+    /* 5b. Enable Stage-1 SMMU-500 CB8 (1:1 identity for audio/HFI + 256 MiB IOVA pool 0x26000000..0x35FFFFFF) */
+    (void)venus_smmu_init_cb8();
 
     uint64_t sfr_pa = hfi_pa + ENUMA_HFI_SFR_OFFSET;
     g_hfi_va = hfi_va;
@@ -936,29 +1225,19 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                                         IOLog("EnumaVenus: intbuf type=0x%x size=%u cnt=%u\n", btype, bsize, bcnt);
                                         size_t alloc_sz = (size_t(bsize) + 4095u) & ~size_t(4095u);
                                         for (uint32_t bi = 0u; bi < bcnt && int_bmd_cnt < 16u; ++bi) {
-                                            IOBufferMemoryDescriptor *bm = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                                                kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                                                static_cast<mach_vm_size_t>(alloc_sz), 0x00000000FFFFF000ULL);
-                                            if (bm && bm->prepare(kIODirectionInOut) == kIOReturnSuccess) {
-                                                IOByteCount seg = 0;
-                                                uint64_t pa = bm->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
-                                                void *va = bm->getBytesNoCopy();
-                                                if (pa != 0ULL && va && seg >= alloc_sz) {
-                                                    memset(va, 0, alloc_sz);
-                                                    venus_dcache_clean_inv(va, alloc_sz);
-                                                    if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
-                                                                                      bsize, static_cast<uint32_t>(pa),
-                                                                                      &plen) == 0) {
-                                                        (void)send_cmd(pkt, plen);
-                                                    }
-                                                    int_bufs[int_bmd_cnt++] = { bm, btype, bsize, static_cast<uint32_t>(pa) };
-                                                    intbuf_alloc++;
-                                                } else {
-                                                    bm->complete(kIODirectionInOut);
-                                                    bm->release();
+                                            uint32_t iova = 0u;
+                                            void *va = nullptr;
+                                            IOBufferMemoryDescriptor *bm = venus_alloc_paged_mapped(
+                                                alloc_sz, kIODirectionInOut, &iova, &va);
+                                            if (bm) {
+                                                memset(va, 0, alloc_sz);
+                                                venus_dcache_clean_inv(va, alloc_sz);
+                                                if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
+                                                                                  bsize, iova, &plen) == 0) {
+                                                    (void)send_cmd(pkt, plen);
                                                 }
-                                            } else if (bm) {
-                                                bm->release();
+                                                int_bufs[int_bmd_cnt++] = { bm, btype, bsize, iova };
+                                                intbuf_alloc++;
                                             }
                                         }
                                     }
@@ -992,29 +1271,21 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                 constexpr uint32_t kSlotSize = 262144u;
                 constexpr uint32_t kNumSlots = 8u;
                 constexpr uint32_t kPoolSize = kSlotSize * kNumSlots; /* 2 MiB */
-                IOBufferMemoryDescriptor *in_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                    kernel_task, kIODirectionOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                    65536u, 0x00000000FFFFF000ULL);
-                IOBufferMemoryDescriptor *dpb_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                    kPoolSize, 0x00000000FFFFF000ULL);
-                IOBufferMemoryDescriptor *out_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                    kPoolSize, 0x00000000FFFFF000ULL);
-                if (in_bmd && dpb_bmd && out_bmd &&
-                    in_bmd->prepare(kIODirectionOut) == kIOReturnSuccess &&
-                    dpb_bmd->prepare(kIODirectionInOut) == kIOReturnSuccess &&
-                    out_bmd->prepare(kIODirectionInOut) == kIOReturnSuccess) {
-                    IOByteCount iseg = 0, dseg = 0, oseg = 0;
-                    uint64_t in_pa = in_bmd->getPhysicalSegment(0, &iseg, kIOMemoryMapperNone);
-                    uint64_t dpb_pa = dpb_bmd->getPhysicalSegment(0, &dseg, kIOMemoryMapperNone);
-                    uint64_t out_pa = out_bmd->getPhysicalSegment(0, &oseg, kIOMemoryMapperNone);
-                    dbg_in_pa = static_cast<uint32_t>(in_pa);
-                    dbg_dpb_pa = static_cast<uint32_t>(dpb_pa);
-                    dbg_out_pa = static_cast<uint32_t>(out_pa);
-                    uint8_t *in_va = static_cast<uint8_t *>(in_bmd->getBytesNoCopy());
-                    uint8_t *dpb_va = static_cast<uint8_t *>(dpb_bmd->getBytesNoCopy());
-                    uint8_t *out_va = static_cast<uint8_t *>(out_bmd->getBytesNoCopy());
+                uint32_t in_pa = 0u, dpb_pa = 0u, out_pa = 0u;
+                void *in_va_raw = nullptr, *dpb_va_raw = nullptr, *out_va_raw = nullptr;
+                IOBufferMemoryDescriptor *in_bmd = venus_alloc_paged_mapped(
+                    65536u, kIODirectionOut, &in_pa, &in_va_raw);
+                IOBufferMemoryDescriptor *dpb_bmd = venus_alloc_paged_mapped(
+                    kPoolSize, kIODirectionInOut, &dpb_pa, &dpb_va_raw);
+                IOBufferMemoryDescriptor *out_bmd = venus_alloc_paged_mapped(
+                    kPoolSize, kIODirectionInOut, &out_pa, &out_va_raw);
+                if (in_bmd && dpb_bmd && out_bmd) {
+                    dbg_in_pa = in_pa;
+                    dbg_dpb_pa = dpb_pa;
+                    dbg_out_pa = out_pa;
+                    uint8_t *in_va = static_cast<uint8_t *>(in_va_raw);
+                    uint8_t *dpb_va = static_cast<uint8_t *>(dpb_va_raw);
+                    uint8_t *out_va = static_cast<uint8_t *>(out_va_raw);
                     memcpy(in_va, kEnVenusTestH264, sizeof(kEnVenusTestH264));
                     memset(dpb_va, 0, kPoolSize);
                     memset(out_va, 0, kPoolSize);
@@ -1111,6 +1382,7 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                                         }
                                         int_bufs[bi].bmd->complete(kIODirectionInOut);
                                         int_bufs[bi].bmd->release();
+                                        enuma_venus_smmu_unmap(int_bufs[bi].pa, (int_bufs[bi].size + 4095u) & ~4095u);
                                         int_bufs[bi].bmd = nullptr;
                                         int_bufs[bi].type = 0u;
                                         int_bufs[bi].size = 0u;
@@ -1147,29 +1419,19 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                                                             if (bcnt > 4u) bcnt = 4u;
                                                             size_t alloc_sz = (size_t(bsize) + 4095u) & ~size_t(4095u);
                                                             for (uint32_t bi = 0u; bi < bcnt && int_bmd_cnt < 24u; ++bi) {
-                                                                IOBufferMemoryDescriptor *bm = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                                                                    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                                                                    static_cast<mach_vm_size_t>(alloc_sz), 0x00000000FFFFF000ULL);
-                                                                if (bm && bm->prepare(kIODirectionInOut) == kIOReturnSuccess) {
-                                                                    IOByteCount seg = 0;
-                                                                    uint64_t pa = bm->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
-                                                                    void *va = bm->getBytesNoCopy();
-                                                                    if (pa != 0ULL && va && seg >= alloc_sz) {
-                                                                        memset(va, 0, alloc_sz);
-                                                                        venus_dcache_clean_inv(va, alloc_sz);
-                                                                        if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
-                                                                                                          bsize, static_cast<uint32_t>(pa),
-                                                                                                          &plen) == 0) {
-                                                                            (void)send_cmd(pkt, plen);
-                                                                        }
-                                                                        int_bufs[int_bmd_cnt++] = { bm, btype, bsize, static_cast<uint32_t>(pa) };
-                                                                        intbuf_alloc++;
-                                                                    } else {
-                                                                        bm->complete(kIODirectionInOut);
-                                                                        bm->release();
+                                                                uint32_t iova = 0u;
+                                                                void *va = nullptr;
+                                                                IOBufferMemoryDescriptor *bm = venus_alloc_paged_mapped(
+                                                                    alloc_sz, kIODirectionInOut, &iova, &va);
+                                                                if (bm) {
+                                                                    memset(va, 0, alloc_sz);
+                                                                    venus_dcache_clean_inv(va, alloc_sz);
+                                                                    if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
+                                                                                                      bsize, iova, &plen) == 0) {
+                                                                        (void)send_cmd(pkt, plen);
                                                                     }
-                                                                } else if (bm) {
-                                                                    bm->release();
+                                                                    int_bufs[int_bmd_cnt++] = { bm, btype, bsize, iova };
+                                                                    intbuf_alloc++;
                                                                 }
                                                             }
                                                         }
@@ -1238,9 +1500,9 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                     dpb_bmd->complete(kIODirectionInOut);
                     out_bmd->complete(kIODirectionInOut);
                 }
-                if (in_bmd) in_bmd->release();
-                if (dpb_bmd) dpb_bmd->release();
-                if (out_bmd) out_bmd->release();
+                if (in_bmd) { enuma_venus_smmu_unmap(dbg_in_pa, 65536u); in_bmd->release(); }
+                if (dpb_bmd) { enuma_venus_smmu_unmap(dbg_dpb_pa, kPoolSize); dpb_bmd->release(); }
+                if (out_bmd) { enuma_venus_smmu_unmap(dbg_out_pa, kPoolSize); out_bmd->release(); }
             }
 
             (void)enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SESSION_STOP, sid, &plen);
@@ -1256,6 +1518,7 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                 if (int_bufs[i].bmd) {
                     int_bufs[i].bmd->complete(kIODirectionInOut);
                     int_bufs[i].bmd->release();
+                    enuma_venus_smmu_unmap(int_bufs[i].pa, (int_bufs[i].size + 4095u) & ~4095u);
                     int_bufs[i].bmd = nullptr;
                 }
             }
@@ -1278,6 +1541,7 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
         }
         sfr_str[sp] = '\0';
     }
+    vsmmu_refresh_fsr();
     IOLockUnlock(g_venus_lock);
     if (sfr_str[0] != '\0') {
         uint32_t m0_g = g_videocc_va ? mmio_rd32(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR) : 0u;
@@ -1291,12 +1555,12 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                  ctrl_now, m0_g, m0_c, dbg_in_pa, dbg_dpb_pa, dbg_out_pa, msg_trace, sfr_str);
     } else {
         snprintf(out_buf, static_cast<size_t>(out_cap),
-                 "VENUS_TEST cyc=%u/10 last=%d ib=%u ld=%d st=%d ebd=%u fbd=%u b=%u off=%u nz=%u ny=%u nuv=%u crc=0x%08x evt=%u(0x%x) mt=0x%x irq=%u c=%u/%u m=%u/%u cs=0x%x tr=[%s]",
+                 "VENUS_TEST cyc=%u/10 last=%d ib=%u ld=%d st=%d ebd=%u fbd=%u b=%u off=%u nz=%u ny=%u nuv=%u crc=0x%08x evt=%u(0x%x) mt=0x%x irq=%u c=%u/%u m=%u/%u cs=0x%x pa=0x%x/%x/%x tr=[%s]",
                  cycles_ok, last_rc, intbuf_alloc, load_rc, start_rc, ebd_rc, fbd_rc, fbd_bytes, fbd_off, nz_bytes, ny_bytes, nuv_bytes, out_crc,
                  evt_seen, evt_id, last_seen_type, g_venus_irq_count,
                  cqh ? cqh->read_idx : 0u, cqh ? cqh->write_idx : 0u,
                  mqh ? mqh->read_idx : 0u, mqh ? mqh->write_idx : 0u,
-                 ctrl_now, msg_trace);
+                 ctrl_now, dbg_in_pa, dbg_dpb_pa, dbg_out_pa, msg_trace);
     }
     return (cycles_ok == 10u) ? 0 : -1;
 }
@@ -1305,6 +1569,14 @@ extern "C" int enuma_venus_is_ready(void)
 {
     return (enuma_venus_diag[0] == static_cast<uint32_t>(ENUMA_VENUS_HFI_READY) &&
             g_hfi_va != nullptr && g_vidc_va != nullptr) ? 1 : 0;
+}
+
+extern "C" void enuma_venus_ensure_mvs0_on(void)
+{
+    if (g_videocc_va) {
+        (void)enable_gdsc(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR);
+        (void)enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_MVS0_CBCR);
+    }
 }
 
 extern "C" void enuma_venus_dcache_sync(const void *va, uint32_t len)
@@ -1326,6 +1598,7 @@ extern "C" int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len)
         mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
         __asm__ volatile("dsb sy" : : : "memory");
     }
+    vsmmu_refresh_fsr();
     IOLockUnlock(g_venus_lock);
     return rc;
 }
@@ -1342,6 +1615,7 @@ extern "C" int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *ou
         venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
         if (out_len) *out_len = static_cast<uint32_t>(rlen);
     }
+    vsmmu_refresh_fsr();
     IOLockUnlock(g_venus_lock);
     return rc;
 }
