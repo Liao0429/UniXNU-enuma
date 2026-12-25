@@ -321,6 +321,39 @@ int enuma_venus_encode_session_get_prop(uint8_t *out, size_t cap, uint32_t sessi
     return 0;
 }
 
+int enuma_venus_reconf_should_release(uint32_t buf_type)
+{
+    /* Per Linux venus_helper_intbufs_realloc(): keep PERSIST/PERSIST_1 (0x4..0x5),
+     * release & reallocate SCRATCH/SCRATCH_1/SCRATCH_2 (0x6..0x8). */
+    return (buf_type >= ENUMA_HFI_BUFFER_INTERNAL_SCRATCH &&
+            buf_type <= ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_2) ? 1 : 0;
+}
+
+int enuma_venus_encode_release_buffer(uint8_t *out, size_t cap, uint32_t session_id,
+                                      uint32_t buffer_type, uint32_t buf_size,
+                                      uint32_t buf_iova, uint32_t response_req,
+                                      size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES);
+    /* struct hfi_session_release_buffer_pkt with num_buffers = 1 */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_RELEASE_BUFFERS);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, buffer_type);
+    put_le32(out + 16, buf_size);
+    put_le32(out + 20, 0u);           /* extradata_size */
+    put_le32(out + 24, response_req); /* response_req */
+    put_le32(out + 28, 1u);           /* num_buffers */
+    put_le32(out + 32, buf_iova);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES;
+    }
+    return 0;
+}
+
 int enuma_venus_encode_set_buffer(uint8_t *out, size_t cap, uint32_t session_id,
                                   uint32_t buffer_type, uint32_t buf_size,
                                   uint32_t buf_iova, size_t *out_len)

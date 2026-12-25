@@ -109,6 +109,7 @@ extern "C" {
 #define ENUMA_HFI_CMD_SESSION_EMPTY_BUFFER     0x00211004u
 #define ENUMA_HFI_CMD_SESSION_FILL_BUFFER      0x00211005u
 #define ENUMA_HFI_CMD_SESSION_GET_PROPERTY     0x00211009u
+#define ENUMA_HFI_CMD_SESSION_RELEASE_BUFFERS  0x0021100Bu
 #define ENUMA_HFI_CMD_SESSION_RELEASE_RES      0x0021100Cu
 #define ENUMA_HFI_CMD_SESSION_CONTINUE         0x0021100Du
 
@@ -124,6 +125,7 @@ extern "C" {
 #define ENUMA_HFI_MSG_SESSION_FBD              0x00221008u
 #define ENUMA_HFI_MSG_SESSION_PROPERTY_INFO    0x00221009u
 #define ENUMA_HFI_MSG_SESSION_REL_RES_DONE     0x0022100Au
+#define ENUMA_HFI_MSG_SESSION_REL_BUF_DONE     0x0022100Cu
 
 /* Session domain & codec IDs (Linux hfi_helper.h) */
 #define ENUMA_HFI_SESSION_TYPE_DEC                  0x00000002u
@@ -166,6 +168,7 @@ extern "C" {
 #define ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES   32u
 #define ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES    28u
 #define ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES    36u
+#define ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES    36u
 #define ENUMA_HFI_SESSION_SET_PC_PKT_BYTES     60u
 #define ENUMA_HFI_SESSION_ETB_PKT_BYTES        60u
 #define ENUMA_HFI_SESSION_FTB_PKT_BYTES        44u
@@ -275,6 +278,22 @@ int enuma_venus_encode_set_buf_size(uint8_t *out, size_t cap, uint32_t session_i
                                     size_t *out_len);
 int enuma_venus_encode_session_get_prop(uint8_t *out, size_t cap, uint32_t session_id,
                                         uint32_t prop_id, size_t *out_len);
+struct enuma_venus_reconf_state {
+    uint32_t released_scratch;
+    uint32_t kept_persist;
+    uint32_t realloc_scratch;
+    uint32_t out_count;
+    uint32_t out2_count;
+    uint32_t out_size;
+    uint32_t out2_size;
+    uint32_t reconf_done;
+};
+
+int enuma_venus_reconf_should_release(uint32_t buf_type);
+int enuma_venus_encode_release_buffer(uint8_t *out, size_t cap, uint32_t session_id,
+                                      uint32_t buffer_type, uint32_t buf_size,
+                                      uint32_t buf_iova, uint32_t response_req,
+                                      size_t *out_len);
 int enuma_venus_encode_set_buffer(uint8_t *out, size_t cap, uint32_t session_id,
                                   uint32_t buffer_type, uint32_t buf_size,
                                   uint32_t buf_iova, size_t *out_len);

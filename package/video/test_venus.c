@@ -92,6 +92,17 @@ int main(void)
     assert(slen == ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES);
     assert(enuma_venus_encode_set_buffer(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_INTERNAL_SCRATCH, 4096u, 0x80200000u, &slen) == 0);
     assert(slen == ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES);
+    assert(enuma_venus_encode_release_buffer(spkt, 16u, 1u, ENUMA_HFI_BUFFER_INTERNAL_SCRATCH, 4096u, 0x80200000u, 1u, &slen) == -1);
+    assert(enuma_venus_encode_release_buffer(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_INTERNAL_SCRATCH, 4096u, 0x80200000u, 1u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_REL_BUF_PKT_BYTES);
+    assert(spkt[4] == 0x0Bu && spkt[5] == 0x10u && spkt[6] == 0x21u && spkt[7] == 0x00u);
+    assert(spkt[24] == 1u && spkt[28] == 1u);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_INTERNAL_PERSIST) == 0);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_INTERNAL_PERSIST_1) == 0);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_INTERNAL_SCRATCH) == 1);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_1) == 1);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_2) == 1);
+    assert(enuma_venus_reconf_should_release(ENUMA_HFI_BUFFER_OUTPUT) == 0);
     assert(enuma_venus_encode_set_plane_constraints(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_OUTPUT2, &slen) == 0);
     assert(slen == ENUMA_HFI_SESSION_SET_PC_PKT_BYTES);
     assert(enuma_venus_encode_ftb_stream(spkt, sizeof(spkt), 1u, 1u, 0x80100000u, 131072u, 9u, &slen) == 0);
