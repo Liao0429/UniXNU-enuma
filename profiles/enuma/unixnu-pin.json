@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "verified_wave": "Wave 42 (2026-12-17, <enuma-serial> 57.2 FPS)",
+  "verified_wave": "Wave 1 upstream-refactor (2026-12-26)",
   "pins": {
     "UniXNU": "693f5d9cae8a408dd18b39f3f9fdc4228c934241",
     "kits/ArmSmmu4K": "caa70b01196ddc4c19f464076478aece48e1e389",
@@ -9,7 +9,7 @@
     "drivers/GopFramebuffer": "85d08736a8c1015dfd031723e4c70ed682d20f7d",
     "drivers/RamBlock": "847e7207056bd9d2b93543b43cc272fdf6ebf57d",
     "drivers/Adreno740": "5c79c4f4097b2acf7f0cf0d93f774d39a4fa677e",
-    "drivers/AdrenoMetal": "bfb49d4e7230e03898a51dea0d51c2ba79e69645",
+    "drivers/AdrenoMetal": "a28c12ee2abee7ad6297c43f54a2629a6c3c33d1",
     "drivers/DarwinBoot": "28bf7aead2e1aa5db8433c58db5d3c9bad8bc71d"
   }
 }

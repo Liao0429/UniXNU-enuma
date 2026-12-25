@@ -194,7 +194,7 @@ class EnumaMemoryAdoptionTests(unittest.TestCase):
         pin = json.loads(PIN_JSON.read_text(encoding="utf-8"))
         self.assertEqual(
             pin["pins"]["drivers/DarwinBoot"],
-            "59fcf5d493a579d1a8a81b758a06686ff23f3910",
+            "28bf7aead2e1aa5db8433c58db5d3c9bad8bc71d",
         )
 
         patch_text = PATCH_PATH.read_text(encoding="utf-8")
