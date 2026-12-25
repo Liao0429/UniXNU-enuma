@@ -485,7 +485,7 @@ mbuf_t allocate_rx(size_t length) {
         if (!gRxSpare) gRxSpare = __atomic_exchange_n(&gRxSpareParked, static_cast<mbuf_t>(nullptr), __ATOMIC_ACQ_REL);
         if (!gRxSpare) {
             unsigned chunks = 1;
-            (void)mbuf_allocpacket_list(64, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
+            (void)mbuf_allocpacket_list(128, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
         }
         if (gRxSpare) {
             mbuf_t p = gRxSpare;
@@ -633,7 +633,7 @@ void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
     gRxTail = m;
     gRxPendingPackets++;
     gRxPendingBytes += static_cast<uint32_t>(length);
-    if (gRxPendingPackets >= 32) flush_rx();
+    if (gRxPendingPackets >= 64) flush_rx();
 }
 
 int flat_read(void *context, size_t offset, void *destination, size_t length) {
@@ -886,8 +886,8 @@ int apple80211(bool set, apple80211req &rq) {
                     ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0u;
                 uint64_t nowNs = 0u;
                 absolutetime_to_nanoseconds(mach_absolute_time(), &nowNs);
-                const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 2000000000ULL : true);
-                if (link == ShengWifiLinkUp && !wantSsid && fresh && ioRecent && rxDelta >= 4u) {
+                const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 5000000000ULL : true);
+                if (link == ShengWifiLinkUp && fresh && ioRecent && rxDelta >= 16u) {
                     if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
                     gScanning = 1;
                     *scan_cursor_for_self(now) = 0u;

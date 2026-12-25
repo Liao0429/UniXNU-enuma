@@ -115,7 +115,7 @@ struct StackState {
 
 MmioWin gDbi, gCfg, gBar;
 uint32_t gPcieCap = 0, gMsiCap = 0;
-volatile uint32_t gMsiPending = 0, gMsiCount = 0, gMsiBits = 0, gMsiWake = 0;
+volatile uint32_t gMsiPending = 0, gMsiCount = 0, gMsiBits = 0, gMsiWake = 0, gMsiSleeping = 0;
 bool gMsiAttached = false;
 
 constexpr uint32_t kMsiAddrLo = 0x820u;
@@ -419,7 +419,9 @@ void msiIrq(void *) {
         gMsiAttached = false;
     }
     __atomic_store_n(&gMsiWake, 1u, __ATOMIC_RELEASE);
-    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    if (__atomic_load_n(&gMsiSleeping, __ATOMIC_ACQUIRE) != 0u) {
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    }
 }
 
 int msiAttach() {
@@ -445,14 +447,20 @@ void pPoll() {
 }
 
 void msiWait(unsigned ms) {
-    if (__atomic_exchange_n(&gMsiWake, 0u, __ATOMIC_ACQ_REL)) return;
+    __atomic_store_n(&gMsiSleeping, 1u, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&gMsiWake, 0u, __ATOMIC_ACQ_REL)) {
+        __atomic_store_n(&gMsiSleeping, 0u, __ATOMIC_RELEASE);
+        return;
+    }
     assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)),
                         THREAD_UNINT, ms, NSEC_PER_MSEC);
     if (__atomic_exchange_n(&gMsiWake, 0u, __ATOMIC_ACQ_REL)) {
         clear_wait(current_thread(), THREAD_AWAKENED);
+        __atomic_store_n(&gMsiSleeping, 0u, __ATOMIC_RELEASE);
         return;
     }
     thread_block(THREAD_CONTINUE_NULL);
+    __atomic_store_n(&gMsiSleeping, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&gMsiWake, 0u, __ATOMIC_RELEASE);
 }
 
@@ -559,7 +567,9 @@ int controlSend(void *, uint64_t session, const void *bytes, size_t length) {
 }
 void controlWake(void *) {
     __atomic_store_n(&gMsiWake, 1u, __ATOMIC_RELEASE);
-    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    if (__atomic_load_n(&gMsiSleeping, __ATOMIC_ACQUIRE) != 0u) {
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    }
 }
 int controlStart() {
     if (gControlRef) return 0;
@@ -748,7 +758,9 @@ extern "C" void enuma_wifi_logf(int level, const char *fmt, ...) {
 
 extern "C" void enuma_wifi_wake(void) {
     __atomic_store_n(&gMsiWake, 1u, __ATOMIC_RELEASE);
-    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    if (__atomic_load_n(&gMsiSleeping, __ATOMIC_ACQUIRE) != 0u) {
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&gMsiWake)));
+    }
 }
 
 extern "C" void enuma_wifi_publish_early_dt(void) {
