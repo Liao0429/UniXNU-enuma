@@ -21,9 +21,22 @@ int main(void)
     assert(enuma_venus_encode_sys_init(buf, sizeof(buf), ENUMA_HFI_ARCH_TYPE_V5, &len) == 0);
     assert(len == ENUMA_HFI_SYS_INIT_PKT_BYTES);
 
+    assert(ENUMA_HFI_CMD_SYS_SET_PROPERTY == 0x00010005u);
+    assert(ENUMA_HFI_CMD_SYS_GET_PROPERTY == 0x00010006u);
+    assert(ENUMA_HFI_VIDEO_CODEC_HEVC == 0x00002000u);
+    assert(ENUMA_HFI_SESSION_ETB_PKT_BYTES == 60u);
+
     assert(enuma_venus_encode_sys_get_property(buf, 8u, ENUMA_HFI_PROP_SYS_IMAGE_VERSION, &len) == -1);
     assert(enuma_venus_encode_sys_get_property(buf, sizeof(buf), ENUMA_HFI_PROP_SYS_IMAGE_VERSION, &len) == 0);
     assert(len == ENUMA_HFI_SYS_GET_PROP_PKT_BYTES);
+    assert(buf[4] == 0x06u && buf[5] == 0x00u && buf[6] == 0x01u && buf[7] == 0x00u);
+
+    assert(enuma_venus_encode_sys_power_control(buf, 12u, 0u, &len) == -1);
+    assert(enuma_venus_encode_sys_power_control(buf, sizeof(buf), 0u, &len) == 0);
+    assert(len == ENUMA_HFI_SYS_SET_PWR_PKT_BYTES);
+    assert(buf[4] == 0x05u && buf[5] == 0x00u && buf[6] == 0x01u && buf[7] == 0x00u);
+    assert(buf[12] == ENUMA_HFI_PROP_SYS_CODEC_POWER_PLANE_CTRL);
+    assert(buf[16] == 0u);
 
     /* Craft valid SYS_INIT_DONE response */
     uint8_t resp[16];
@@ -44,17 +57,17 @@ int main(void)
     resp[0] = 32u;
     assert(enuma_venus_parse_sys_init_done(resp, sizeof(resp), &err_type) == -2);
 
-    /* Parse SYS_PROPERTY_INFO image version (0x0002000A) */
+    /* Parse SYS_PROPERTY_INFO image version (0x0002000A, data starts at +16 per Linux hfi_msgs.c) */
     uint8_t vpkt[40];
     memset(vpkt, 0, sizeof(vpkt));
     vpkt[0] = sizeof(vpkt);
     vpkt[4] = 0x0Au; vpkt[5] = 0x00u; vpkt[6] = 0x02u; vpkt[7] = 0x00u; /* PROPERTY_INFO */
     vpkt[8] = 1u;
     vpkt[12] = ENUMA_HFI_PROP_SYS_IMAGE_VERSION;
-    memcpy(vpkt + 16, "VIDEO.VE.5.4-00012", 18);
+    memcpy(vpkt + 16, "14:VIDEO.VE.5.4-00012", 21);
     char ver[64];
     assert(enuma_venus_parse_sys_image_version(vpkt, sizeof(vpkt), ver, sizeof(ver)) == 0);
-    assert(strcmp(ver, "VIDEO.VE.5.4-00012") == 0);
+    assert(strcmp(ver, "14:VIDEO.VE.5.4-00012") == 0);
 
     /* Session lifecycle encoders + CRC32 */
     uint8_t spkt[64];
@@ -66,10 +79,34 @@ int main(void)
     assert(slen == ENUMA_HFI_SESSION_INIT_PKT_BYTES);
     assert(enuma_venus_encode_session_cmd(spkt, sizeof(spkt), ENUMA_HFI_CMD_SESSION_START, 1u, &slen) == 0);
     assert(slen == ENUMA_HFI_SESSION_CMD_PKT_BYTES);
+    assert(enuma_venus_encode_set_u32_prop(spkt, sizeof(spkt), 1u, ENUMA_HFI_PROP_PARAM_WORK_ROUTE, 4u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_U32_PKT_BYTES);
+    assert(enuma_venus_encode_set_multistream(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_OUTPUT2, 1u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_MS_PKT_BYTES);
+    assert(enuma_venus_encode_set_buf_count(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_INPUT, 4u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES);
+    assert(spkt[24] == 4u && spkt[28] == 4u);
+    assert(enuma_venus_encode_set_buf_size(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_OUTPUT2, 131072u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES);
+    assert(enuma_venus_encode_session_get_prop(spkt, sizeof(spkt), 1u, ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES);
+    assert(enuma_venus_encode_set_buffer(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_INTERNAL_SCRATCH, 4096u, 0x80200000u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES);
+    assert(enuma_venus_encode_set_plane_constraints(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_OUTPUT2, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_PC_PKT_BYTES);
+    assert(enuma_venus_encode_ftb_stream(spkt, sizeof(spkt), 1u, 1u, 0x80100000u, 131072u, 9u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_FTB_PKT_BYTES && spkt[12] == 1u);
+    assert(enuma_venus_encode_set_frame_size(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_INPUT, 64u, 64u, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_FS_PKT_BYTES);
+    assert(enuma_venus_encode_set_uncompressed_fmt(spkt, sizeof(spkt), 1u, ENUMA_HFI_BUFFER_OUTPUT,
+                                                   ENUMA_HFI_COLOR_FORMAT_NV12, &slen) == 0);
+    assert(slen == ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES);
+    assert(ENUMA_HFI_PROP_SYS_IMAGE_VERSION == 0x6u);
     assert(enuma_venus_encode_etb(spkt, sizeof(spkt), 1u, 0x80000000u, 65536u, 1695u, 7u, 1u, &slen) == 0);
     assert(slen == ENUMA_HFI_SESSION_ETB_PKT_BYTES);
     assert(enuma_venus_encode_ftb(spkt, sizeof(spkt), 1u, 0x80100000u, 131072u, 9u, &slen) == 0);
     assert(slen == ENUMA_HFI_SESSION_FTB_PKT_BYTES);
+    assert(spkt[12] == 0u && spkt[13] == 0u && spkt[14] == 0u && spkt[15] == 0u); /* stream_id = 0 */
     assert(enuma_venus_crc32((const uint8_t *)"123456789", 9u) == 0xCBF43926u);
 
     /* Firmware bounds checks */

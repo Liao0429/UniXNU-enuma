@@ -31,6 +31,7 @@ IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*fn)(void *), void *
 void enuma_wait_lockscreen_flips(uint32_t min_flips, uint32_t timeout_ms)
     __attribute__((weak_import));
 extern volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
+int enuma_vtpv_probe_publish(void) __attribute__((weak_import));
 
 volatile uint32_t enuma_venus_diag[8] = {0};
 char enuma_venus_fw_ver[64] = "(none)";
@@ -247,13 +248,10 @@ static void venus_irq_isr(void *)
     __atomic_fetch_add(&g_venus_irq_count, 1u, __ATOMIC_RELAXED);
     enuma_venus_diag[3] = __atomic_load_n(&g_venus_irq_count, __ATOMIC_RELAXED);
     if (g_vidc_va) {
-        uint32_t st = mmio_rd32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_STATUS);
-        if (st & ENUMA_VIDC_WRAPPER_INTR_A2H_BIT) {
-            mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_A2HSOFTINTCLR, 1u);
-        }
-        if (st) {
-            mmio_wr32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_CLEAR, st);
-        }
+        /* Iris2/V6 (SM8250): read status, write CPU_CS_A2HSOFTINTCLR=1 unconditionally,
+         * and do NOT write WRAPPER_INTR_CLEAR per upstream Linux venus_isr(). */
+        (void)mmio_rd32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_STATUS);
+        mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_A2HSOFTINTCLR, 1u);
     }
 }
 
@@ -640,7 +638,9 @@ static void venus_bringup_worker(void *, wait_result_t)
 
     /* 8. Poll MSG queue for SYS_INIT_DONE (cap=4096B for Iris2 capabilities) */
     bool init_ok = false;
+    bool sent_pwr_ctrl = false;
     bool sent_get_prop = false;
+    bool got_ver = false;
     static uint8_t rx[4096];
     uint32_t msg_cnt = 0u;
     uint32_t last_type = 0u, last_sz = 0u, last_err_w = 0u;
@@ -659,7 +659,17 @@ static void venus_bringup_worker(void *, wait_result_t)
                 init_ok = true;
                 enuma_venus_diag[4] = 1u;
                 enuma_venus_diag[0] = static_cast<uint32_t>(ENUMA_VENUS_HFI_READY);
-                IOLog("EnumaVenus: HFI_MSG_SYS_INIT_DONE OK (sz=%zu)\n", rx_len);
+                uint32_t cs_init = mmio_rd32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG0);
+                snprintf(enuma_venus_fw_ver, sizeof(enuma_venus_fw_ver),
+                         "cs_i=0x%x/sz=%zu", cs_init, rx_len);
+                IOLog("EnumaVenus: HFI_MSG_SYS_INIT_DONE OK (sz=%zu cs=0x%x)\n", rx_len, cs_init);
+                if (!sent_pwr_ctrl &&
+                    enuma_venus_encode_sys_power_control(pkt, sizeof(pkt), 0u, &pkt_len) == 0 &&
+                    enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
+                    sent_pwr_ctrl = true;
+                    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+                    mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+                }
                 if (!sent_get_prop &&
                     enuma_venus_encode_sys_get_property(pkt, sizeof(pkt),
                                                         ENUMA_HFI_PROP_SYS_IMAGE_VERSION, &pkt_len) == 0 &&
@@ -672,10 +682,14 @@ static void venus_bringup_worker(void *, wait_result_t)
                 char ver[64];
                 if (enuma_venus_parse_sys_image_version(rx, rx_len, ver, sizeof(ver)) == 0) {
                     strlcpy(enuma_venus_fw_ver, ver, sizeof(enuma_venus_fw_ver));
+                    got_ver = true;
                     IOLog("EnumaVenus: FW version='%s'\n", enuma_venus_fw_ver);
                 } else {
-                    IOLog("EnumaVenus: MSG type=0x%08x sz=%zu w2=0x%08x\n",
-                          last_type, rx_len, last_err_w);
+                    uint32_t cs_m = mmio_rd32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG0);
+                    snprintf(enuma_venus_fw_ver, sizeof(enuma_venus_fw_ver),
+                             "m=0x%x/%zu/w2=0x%x/cs=0x%x", last_type, rx_len, last_err_w, cs_m);
+                    IOLog("EnumaVenus: MSG type=0x%08x sz=%zu w2=0x%08x cs=0x%x\n",
+                          last_type, rx_len, last_err_w, cs_m);
                 }
             }
         }
@@ -685,7 +699,7 @@ static void venus_bringup_worker(void *, wait_result_t)
                      "qerr=%d r=%u w=%u", rrc, mqh ? mqh->read_idx : 0u, mqh ? mqh->write_idx : 0u);
             break;
         }
-        if (init_ok && enuma_venus_fw_ver[0] != '(') break;
+        if (init_ok && got_ver) break;
     }
 
     if (!init_ok) {
@@ -718,14 +732,30 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
         venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
         int rc = enuma_hfi_queue_write(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, len);
         if (rc == 0) {
+            struct enuma_hfi_queue_header *mq = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+            if (mq) mq->rx_req = 1u;
             venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
             mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+            __asm__ volatile("dsb sy" : : : "memory");
         }
         return rc;
     };
 
     uint32_t last_seen_type = 0u;
-    auto wait_msg = [&last_seen_type](uint32_t want_type, uint32_t timeout_ms, uint32_t *out_err, uint32_t *out_filled) -> int {
+    char msg_trace[128];
+    size_t tr_pos = 0u;
+    bool record_trace = false;
+    msg_trace[0] = '\0';
+    auto trace_msg = [&msg_trace, &tr_pos, &record_trace](uint32_t mt, uint32_t ew, uint32_t d1) {
+        if (!record_trace || tr_pos + 26u >= sizeof(msg_trace)) return;
+        int n = (mt == ENUMA_HFI_MSG_EVENT_NOTIFY)
+            ? snprintf(msg_trace + tr_pos, sizeof(msg_trace) - tr_pos,
+                       "%s%x:%x/%x", tr_pos ? " " : "", mt, ew, d1)
+            : snprintf(msg_trace + tr_pos, sizeof(msg_trace) - tr_pos,
+                       "%s%x:%x", tr_pos ? " " : "", mt, ew);
+        if (n > 0) tr_pos += static_cast<size_t>(n);
+    };
+    auto wait_msg = [&last_seen_type, &trace_msg](uint32_t want_type, uint32_t timeout_ms, uint32_t *out_err, uint32_t *out_filled) -> int {
         static uint8_t rx_buf[4096];
         for (uint32_t elapsed = 0u; elapsed < timeout_ms; elapsed += 5u) {
             venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
@@ -734,9 +764,12 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                 venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
                 if (rx_len < 12u) continue;
                 uint32_t msg_type = venus_le32(rx_buf + 4u);
+                uint32_t ew = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
+                uint32_t d1 = (rx_len >= 20u) ? venus_le32(rx_buf + 16u) : 0u;
                 last_seen_type = msg_type;
+                trace_msg(msg_type, ew, d1);
                 if (msg_type == want_type) {
-                    if (out_err) *out_err = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
+                    if (out_err) *out_err = ew;
                     if (out_filled && rx_len >= 28u) *out_filled = venus_le32(rx_buf + 24u);
                     return 0;
                 }
@@ -783,69 +816,394 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
         cycles_ok++;
     }
 
-    /* 2. Single-frame H.264 Annex-B IDR submit test (ETB/FTB) */
-    uint32_t fbd_rc = 0xFFFFFFFFu, fbd_bytes = 0u, nz_bytes = 0u, out_crc = 0u;
+    /* 2. Single-frame H.264 Annex-B IDR submit test (SM8250 Iris2/V6 dual-port UBWC DPB + linear NV12 OPB) */
+    uint32_t ebd_rc = 0xFFFFFFFFu, fbd_rc = 0xFFFFFFFFu, fbd_bytes = 0u, fbd_off = 0u, nz_bytes = 0u, out_crc = 0u;
     int load_rc = -1, start_rc = -1;
+    uint32_t evt_seen = 0u, evt_id = 0u;
+    uint32_t intbuf_alloc = 0u;
     if (cycles_ok == 10u) {
         const uint32_t sid = 0x200u;
         uint32_t err_w = 0u;
+        IOBufferMemoryDescriptor *int_bmds[24] = {};
+        uint32_t int_bmd_cnt = 0u;
         if (enuma_venus_encode_session_init(pkt, sizeof(pkt), sid, ENUMA_HFI_SESSION_TYPE_DEC,
                                             ENUMA_HFI_VIDEO_CODEC_H264, &plen) == 0 &&
             send_cmd(pkt, plen) == 0 &&
-            wait_msg(ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE, 500u, &err_w, nullptr) == 0 && err_w == 0u) {
+            wait_msg(ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE, 1000u, &err_w, nullptr) == 0 && err_w == 0u) {
+            record_trace = true;
+            /* SM8250 Iris2/V6 sequence matching upstream Linux vdec_start_output() */
+            if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), sid, ENUMA_HFI_PROP_PARAM_WORK_MODE,
+                                                1u /* VIDC_WORK_MODE_1 for <=720p */, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), sid, ENUMA_HFI_PROP_PARAM_WORK_ROUTE,
+                                                4u /* num_vpp_pipes */, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_INPUT,
+                                                  320u, 240u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_uncompressed_fmt(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                        ENUMA_HFI_COLOR_FORMAT_NV12_UBWC, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_multistream(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                   0u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_multistream(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                   1u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_uncompressed_fmt(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                        ENUMA_HFI_COLOR_FORMAT_NV12, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_plane_constraints(pkt, sizeof(pkt), sid,
+                                                         ENUMA_HFI_BUFFER_OUTPUT2, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                  320u, 240u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                  320u, 240u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_INPUT,
+                                                 4u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                 4u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                 4u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_buf_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                262144u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            if (enuma_venus_encode_set_buf_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                262144u, &plen) == 0) {
+                (void)send_cmd(pkt, plen);
+            }
+            (void)wait_msg(0xFFFFFFFFu, 30u, nullptr, nullptr);
+
+            /* Query HFI_PROPERTY_CONFIG_BUFFER_REQUIREMENTS and allocate internal buffers (0x4..0x8) */
+            if (enuma_venus_encode_session_get_prop(pkt, sizeof(pkt), sid,
+                                                    ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS, &plen) == 0 &&
+                send_cmd(pkt, plen) == 0) {
+                static uint8_t prop_rx[4096];
+                bool got_bufreq = false;
+                for (uint32_t elapsed = 0u; elapsed < 500u && !got_bufreq; elapsed += 5u) {
+                    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                    size_t rx_len = 0u;
+                    while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
+                                                prop_rx, sizeof(prop_rx), &rx_len) == 0) {
+                        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
+                        if (rx_len < 12u) continue;
+                        uint32_t mt = venus_le32(prop_rx + 4u);
+                        uint32_t ew = (rx_len >= 16u) ? venus_le32(prop_rx + 12u) : 0u;
+                        uint32_t d1 = (rx_len >= 20u) ? venus_le32(prop_rx + 16u) : 0u;
+                        last_seen_type = mt;
+                        trace_msg(mt, ew, d1);
+                        if (mt == ENUMA_HFI_MSG_SESSION_PROPERTY_INFO && rx_len >= 24u) {
+                            uint32_t prop_id = venus_le32(prop_rx + 16u);
+                            if (prop_id == ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS) {
+                                got_bufreq = true;
+                                size_t pos = 20u;
+                                while (pos + 32u <= rx_len && int_bmd_cnt < 16u) {
+                                    uint32_t btype = venus_le32(prop_rx + pos + 0u);
+                                    uint32_t bsize = venus_le32(prop_rx + pos + 4u);
+                                    uint32_t bcnt  = venus_le32(prop_rx + pos + 20u);
+                                    if (bcnt == 0u) bcnt = 1u;
+                                    if (bcnt > 4u) bcnt = 4u;
+                                    if (btype >= ENUMA_HFI_BUFFER_INTERNAL_PERSIST &&
+                                        btype <= ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_2 &&
+                                        bsize > 0u && bsize <= 0x01000000u) {
+                                        IOLog("EnumaVenus: intbuf type=0x%x size=%u cnt=%u\n", btype, bsize, bcnt);
+                                        size_t alloc_sz = (size_t(bsize) + 4095u) & ~size_t(4095u);
+                                        for (uint32_t bi = 0u; bi < bcnt && int_bmd_cnt < 16u; ++bi) {
+                                            IOBufferMemoryDescriptor *bm = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+                                                kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+                                                static_cast<mach_vm_size_t>(alloc_sz), 0x00000000FFFFF000ULL);
+                                            if (bm && bm->prepare(kIODirectionInOut) == kIOReturnSuccess) {
+                                                IOByteCount seg = 0;
+                                                uint64_t pa = bm->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
+                                                void *va = bm->getBytesNoCopy();
+                                                if (pa != 0ULL && va && seg >= alloc_sz) {
+                                                    memset(va, 0, alloc_sz);
+                                                    venus_dcache_clean_inv(va, alloc_sz);
+                                                    if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
+                                                                                      bsize, static_cast<uint32_t>(pa),
+                                                                                      &plen) == 0) {
+                                                        (void)send_cmd(pkt, plen);
+                                                    }
+                                                    int_bmds[int_bmd_cnt++] = bm;
+                                                    intbuf_alloc++;
+                                                } else {
+                                                    bm->complete(kIODirectionInOut);
+                                                    bm->release();
+                                                }
+                                            } else if (bm) {
+                                                bm->release();
+                                            }
+                                        }
+                                    }
+                                    pos += 32u;
+                                }
+                            }
+                        }
+                    }
+                    if (!got_bufreq) IOSleep(5u);
+                }
+            }
+
             if (enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SESSION_LOAD_RESOURCES, sid, &plen) == 0 &&
                 send_cmd(pkt, plen) == 0) {
-                load_rc = wait_msg(ENUMA_HFI_MSG_SESSION_LOAD_RES_DONE, 500u, &err_w, nullptr);
+                load_rc = wait_msg(ENUMA_HFI_MSG_SESSION_LOAD_RES_DONE, 2000u, &err_w, nullptr);
                 if (load_rc == 0 && err_w != 0u) load_rc = static_cast<int>(err_w);
             }
             if (load_rc == 0 &&
                 enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SESSION_START, sid, &plen) == 0 &&
                 send_cmd(pkt, plen) == 0) {
-                start_rc = wait_msg(ENUMA_HFI_MSG_SESSION_START_DONE, 500u, &err_w, nullptr);
+                start_rc = wait_msg(ENUMA_HFI_MSG_SESSION_START_DONE, 1000u, &err_w, nullptr);
                 if (start_rc == 0 && err_w != 0u) start_rc = static_cast<int>(err_w);
             }
 
             if (start_rc == 0) {
+                constexpr uint32_t kSlotSize = 262144u;
+                constexpr uint32_t kNumSlots = 4u;
+                constexpr uint32_t kPoolSize = kSlotSize * kNumSlots; /* 1 MiB */
                 IOBufferMemoryDescriptor *in_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
                     kernel_task, kIODirectionOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                    65536u, 0x00000000DFFFF000ULL);
+                    65536u, 0x00000000FFFFF000ULL);
+                IOBufferMemoryDescriptor *dpb_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+                    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+                    kPoolSize, 0x00000000FFFFF000ULL);
                 IOBufferMemoryDescriptor *out_bmd = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
                     kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
-                    131072u, 0x00000000DFFFF000ULL);
-                if (in_bmd && out_bmd &&
+                    kPoolSize, 0x00000000FFFFF000ULL);
+                if (in_bmd && dpb_bmd && out_bmd &&
                     in_bmd->prepare(kIODirectionOut) == kIOReturnSuccess &&
+                    dpb_bmd->prepare(kIODirectionInOut) == kIOReturnSuccess &&
                     out_bmd->prepare(kIODirectionInOut) == kIOReturnSuccess) {
-                    IOByteCount iseg = 0, oseg = 0;
+                    IOByteCount iseg = 0, dseg = 0, oseg = 0;
                     uint64_t in_pa = in_bmd->getPhysicalSegment(0, &iseg, kIOMemoryMapperNone);
+                    uint64_t dpb_pa = dpb_bmd->getPhysicalSegment(0, &dseg, kIOMemoryMapperNone);
                     uint64_t out_pa = out_bmd->getPhysicalSegment(0, &oseg, kIOMemoryMapperNone);
                     uint8_t *in_va = static_cast<uint8_t *>(in_bmd->getBytesNoCopy());
+                    uint8_t *dpb_va = static_cast<uint8_t *>(dpb_bmd->getBytesNoCopy());
                     uint8_t *out_va = static_cast<uint8_t *>(out_bmd->getBytesNoCopy());
                     memcpy(in_va, kEnVenusTestH264, sizeof(kEnVenusTestH264));
-                    memset(out_va, 0, 131072u);
+                    memset(dpb_va, 0, kPoolSize);
+                    memset(out_va, 0, kPoolSize);
                     venus_dcache_clean_inv(in_va, 65536u);
-                    venus_dcache_clean_inv(out_va, 131072u);
+                    venus_dcache_clean_inv(dpb_va, kPoolSize);
+                    venus_dcache_clean_inv(out_va, kPoolSize);
 
-                    if (enuma_venus_encode_ftb(pkt, sizeof(pkt), sid, static_cast<uint32_t>(out_pa),
-                                               131072u, 1u, &plen) == 0) {
-                        (void)send_cmd(pkt, plen);
-                    }
-                    if (enuma_venus_encode_etb(pkt, sizeof(pkt), sid, static_cast<uint32_t>(in_pa),
-                                               65536u, sizeof(kEnVenusTestH264), 1u, 1u, &plen) == 0) {
-                        (void)send_cmd(pkt, plen);
-                    }
-                    uint32_t fbd_err = 0u;
-                    fbd_rc = static_cast<uint32_t>(wait_msg(ENUMA_HFI_MSG_SESSION_FBD, 1000u, &fbd_err, &fbd_bytes));
-                    if (fbd_rc == 0u && fbd_err == 0u) {
-                        venus_dcache_clean_inv(out_va, 131072u);
-                        for (size_t k = 0u; k < 131072u; ++k) {
-                            if (out_va[k] != 0u) nz_bytes++;
+                    auto queue_pool = [&](uint32_t tag_base) {
+                        for (uint32_t si = 0u; si < kNumSlots; ++si) {
+                            if (enuma_venus_encode_ftb_stream(pkt, sizeof(pkt), sid, 0u,
+                                                              static_cast<uint32_t>(dpb_pa + si * kSlotSize),
+                                                              kSlotSize, tag_base + si, &plen) == 0) {
+                                (void)send_cmd(pkt, plen);
+                            }
+                            if (enuma_venus_encode_ftb_stream(pkt, sizeof(pkt), sid, 1u,
+                                                              static_cast<uint32_t>(out_pa + si * kSlotSize),
+                                                              kSlotSize, tag_base + 10u + si, &plen) == 0) {
+                                (void)send_cmd(pkt, plen);
+                            }
                         }
-                        out_crc = enuma_venus_crc32(out_va, fbd_bytes ? (fbd_bytes <= 131072u ? fbd_bytes : 131072u) : 131072u);
+                    };
+                    /* Per Linux vdec_start_output(): submit ONLY ETB before SEQUENCE_CHANGED */
+                    if (enuma_venus_encode_etb(pkt, sizeof(pkt), sid, static_cast<uint32_t>(in_pa),
+                                               65536u, sizeof(kEnVenusTestH264), 1u, 0x10u, &plen) == 0) {
+                        (void)send_cmd(pkt, plen);
+                    }
+                    uint32_t fbd_tag = 0u;
+                    bool reconf_done = false;
+                    static uint8_t rx_buf[4096];
+                    for (uint32_t elapsed = 0u; elapsed < 2500u; elapsed += 5u) {
+                        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                        size_t rx_len = 0u;
+                        while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
+                                                    rx_buf, sizeof(rx_buf), &rx_len) == 0) {
+                            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
+                            if (rx_len < 12u) continue;
+                            uint32_t mt = venus_le32(rx_buf + 4u);
+                            uint32_t ew = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
+                            uint32_t d1 = (rx_len >= 20u) ? venus_le32(rx_buf + 16u) : 0u;
+                            last_seen_type = mt;
+                            trace_msg(mt, ew, d1);
+                            if (mt == ENUMA_HFI_MSG_SESSION_EBD) {
+                                ebd_rc = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
+                            } else if (mt == ENUMA_HFI_MSG_SESSION_FBD) {
+                                /* struct hfi_msg_session_fbd_uncompressed_plane0_pkt */
+                                uint32_t sid_out = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
+                                uint32_t rc_out = (rx_len >= 24u) ? venus_le32(rx_buf + 20u) : 0u;
+                                uint32_t fl_out = (rx_len >= 56u) ? venus_le32(rx_buf + 52u) : 0u;
+                                uint32_t off_out = (rx_len >= 60u) ? venus_le32(rx_buf + 56u) : 0u;
+                                uint32_t tag_out = (rx_len >= 84u) ? venus_le32(rx_buf + 80u) : 0u;
+                                if ((sid_out == 1u && fl_out > 0u) || fbd_rc == 0xFFFFFFFFu || (fbd_bytes == 0u && fl_out > 0u)) {
+                                    fbd_rc = rc_out;
+                                    fbd_bytes = fl_out;
+                                    fbd_off = off_out;
+                                    fbd_tag = tag_out;
+                                }
+                            } else if (mt == ENUMA_HFI_MSG_EVENT_NOTIFY) {
+                                evt_seen++;
+                                evt_id = ew;
+                                if (!reconf_done && (evt_id == 0x1000001u || evt_id == 0x1000002u || evt_id == 0x1000003u)) {
+                                    reconf_done = true;
+                                    /* Per Linux vdec_start_capture() reconfigure:
+                                     * 1) Update output frame size/count/size for parsed 128x128 stream */
+                                    if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                                          128u, 128u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                                          128u, 128u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                                         8u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                                         8u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    if (enuma_venus_encode_set_buf_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT,
+                                                                        262144u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    if (enuma_venus_encode_set_buf_size(pkt, sizeof(pkt), sid, ENUMA_HFI_BUFFER_OUTPUT2,
+                                                                        262144u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    /* 2) Re-query BUFFER_REQUIREMENTS & realloc SCRATCH buffers (0x6..0x8) */
+                                    if (enuma_venus_encode_session_get_prop(pkt, sizeof(pkt), sid,
+                                                                            ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS, &plen) == 0 &&
+                                        send_cmd(pkt, plen) == 0) {
+                                        static uint8_t re_rx[4096];
+                                        bool got_re = false;
+                                        for (uint32_t re = 0u; re < 300u && !got_re; re += 5u) {
+                                            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                                            size_t rlen = 0u;
+                                            while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
+                                                                        re_rx, sizeof(re_rx), &rlen) == 0) {
+                                                venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
+                                                if (rlen < 12u) continue;
+                                                uint32_t rmt = venus_le32(re_rx + 4u);
+                                                uint32_t rew = (rlen >= 16u) ? venus_le32(re_rx + 12u) : 0u;
+                                                uint32_t rd1 = (rlen >= 20u) ? venus_le32(re_rx + 16u) : 0u;
+                                                trace_msg(rmt, rew, rd1);
+                                                if (rmt == ENUMA_HFI_MSG_SESSION_PROPERTY_INFO && rlen >= 24u &&
+                                                    venus_le32(re_rx + 16u) == ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS) {
+                                                    got_re = true;
+                                                    size_t pos = 20u;
+                                                    while (pos + 32u <= rlen && int_bmd_cnt < 24u) {
+                                                        uint32_t btype = venus_le32(re_rx + pos + 0u);
+                                                        uint32_t bsize = venus_le32(re_rx + pos + 4u);
+                                                        uint32_t bcnt = venus_le32(re_rx + pos + 20u);
+                                                        if (bcnt == 0u) bcnt = 1u;
+                                                        if (bcnt > 4u) bcnt = 4u;
+                                                        if (btype >= ENUMA_HFI_BUFFER_INTERNAL_SCRATCH &&
+                                                            btype <= ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_2 &&
+                                                            bsize > 0u && bsize <= 0x01000000u) {
+                                                            size_t alloc_sz = (size_t(bsize) + 4095u) & ~size_t(4095u);
+                                                            for (uint32_t bi = 0u; bi < bcnt && int_bmd_cnt < 24u; ++bi) {
+                                                                IOBufferMemoryDescriptor *bm = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+                                                                    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+                                                                    static_cast<mach_vm_size_t>(alloc_sz), 0x00000000FFFFF000ULL);
+                                                                if (bm && bm->prepare(kIODirectionInOut) == kIOReturnSuccess) {
+                                                                    IOByteCount seg = 0;
+                                                                    uint64_t pa = bm->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
+                                                                    void *va = bm->getBytesNoCopy();
+                                                                    if (pa != 0ULL && va && seg >= alloc_sz) {
+                                                                        memset(va, 0, alloc_sz);
+                                                                        venus_dcache_clean_inv(va, alloc_sz);
+                                                                        if (enuma_venus_encode_set_buffer(pkt, sizeof(pkt), sid, btype,
+                                                                                                          bsize, static_cast<uint32_t>(pa),
+                                                                                                          &plen) == 0) {
+                                                                            (void)send_cmd(pkt, plen);
+                                                                        }
+                                                                        int_bmds[int_bmd_cnt++] = bm;
+                                                                        intbuf_alloc++;
+                                                                    } else {
+                                                                        bm->complete(kIODirectionInOut);
+                                                                        bm->release();
+                                                                    }
+                                                                } else if (bm) {
+                                                                    bm->release();
+                                                                }
+                                                            }
+                                                        }
+                                                        pos += 32u;
+                                                    }
+                                                }
+                                            }
+                                            if (!got_re) IOSleep(5u);
+                                        }
+                                    }
+                                    /* 3) Continue, queue 4 DPB + 4 OPB buffers, and flush EOS */
+                                    if (enuma_venus_encode_session_cmd(pkt, sizeof(pkt),
+                                                                       ENUMA_HFI_CMD_SESSION_CONTINUE,
+                                                                       sid, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                    queue_pool(30u);
+                                    if (enuma_venus_encode_etb(pkt, sizeof(pkt), sid, static_cast<uint32_t>(in_pa),
+                                                               65536u, 0u, 2u, 0x01u, &plen) == 0) {
+                                        (void)send_cmd(pkt, plen);
+                                    }
+                                }
+                            }
+                        }
+                        if (ebd_rc != 0xFFFFFFFFu && fbd_rc != 0xFFFFFFFFu && fbd_bytes > 0u) break;
+                        IOSleep(5u);
+                    }
+                    venus_dcache_clean_inv(out_va, kPoolSize);
+                    /* Select matching OPB slot by tag, or fall back to first non-zero slot */
+                    uint32_t slot_idx = 0u;
+                    if (fbd_tag >= 20u && fbd_tag < 20u + kNumSlots) slot_idx = fbd_tag - 20u;
+                    else if (fbd_tag >= 40u && fbd_tag < 40u + kNumSlots) slot_idx = fbd_tag - 40u;
+                    uint8_t *slot_va = out_va + slot_idx * kSlotSize;
+                    size_t off = (fbd_off < kSlotSize) ? fbd_off : 0u;
+                    size_t max_len = kSlotSize - off;
+                    size_t span = (fbd_bytes > 0u && fbd_bytes <= max_len) ? fbd_bytes : max_len;
+                    for (size_t k = 0u; k < span; ++k) {
+                        if (slot_va[off + k] != 0u) nz_bytes++;
+                    }
+                    if (nz_bytes == 0u) {
+                        for (uint32_t si = 0u; si < kNumSlots; ++si) {
+                            uint32_t cnt = 0u;
+                            for (size_t k = 0u; k < kSlotSize; ++k) {
+                                if (out_va[si * kSlotSize + k] != 0u) cnt++;
+                            }
+                            if (cnt > nz_bytes) {
+                                nz_bytes = cnt;
+                                slot_va = out_va + si * kSlotSize;
+                                off = 0u;
+                                span = kSlotSize;
+                            }
+                        }
+                    }
+                    if (nz_bytes > 0u) {
+                        out_crc = enuma_venus_crc32(slot_va + off, span);
                     }
                     in_bmd->complete(kIODirectionOut);
+                    dpb_bmd->complete(kIODirectionInOut);
                     out_bmd->complete(kIODirectionInOut);
                 }
                 if (in_bmd) in_bmd->release();
+                if (dpb_bmd) dpb_bmd->release();
                 if (out_bmd) out_bmd->release();
             }
 
@@ -858,6 +1216,13 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
             (void)enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SYS_SESSION_END, sid, &plen);
             (void)send_cmd(pkt, plen);
             (void)wait_msg(ENUMA_HFI_MSG_SYS_SESSION_END_DONE, 300u, nullptr, nullptr);
+            for (uint32_t i = 0u; i < int_bmd_cnt; ++i) {
+                if (int_bmds[i]) {
+                    int_bmds[i]->complete(kIODirectionInOut);
+                    int_bmds[i]->release();
+                    int_bmds[i] = nullptr;
+                }
+            }
         }
     }
 
@@ -865,22 +1230,14 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
     struct enuma_hfi_queue_header *cqh = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX);
     struct enuma_hfi_queue_header *mqh = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
     uint32_t ctrl_now = mmio_rd32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG0);
-    char sfr_str[49];
-    size_t sfr_pos = 0u;
-    const uint8_t *sfr_raw = g_hfi_va + ENUMA_HFI_SFR_OFFSET + 4u;
-    while (sfr_pos < 48u && sfr_raw[sfr_pos] != 0u) {
-        uint8_t ch = sfr_raw[sfr_pos];
-        sfr_str[sfr_pos++] = (ch >= 0x20u && ch <= 0x7Eu) ? static_cast<char>(ch) : '.';
-    }
-    sfr_str[sfr_pos] = '\0';
     IOLockUnlock(g_venus_lock);
     snprintf(out_buf, static_cast<size_t>(out_cap),
-             "VENUS_TEST cycles=%u/10 last=%d load=%d start=%d fbd=%u bytes=%u nz=%u crc=0x%08x irq=%u smmu=%u t=0x%x c=%u/%u m=%u/%u st=0x%x sfr=%s",
-             cycles_ok, last_rc, load_rc, start_rc, fbd_rc, fbd_bytes, nz_bytes, out_crc,
-             g_venus_irq_count, enuma_venus_diag[5], last_seen_type,
+             "VENUS_TEST cyc=%u/10 last=%d ib=%u ld=%d st=%d ebd=%u fbd=%u b=%u off=%u nz=%u crc=0x%08x evt=%u(0x%x) mt=0x%x irq=%u c=%u/%u m=%u/%u cs=0x%x tr=[%s]",
+             cycles_ok, last_rc, intbuf_alloc, load_rc, start_rc, ebd_rc, fbd_rc, fbd_bytes, fbd_off, nz_bytes, out_crc,
+             evt_seen, evt_id, last_seen_type, g_venus_irq_count,
              cqh ? cqh->read_idx : 0u, cqh ? cqh->write_idx : 0u,
              mqh ? mqh->read_idx : 0u, mqh ? mqh->write_idx : 0u,
-             ctrl_now, sfr_pos ? sfr_str : "(empty)");
+             ctrl_now, msg_trace);
     return (cycles_ok == 10u) ? 0 : -1;
 }
 
@@ -893,6 +1250,10 @@ extern "C" void enuma_venus_start(void)
     uint32_t enabled = 0u;
     if (!PE_parse_boot_argn("enuma-venus", &enabled, sizeof(enabled)) || enabled == 0u) {
         return;
+    }
+    /* Publish VideoToolbox paravirt probe early before mediaserverd starts */
+    if (&enuma_vtpv_probe_publish) {
+        (void)enuma_vtpv_probe_publish();
     }
     thread_t th = THREAD_NULL;
     if (kernel_thread_start(venus_bringup_worker, nullptr, &th) == KERN_SUCCESS && th) {

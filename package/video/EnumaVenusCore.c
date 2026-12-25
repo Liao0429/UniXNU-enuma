@@ -60,6 +60,22 @@ int enuma_venus_encode_sys_get_property(uint8_t *out, size_t cap, uint32_t prop_
     return 0;
 }
 
+int enuma_venus_encode_sys_power_control(uint8_t *out, size_t cap, uint32_t enable, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SYS_SET_PWR_PKT_BYTES) {
+        return -1;
+    }
+    put_le32(out + 0,  ENUMA_HFI_SYS_SET_PWR_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SYS_SET_PROPERTY);
+    put_le32(out + 8,  1u);                                        /* num_properties */
+    put_le32(out + 12, ENUMA_HFI_PROP_SYS_CODEC_POWER_PLANE_CTRL); /* data[0] */
+    put_le32(out + 16, enable);                                    /* data[1] = hfi_enable.enable */
+    if (out_len) {
+        *out_len = ENUMA_HFI_SYS_SET_PWR_PKT_BYTES;
+    }
+    return 0;
+}
+
 int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *out_err_type)
 {
     if (!buf || len < 12u) {
@@ -82,8 +98,8 @@ int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *ou
 
 int enuma_venus_parse_sys_image_version(const uint8_t *buf, size_t len, char *out_ver, size_t cap)
 {
-    /* Layout: size(4), type(4), num_properties(4), prop_id(4),
-     *         major(4), minor(4), step(4), string_len(4), string(...) */
+    /* Layout per Linux hfi_msgs.c sys_get_prop_image_version():
+     * size(4), type(4), num_properties(4), prop_id(4), data[] ("14:VIDEO.VPU...") */
     if (!buf || !out_ver || cap == 0u || len < 20u) {
         return -1;
     }
@@ -158,6 +174,208 @@ int enuma_venus_encode_session_cmd(uint8_t *out, size_t cap, uint32_t cmd_type,
     return 0;
 }
 
+int enuma_venus_encode_set_u32_prop(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t prop_id, uint32_t val, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_U32_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_U32_PKT_BYTES);
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_U32_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, prop_id);
+    put_le32(out + 20, val);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_U32_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_frame_size(uint8_t *out, size_t cap, uint32_t session_id,
+                                      uint32_t buffer_type, uint32_t width, uint32_t height,
+                                      size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_FS_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_FS_PKT_BYTES);
+    /* hfi_session_set_property_pkt: size, type, session_id, num_props, prop_id, buffer_type, width, height */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_FS_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_PARAM_FRAME_SIZE);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, width);
+    put_le32(out + 28, height);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_FS_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_uncompressed_fmt(uint8_t *out, size_t cap, uint32_t session_id,
+                                            uint32_t buffer_type, uint32_t color_fmt,
+                                            size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES);
+    /* hfi_session_set_property_pkt: size, type, session_id, num_props, prop_id, buffer_type, color_format */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_UNCOMPRESSED_FMT_SELECT);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, color_fmt);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_multistream(uint8_t *out, size_t cap, uint32_t session_id,
+                                       uint32_t buffer_type, uint32_t enable,
+                                       size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_MS_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_MS_PKT_BYTES);
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_MS_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_PARAM_VDEC_MULTI_STREAM);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, enable);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_MS_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_buf_count(uint8_t *out, size_t cap, uint32_t session_id,
+                                     uint32_t buffer_type, uint32_t count_actual,
+                                     size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES);
+    /* 4XX/6XX hfi_buffer_count_actual_4xx: type, count_actual, count_min_host */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_PARAM_BUFFER_COUNT_ACTUAL);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, count_actual);
+    put_le32(out + 28, count_actual);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_buf_size(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t buffer_type, uint32_t buf_size,
+                                    size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES);
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_PARAM_BUFFER_SIZE_ACTUAL);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, buf_size);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_session_get_prop(uint8_t *out, size_t cap, uint32_t session_id,
+                                        uint32_t prop_id, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES);
+    put_le32(out + 0,  ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_GET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, prop_id);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_buffer(uint8_t *out, size_t cap, uint32_t session_id,
+                                  uint32_t buffer_type, uint32_t buf_size,
+                                  uint32_t buf_iova, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES);
+    /* struct hfi_session_set_buffers_pkt with num_buffers = 1 */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_BUFFERS);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, buffer_type);
+    put_le32(out + 16, buf_size);
+    put_le32(out + 20, 0u);       /* extradata_size */
+    put_le32(out + 24, buf_size); /* min_buffer_size */
+    put_le32(out + 28, 1u);       /* num_buffers */
+    put_le32(out + 32, buf_iova);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES;
+    }
+    return 0;
+}
+
+int enuma_venus_encode_set_plane_constraints(uint8_t *out, size_t cap, uint32_t session_id,
+                                             uint32_t buffer_type, size_t *out_len)
+{
+    if (!out || cap < ENUMA_HFI_SESSION_SET_PC_PKT_BYTES) {
+        return -1;
+    }
+    memset(out, 0, ENUMA_HFI_SESSION_SET_PC_PKT_BYTES);
+    /* struct hfi_uncompressed_plane_actual_constraints_info (V6 NV12 linear OPB) */
+    put_le32(out + 0,  ENUMA_HFI_SESSION_SET_PC_PKT_BYTES);
+    put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_SET_PROPERTY);
+    put_le32(out + 8,  session_id);
+    put_le32(out + 12, 1u);
+    put_le32(out + 16, ENUMA_HFI_PROP_PARAM_PLANE_CONSTRAINTS);
+    put_le32(out + 20, buffer_type);
+    put_le32(out + 24, 2u);    /* num_planes */
+    /* plane[0]: Y */
+    put_le32(out + 28, 128u);  /* stride_multiples */
+    put_le32(out + 32, 8192u); /* max_stride */
+    put_le32(out + 36, 32u);   /* min_plane_buffer_height_multiple */
+    put_le32(out + 40, 256u);  /* buffer_alignment */
+    /* plane[1]: UV */
+    put_le32(out + 44, 128u);
+    put_le32(out + 48, 8192u);
+    put_le32(out + 52, 16u);
+    put_le32(out + 56, 256u);
+    if (out_len) {
+        *out_len = ENUMA_HFI_SESSION_SET_PC_PKT_BYTES;
+    }
+    return 0;
+}
+
 int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
                            uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
                            uint32_t input_tag, uint32_t flags, size_t *out_len)
@@ -182,9 +400,9 @@ int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
     return 0;
 }
 
-int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
-                           uint32_t buf_iova, uint32_t alloc_len, uint32_t output_tag,
-                           size_t *out_len)
+int enuma_venus_encode_ftb_stream(uint8_t *out, size_t cap, uint32_t session_id,
+                                  uint32_t stream_id, uint32_t buf_iova, uint32_t alloc_len,
+                                  uint32_t output_tag, size_t *out_len)
 {
     if (!out || cap < ENUMA_HFI_SESSION_FTB_PKT_BYTES) {
         return -1;
@@ -194,16 +412,24 @@ int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
     put_le32(out + 0,  ENUMA_HFI_SESSION_FTB_PKT_BYTES);
     put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_FILL_BUFFER);
     put_le32(out + 8,  session_id);
-    put_le32(out + 12, ENUMA_HFI_BUFFER_OUTPUT); /* stream_id */
-    put_le32(out + 16, 0u);                      /* offset */
+    put_le32(out + 12, stream_id); /* 0 = OUTPUT (DPB), 1 = OUTPUT2 (OPB) */
+    put_le32(out + 16, 0u);        /* offset */
     put_le32(out + 20, alloc_len);
-    put_le32(out + 24, 0u);                      /* filled_len */
+    put_le32(out + 24, 0u);        /* filled_len */
     put_le32(out + 28, output_tag);
-    put_le32(out + 32, buf_iova);                /* packet_buffer */
+    put_le32(out + 32, buf_iova);  /* packet_buffer */
     if (out_len) {
         *out_len = ENUMA_HFI_SESSION_FTB_PKT_BYTES;
     }
     return 0;
+}
+
+int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t output_tag,
+                           size_t *out_len)
+{
+    return enuma_venus_encode_ftb_stream(out, cap, session_id, 0u, buf_iova, alloc_len,
+                                         output_tag, out_len);
 }
 
 uint32_t enuma_venus_crc32(const uint8_t *data, size_t len)

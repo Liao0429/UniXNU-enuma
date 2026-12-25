@@ -97,16 +97,20 @@ extern "C" {
 /* HFI Gen1/V6 packet types (verified against upstream Linux hfi_cmds.h / hfi_msgs.h) */
 #define ENUMA_HFI_CMD_SYS_INIT                 0x00010001u
 #define ENUMA_HFI_CMD_SYS_PC_PREP              0x00010002u
-#define ENUMA_HFI_CMD_SYS_GET_PROPERTY         0x00010005u
+#define ENUMA_HFI_CMD_SYS_SET_PROPERTY         0x00010005u
+#define ENUMA_HFI_CMD_SYS_GET_PROPERTY         0x00010006u
 #define ENUMA_HFI_CMD_SYS_SESSION_INIT         0x00010007u
 #define ENUMA_HFI_CMD_SYS_SESSION_END          0x00010008u
 #define ENUMA_HFI_CMD_SESSION_SET_PROPERTY     0x00011001u
+#define ENUMA_HFI_CMD_SESSION_SET_BUFFERS      0x00011002u
 #define ENUMA_HFI_CMD_SESSION_LOAD_RESOURCES   0x00211001u
 #define ENUMA_HFI_CMD_SESSION_START            0x00211002u
 #define ENUMA_HFI_CMD_SESSION_STOP             0x00211003u
 #define ENUMA_HFI_CMD_SESSION_EMPTY_BUFFER     0x00211004u
 #define ENUMA_HFI_CMD_SESSION_FILL_BUFFER      0x00211005u
+#define ENUMA_HFI_CMD_SESSION_GET_PROPERTY     0x00211009u
 #define ENUMA_HFI_CMD_SESSION_RELEASE_RES      0x0021100Cu
+#define ENUMA_HFI_CMD_SESSION_CONTINUE         0x0021100Du
 
 #define ENUMA_HFI_MSG_SYS_INIT_DONE            0x00020001u
 #define ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE    0x00020006u
@@ -118,24 +122,52 @@ extern "C" {
 #define ENUMA_HFI_MSG_SESSION_STOP_DONE        0x00221003u
 #define ENUMA_HFI_MSG_SESSION_EBD              0x00221007u
 #define ENUMA_HFI_MSG_SESSION_FBD              0x00221008u
+#define ENUMA_HFI_MSG_SESSION_PROPERTY_INFO    0x00221009u
 #define ENUMA_HFI_MSG_SESSION_REL_RES_DONE     0x0022100Au
 
 /* Session domain & codec IDs (Linux hfi_helper.h) */
-#define ENUMA_HFI_SESSION_TYPE_DEC             0x00000002u
-#define ENUMA_HFI_VIDEO_CODEC_H264             0x00000002u
-#define ENUMA_HFI_VIDEO_CODEC_HEVC             0x00000010u
-#define ENUMA_HFI_COLOR_FORMAT_NV12            0x00000002u
-#define ENUMA_HFI_PROP_UNCOMPRESSED_FMT_SELECT 0x00001003u
-#define ENUMA_HFI_BUFFER_OUTPUT                0x00000002u
+#define ENUMA_HFI_SESSION_TYPE_DEC                  0x00000002u
+#define ENUMA_HFI_VIDEO_CODEC_H264                  0x00000002u
+#define ENUMA_HFI_VIDEO_CODEC_HEVC                  0x00002000u
+#define ENUMA_HFI_COLOR_FORMAT_NV12                 0x00000002u
+#define ENUMA_HFI_COLOR_FORMAT_NV12_UBWC            0x00008002u
+#define ENUMA_HFI_PROP_PARAM_FRAME_SIZE             0x00001001u
+#define ENUMA_HFI_PROP_UNCOMPRESSED_FMT_SELECT      0x00001003u
+#define ENUMA_HFI_PROP_PARAM_WORK_MODE              0x00001015u
+#define ENUMA_HFI_PROP_PARAM_WORK_ROUTE             0x00001017u
+#define ENUMA_HFI_PROP_PARAM_BUFFER_COUNT_ACTUAL    0x00201001u
+#define ENUMA_HFI_PROP_PARAM_PLANE_CONSTRAINTS     0x00201002u
+#define ENUMA_HFI_PROP_PARAM_BUFFER_SIZE_ACTUAL     0x0020100Cu
+#define ENUMA_HFI_PROP_CONFIG_BUFFER_REQUIREMENTS   0x00202001u
+#define ENUMA_HFI_PROP_PARAM_VDEC_MULTI_STREAM      0x01003001u
+#define ENUMA_HFI_BUFFER_INPUT                      0x00000001u
+#define ENUMA_HFI_BUFFER_OUTPUT                     0x00000002u
+#define ENUMA_HFI_BUFFER_OUTPUT2                    0x00000003u
+#define ENUMA_HFI_BUFFER_INTERNAL_PERSIST           0x00000004u
+#define ENUMA_HFI_BUFFER_INTERNAL_PERSIST_1         0x00000005u
+#define ENUMA_HFI_BUFFER_INTERNAL_SCRATCH           0x00000006u
+#define ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_1         0x00000007u
+#define ENUMA_HFI_BUFFER_INTERNAL_SCRATCH_2         0x00000008u
 
-/* HFI system property IDs */
-#define ENUMA_HFI_PROP_SYS_IMAGE_VERSION       0x00000007u
+/* HFI system property IDs (verified from Linux hfi_helper.h) */
+#define ENUMA_HFI_PROP_SYS_CODEC_POWER_PLANE_CTRL 0x00000005u
+#define ENUMA_HFI_PROP_SYS_IMAGE_VERSION          0x00000006u
 
 #define ENUMA_HFI_SYS_INIT_PKT_BYTES           12u
 #define ENUMA_HFI_SYS_GET_PROP_PKT_BYTES       16u
+#define ENUMA_HFI_SYS_SET_PWR_PKT_BYTES        20u
 #define ENUMA_HFI_SESSION_INIT_PKT_BYTES       20u
 #define ENUMA_HFI_SESSION_CMD_PKT_BYTES        12u
-#define ENUMA_HFI_SESSION_ETB_PKT_BYTES        52u
+#define ENUMA_HFI_SESSION_GET_PROP_PKT_BYTES   20u
+#define ENUMA_HFI_SESSION_SET_U32_PKT_BYTES    24u
+#define ENUMA_HFI_SESSION_SET_FS_PKT_BYTES     32u
+#define ENUMA_HFI_SESSION_SET_FMT_PKT_BYTES    28u
+#define ENUMA_HFI_SESSION_SET_MS_PKT_BYTES     28u
+#define ENUMA_HFI_SESSION_SET_BCNT_PKT_BYTES   32u
+#define ENUMA_HFI_SESSION_SET_BSZ_PKT_BYTES    28u
+#define ENUMA_HFI_SESSION_SET_BUF_PKT_BYTES    36u
+#define ENUMA_HFI_SESSION_SET_PC_PKT_BYTES     60u
+#define ENUMA_HFI_SESSION_ETB_PKT_BYTES        60u
 #define ENUMA_HFI_SESSION_FTB_PKT_BYTES        44u
 #define ENUMA_HFI_ARCH_TYPE_V5                 0u
 #define ENUMA_HFI_ARCH_TYPE_OX                 1u
@@ -214,6 +246,7 @@ struct enuma_venus_ctx {
 void enuma_venus_init_ctx(struct enuma_venus_ctx *ctx);
 int enuma_venus_encode_sys_init(uint8_t *out, size_t cap, uint32_t arch_type, size_t *out_len);
 int enuma_venus_encode_sys_get_property(uint8_t *out, size_t cap, uint32_t prop_id, size_t *out_len);
+int enuma_venus_encode_sys_power_control(uint8_t *out, size_t cap, uint32_t enable, size_t *out_len);
 int enuma_venus_parse_sys_init_done(const uint8_t *buf, size_t len, uint32_t *out_err_type);
 int enuma_venus_parse_sys_image_version(const uint8_t *buf, size_t len, char *out_ver, size_t cap);
 int enuma_venus_validate_fw_bounds(size_t fw_size, size_t region_size);
@@ -223,9 +256,36 @@ int enuma_venus_encode_session_init(uint8_t *out, size_t cap, uint32_t session_i
                                     uint32_t domain, uint32_t codec, size_t *out_len);
 int enuma_venus_encode_session_cmd(uint8_t *out, size_t cap, uint32_t cmd_type,
                                    uint32_t session_id, size_t *out_len);
+int enuma_venus_encode_set_u32_prop(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t prop_id, uint32_t val, size_t *out_len);
+int enuma_venus_encode_set_frame_size(uint8_t *out, size_t cap, uint32_t session_id,
+                                      uint32_t buffer_type, uint32_t width, uint32_t height,
+                                      size_t *out_len);
+int enuma_venus_encode_set_uncompressed_fmt(uint8_t *out, size_t cap, uint32_t session_id,
+                                            uint32_t buffer_type, uint32_t color_fmt,
+                                            size_t *out_len);
+int enuma_venus_encode_set_multistream(uint8_t *out, size_t cap, uint32_t session_id,
+                                       uint32_t buffer_type, uint32_t enable,
+                                       size_t *out_len);
+int enuma_venus_encode_set_buf_count(uint8_t *out, size_t cap, uint32_t session_id,
+                                     uint32_t buffer_type, uint32_t count_actual,
+                                     size_t *out_len);
+int enuma_venus_encode_set_buf_size(uint8_t *out, size_t cap, uint32_t session_id,
+                                    uint32_t buffer_type, uint32_t buf_size,
+                                    size_t *out_len);
+int enuma_venus_encode_session_get_prop(uint8_t *out, size_t cap, uint32_t session_id,
+                                        uint32_t prop_id, size_t *out_len);
+int enuma_venus_encode_set_buffer(uint8_t *out, size_t cap, uint32_t session_id,
+                                  uint32_t buffer_type, uint32_t buf_size,
+                                  uint32_t buf_iova, size_t *out_len);
+int enuma_venus_encode_set_plane_constraints(uint8_t *out, size_t cap, uint32_t session_id,
+                                             uint32_t buffer_type, size_t *out_len);
 int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
                            uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
                            uint32_t input_tag, uint32_t flags, size_t *out_len);
+int enuma_venus_encode_ftb_stream(uint8_t *out, size_t cap, uint32_t session_id,
+                                  uint32_t stream_id, uint32_t buf_iova, uint32_t alloc_len,
+                                  uint32_t output_tag, size_t *out_len);
 int enuma_venus_encode_ftb(uint8_t *out, size_t cap, uint32_t session_id,
                            uint32_t buf_iova, uint32_t alloc_len, uint32_t output_tag,
                            size_t *out_len);
