@@ -187,12 +187,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
+          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
+          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
           "kind": "source"
         },
         {
@@ -2567,12 +2567,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
+          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
+          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
           "kind": "source"
         },
         {
@@ -2666,12 +2666,12 @@
         },
         {
           "path": "package/BootWatchdogPolicy.c",
-          "sha256": "ac0c286e8b244f9185eee9c7602c925f8bf58d1432bc302c268a2b2e8bf6a93a",
+          "sha256": "0e50ea91199a7d42315eeee040582b027bc8b634e63841eff3c2a16f874306c8",
           "kind": "source"
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "49499a425d70f63483363d3ae16ce46af5bfa359f4d9800e8fd4845377be2b5b",
+          "sha256": "a9ebb409f71dd6ec3b7bb745940b025ede4f9147a166cfc0a789cd5ea0da2577",
           "kind": "source"
         }
       ],
@@ -2946,12 +2946,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
+          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
+          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
           "kind": "source"
         },
         {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "f99fc425d1b78e26b5a13d6b1b69573c4e0d6d72bd27e9b6d322dead0ff9112c"
+          "sha256": "35dfb5e7552a6cf4805b3b67c845d09b5aba7acbde470e6c752372a67712072b"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4414,7 +4414,7 @@
         {
           "path": "profiles/enuma/binding_gpu.py",
           "kind": "source",
-          "sha256": "476abef5e9cedd4be8940439c1bfdbbf453adc7aff9b2813990504fae7266451"
+          "sha256": "86d5328961775d7f12e304756d82a151ce04cdc54138e85752ab9e6ea65add6d"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4801,7 +4801,7 @@
         },
         {
           "path": "package/wifi/EnumaWifiDriver.cpp",
-          "sha256": "e163ec759851c0269cb77aec0e4ecdf4da094dd7fd54e6e919ac31d372048272",
+          "sha256": "a83afd36a1d7cf8422bd5b4a53e35b17c38023480c830ba348ca3c5e92d93489",
           "kind": "source"
         },
         {
@@ -4959,7 +4959,7 @@
         {
           "path": "/mnt/d/Code/PortingiOS/enuma/.bk-cache/ath11k-out/libEnumaAth11kWifi.a",
           "kind": "external",
-          "sha256": "edd78b8b6290e5b7ebc1a4fa756b6672b0e34e1a79a848fbcbceb6850186217a"
+          "sha256": "1393253c0aac922250027de8d56424398c4fbd069e02e59a7dd939ceb407f0ed"
         },
         {
           "path": "package/bluetooth/EnumaBtBoard.h",

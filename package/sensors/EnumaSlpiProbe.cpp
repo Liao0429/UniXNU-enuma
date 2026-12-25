@@ -1966,6 +1966,13 @@ int verifyOrConfigureSidBypassLocked(uint16_t sid, uint64_t dmaPa, uint64_t dmaB
                     if ((sctlr & 1u) == 0u) {
                         return 0; /* M=0 bypass CB already mapped: preserve read-only */
                     }
+                    if (cb == 8u) {
+                        const uint32_t ttbr0Lo = winRd32(g.smmuW, cbOff + 0x20u);
+                        const uint32_t ttbr0Hi = winRd32(g.smmuW, cbOff + 0x24u);
+                        if ((ttbr0Lo | (ttbr0Hi & 0xFFFFu)) != 0u) {
+                            return 0; /* Venus CB8 Stage-1 identity-maps 0x80000000..0xFFFFFFFF */
+                        }
+                    }
                 }
             }
             IOLog("[enuma slpi] SMMU SID 0x%x conflicting mapping slot=%u s2cr=0x%x\n",
@@ -2517,7 +2524,7 @@ void slpiBackgroundLoop(void *, wait_result_t) {
         serviceSmp2p();
         serviceGlink();
         pumpHidDeliver();
-        IOSleep(4u);
+        IOSleep((g.stage < kStStreaming) ? 1u : 4u);
     }
 }
 
@@ -2536,18 +2543,25 @@ int frpcInvokeSync(int32_t clientId, uint32_t handle, uint32_t sc,
     __atomic_store_n(&gFrpcRspFlag, 0u, __ATOMIC_RELEASE);
 
     const uint32_t t0 = nowMs();
+    unsigned txSpin = 0u;
     rc = kGlAgain;
     while (nowMs() - t0 < 2000u) {
         if (g.glinkLock) IOLockLock(g.glinkLock);
         rc = glSend(&g.glink, g.frpcCh, &msg, sizeof(msg));
         if (g.glinkLock) IOLockUnlock(g.glinkLock);
         if (rc != kGlAgain) break;
-        IOSleep(2u);
+        if (g.stage < kStStreaming && (++txSpin % 20u) != 0u) {
+            serviceGlink();
+            IODelay(50u);
+        } else {
+            IOSleep(1u);
+        }
     }
     if (rc != kGlOk) return rc;
     __atomic_fetch_add(&g.glinkTx, 1u, __ATOMIC_RELAXED);
 
     const uint32_t tWait = nowMs();
+    unsigned rxSpin = 0u;
     while (timeoutMs == 0u || (nowMs() - tWait < timeoutMs)) {
         if (!g.frpcOpen || !g.glinkRunning) return -19;
         if (__atomic_load_n(&gFrpcRspFlag, __ATOMIC_ACQUIRE)) {
@@ -2561,7 +2575,12 @@ int frpcInvokeSync(int32_t clientId, uint32_t handle, uint32_t sc,
             }
             /* Stale mismatched ctx discarded; keep waiting */
         }
-        IOSleep(2u);
+        if (g.stage < kStStreaming && (++rxSpin % 20u) != 0u) {
+            serviceGlink();
+            IODelay(50u);
+        } else {
+            IOSleep(1u);
+        }
     }
     return -110;
 }
@@ -2619,7 +2638,12 @@ void slpiListenerThread(void *, wait_result_t) {
             IOLog("[enuma slpi] FastRPC INIT_ATTACH(PD=2) attempt=%u rc=%d dsp=0x%x\n",
                   attempt + 1u, rc, static_cast<unsigned>(dspRet));
         }
-        IOSleep(5u);
+        if (attempt < 50u) {
+            serviceGlink();
+            IODelay(100u);
+        } else {
+            IOSleep(2u);
+        }
     }
     if (rc != 0 || dspRet != 0) {
         if (g.smmuW.va) {
@@ -2863,6 +2887,12 @@ int bootSlpiLocked() {
 
     (void)ensurePersistMounted();
 
+    int smmuRc = setupSlpiSmmuAndDma();
+    if (smmuRc != 0) {
+        g.lastErr = smmuRc;
+        return smmuRc;
+    }
+
     int rc = loadSensorsPackFromVfs();
     if (rc != 0) {
         g.lastErr = rc;
@@ -3063,16 +3093,22 @@ int bootSlpiLocked() {
         }
     }
 
-    unmapWindow(pilW);
-    IOFreeData(mbnBuf, mbnLen);
-    mbnBuf = nullptr;
-    metaBuf->complete(kIODirectionOut);
-    metaBuf->release();
-
     if (smcErr != 0) {
+        unmapWindow(pilW);
+        IOFreeData(mbnBuf, mbnLen);
+        metaBuf->complete(kIODirectionOut);
+        metaBuf->release();
         g.lastErr = smcErr;
         return smcErr;
     }
+
+    auto cleanupBootBufs = [&]() {
+        unmapWindow(pilW);
+        IOFreeData(mbnBuf, mbnLen);
+        mbnBuf = nullptr;
+        metaBuf->complete(kIODirectionOut);
+        metaBuf->release();
+    };
 
     /* Wait up to 5 s for SMP2P 481 slave-kernel READY */
     const uint32_t tStart = nowMs();
@@ -3086,10 +3122,11 @@ int bootSlpiLocked() {
         if (g.slpiReady && (g.smp2pLastBits & SM8250_SMP2P_BIT_HANDOVER)) {
             break;
         }
-        IOSleep(10u);
+        IOSleep(1u);
     }
     if (!g.slpiReady) {
         readSlpiCrashReason();
+        cleanupBootBufs();
         g.lastErr = -110;
         g.stage = -kStSlpiUp;
         IOLog("[enuma slpi] SMP2P 481 READY timeout (bits=0x%x)\n", g.smp2pLastBits);
@@ -3105,6 +3142,7 @@ int bootSlpiLocked() {
         descSize < 16u ||
         sm8250_smem_find_item(partBase, g.smemPartSize, ENUMA_SLPI_SMEM_ITEM_GLINK_TX, &txOff, &txSize) != LPASS_OK ||
         txSize < 256u) {
+        cleanupBootBufs();
         g.lastErr = -2;
         g.stage = -kStGlinkUp;
         return -2;
@@ -3120,7 +3158,7 @@ int bootSlpiLocked() {
             rxFifoSz = rxSize;
             break;
         }
-        IOSleep(10u);
+        IOSleep(1u);
     }
 
     if (g.glinkLock) IOLockLock(g.glinkLock);
@@ -3140,6 +3178,7 @@ int bootSlpiLocked() {
     if (g.glinkLock) IOLockUnlock(g.glinkLock);
 
     if (!g.ipcrtrCh || !g.frpcCh) {
+        cleanupBootBufs();
         g.lastErr = -12;
         g.stage = -kStGlinkUp;
         return -12;
@@ -3166,13 +3205,15 @@ int bootSlpiLocked() {
 
     const uint32_t tOpen = nowMs();
     while (nowMs() - tOpen < 4000u && !g.ipcrtrOpen) {
-        IOSleep(2u);
+        IOSleep(1u);
     }
     if (!g.ipcrtrOpen) {
+        cleanupBootBufs();
         g.lastErr = -110;
         g.stage = -kStQrtrOpen;
         return -110;
     }
+    cleanupBootBufs();
 
     uint8_t hbuf[64];
     uint32_t localNode = ENUMA_QRTR_NODE_LOCAL;
@@ -3286,6 +3327,31 @@ void ensureLocks() {
     (void)getSinkLock();
 }
 
+int coldRestartSlpiLocked() {
+    g.glinkRunning = false;
+    IOSleep(20u);
+    {
+        AppsSmmuLock smmuGuard;
+        struct sm8250_pas_ops pas = {nullptr, sm8250_tz_smc_default, pasDelayUs};
+        int64_t r0 = 0;
+        uint64_t r1 = 0;
+        (void)sm8250_pas_call_ex(&pas, TZ_PIL_SHUTDOWN_ID, TZ_PIL_SHUTDOWN_ARGINFO,
+                                 ENUMA_SLPI_PAS_ID, 0ULL, 0ULL, &r0, &r1);
+    }
+    g.stage = 0;
+    g.lastErr = 0;
+    g.slpiReady = false;
+    g.ipcrtrOpen = false;
+    g.frpcOpen = false;
+    g.ipcrtrCh = nullptr;
+    g.frpcCh = nullptr;
+    g.pollThreadStarted = false;
+    g.frpcThreadStarted = false;
+    __atomic_store_n(&g.frpcReqs, 0u, __ATOMIC_RELEASE);
+    IOSleep(200u);
+    return runAutoBringupLocked();
+}
+
 void sensorBootThread(void *, wait_result_t) {
     /* Wait for ADSP online (enuma_audio_diag[0] >= 5), bounded at 35s, then stagger past first flip. */
     if (&enuma_audio_diag) {
@@ -3304,6 +3370,13 @@ void sensorBootThread(void *, wait_result_t) {
     if (!g.opLock) return;
     IOLockLock(g.opLock);
     int rc = runAutoBringupLocked();
+    if (rc == -2 && __atomic_load_n(&g.frpcReqs, __ATOMIC_ACQUIRE) < 20u) {
+        for (unsigned cr = 0u; cr < 2u && rc == -2; ++cr) {
+            IOLog("[enuma slpi] SNS_REG_INIT missed window (frpc=%u), cold restarting SLPI (%u/2)\n",
+                  __atomic_load_n(&g.frpcReqs, __ATOMIC_ACQUIRE), cr + 1u);
+            rc = coldRestartSlpiLocked();
+        }
+    }
     if (rc == -2) {
         for (unsigned retry = 0u; retry < 4u && rc == -2; ++retry) {
             IOLockUnlock(g.opLock);

@@ -24,7 +24,7 @@
 	baseband {
 		compatible = "qcom,sdx55";
 		unixnu,adt-name = "baseband";
-		status = "okay";
+		status = "disabled";
 	};
 
 	/*

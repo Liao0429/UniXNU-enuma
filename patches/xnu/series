@@ -11,3 +11,4 @@ arm64-pmap-remove-batch.patch
 arm64-hotpath-cache-idle.patch
 enuma-edge-prime-cpu.patch
 arm64-ui-critical-tg-ageout.patch
+enuma-sandbox-anisette-ro.patch

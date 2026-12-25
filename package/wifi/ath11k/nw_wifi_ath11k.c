@@ -56,7 +56,16 @@ void nw_wifi_tx_reasons(char *b, int n) {
   if (n > 0) b[0] = 0;
 }
 
+static volatile int g_chip_temp_c = -999;
+void nw_wifi_report_chip_temp(int temp_c) {
+  __atomic_store_n(&g_chip_temp_c, temp_c, __ATOMIC_RELEASE);
+}
+int nw_wifi_chip_temp_get(void) {
+  return __atomic_load_n(&g_chip_temp_c, __ATOMIC_ACQUIRE);
+}
+
 void nw_wifi_link_state(char *text, int size) {
+  static unsigned temp_tick;
   struct nw_wifi_status state;
   nw_wifi_status_get(&state);
   if (size > 0) text[0] = 0;
@@ -67,6 +76,10 @@ void nw_wifi_link_state(char *text, int size) {
     struct ath11k_sta *arsta = ath11k_sta_to_arsta(sta);
     if (arsta && arsta->arvif && arsta->arvif->ar) {
       struct ath11k *ar = arsta->arvif->ar;
+      if (!temp_tick) {
+        temp_tick = 1u;
+        (void)ath11k_wmi_send_pdev_temperature_cmd(ar);
+      }
       if (arsta->txrate.legacy || arsta->txrate.nss) {
         u32 rate = cfg80211_calculate_bitrate(&arsta->txrate);
         if (rate) nw_mainline_rate_update(state.bssid, rate);

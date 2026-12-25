@@ -26,7 +26,7 @@ KEEP_SYMBOLS = {
     '_nw_wifi_where', '_nw_wifi_power', '_nw_wifi_tx_packet', '_nw_wifi_tx_packet_ex', '_nw_wifi_link_state',
     '_nw_wifi_tx_reasons', '_nw_wifi_buffer_stats_get', '_nw_wifi_buffer_pool_configure',
     '_nw_wifi_buffer_pool_trim', '_nw_wifi_irq_mode', '_nw_wifi_irq_pending',
-    '_nw_wifi_wait_ms', '_nw_wifi_poll', '_nw_wifi_set_platform',
+    '_nw_wifi_wait_ms', '_nw_wifi_poll', '_nw_wifi_set_platform', '_nw_wifi_chip_temp_get',
     '_nw_wifi_control_transport_set', '_nw_wifi_control_attach', '_nw_wifi_control_detach',
     '_nw_wifi_control_receive', '_nw_wifi_control_writable', '_nw_wifi_control_stats_get',
 }
@@ -185,6 +185,14 @@ def prepare_ath11k_tree(work: Path) -> None:
         ns = ns.replace(alloc_anchor, '    b = enuma_wifi_dma_alloc_stream(size, &bus);')
         net_c.write_text(ns, encoding='utf-8')
 
+    # Align NAPI weight with hardware RX batch threshold (128) and kRxBatchLimit (128)
+    lx_ath_h = work / 'shim/include/lx_ath.h'
+    ah_txt = lx_ath_h.read_text(encoding='utf-8')
+    old_napi = '#define netif_napi_add(d, n, p) lx_napi_add(d, n, p, 64)'
+    new_napi = '#define netif_napi_add(d, n, p) lx_napi_add(d, n, p, 128)'
+    if old_napi in ah_txt:
+        lx_ath_h.write_text(ah_txt.replace(old_napi, new_napi, 1), encoding='utf-8')
+
     # Prepare chip-agnostic generated trees + MHI + ath11k-src
     subprocess.run(['bash', 'tools/pin-headers.sh'], cwd=work, check=True)
     mhi_src = work / 'deps/linux/drivers/bus/mhi/host'
@@ -222,12 +230,43 @@ def prepare_ath11k_tree(work: Path) -> None:
     ):
         subprocess.run(cmd, cwd=work, check=True)
 
+    # Disable 100ms dynamic PS in cfg80211 to prevent throughput dips between XHR requests
+    cfg_core_c = work / 'out/cfg80211/core.c'
+    cfg_txt = cfg_core_c.read_text(encoding='utf-8')
+    if cfg_core_c.is_symlink():
+        cfg_core_c.unlink()
+    old_ps = '\trdev->wiphy.flags |= WIPHY_FLAG_PS_ON_BY_DEFAULT;\n'
+    if old_ps in cfg_txt:
+        cfg_core_c.write_text(cfg_txt.replace(old_ps, '\t/* enuma: disabled WIPHY_FLAG_PS_ON_BY_DEFAULT for gigabit throughput */\n', 1), encoding='utf-8')
+
     ath_out = work / 'out/ath11k-src'
     if ath_out.exists():
         shutil.rmtree(ath_out)
     ath_out.mkdir(parents=True)
     for f in (*linux_ath11k.glob('*.c'), *linux_ath11k.glob('*.h')):
         (ath_out / f.name).symlink_to(f)
+
+    # Raise QCA6390_HW_2_0 tx_ring_size 512 -> 2048 (DP_TCL_DATA_RING_SIZE_WCN6750)
+    (ath_out / 'core.c').unlink()
+    core_txt = (linux_ath11k / 'core.c').read_text(encoding='utf-8')
+    qca_ring_old = (
+        '\t\t.sram_dump = {\n'
+        '\t\t\t.start = 0x01400000,\n'
+        '\t\t\t.end = 0x0171ffff,\n'
+        '\t\t},\n'
+        '\n'
+        '\t\t.tcl_ring_retry = true,\n'
+        '\t\t.tx_ring_size = DP_TCL_DATA_RING_SIZE,\n'
+        '\t\t.smp2p_wow_exit = false,\n'
+        '\t\t.support_fw_mac_sequence = true,\n'
+        '\t\t.support_dual_stations = true,'
+    )
+    qca_ring_new = qca_ring_old.replace('DP_TCL_DATA_RING_SIZE,', 'DP_TCL_DATA_RING_SIZE_WCN6750,', 1)
+    if core_txt.count(qca_ring_old) == 1:
+        core_txt = core_txt.replace(qca_ring_old, qca_ring_new, 1)
+    else:
+        raise SystemExit(f'ath11k core.c QCA6390 tx_ring_size anchor count={core_txt.count(qca_ring_old)}')
+    (ath_out / 'core.c').write_text(core_txt, encoding='utf-8')
 
     traces = sorted(set(re.findall(r'trace_ath11k_[a-z_0-9]+', '\n'.join(
         p.read_text(encoding='utf-8', errors='ignore') for p in (*linux_ath11k.glob('*.c'), *linux_ath11k.glob('*.h'))
@@ -321,6 +360,28 @@ def prepare_ath11k_tree(work: Path) -> None:
         1,
     )
     (ath_out / 'mac.c').write_text(mac_txt, encoding='utf-8')
+
+    # Hook ath11k_thermal_event_temperature so WMI_PDEV_TEMPERATURE_EVENTID reports QCA6390 die temp.
+    (ath_out / 'thermal.h').unlink()
+    th_txt = (linux_ath11k / 'thermal.h').read_text(encoding='utf-8')
+    old_th = (
+        'static inline void ath11k_thermal_event_temperature(struct ath11k *ar,\n'
+        '\t\t\t\t\t\t    int temperature)\n'
+        '{\n'
+        '}'
+    )
+    new_th = (
+        'extern void nw_wifi_report_chip_temp(int temp_c);\n'
+        'static inline void ath11k_thermal_event_temperature(struct ath11k *ar,\n'
+        '\t\t\t\t\t\t    int temperature)\n'
+        '{\n'
+        '\t(void)ar;\n'
+        '\tnw_wifi_report_chip_temp(temperature);\n'
+        '}'
+    )
+    if old_th in th_txt:
+        th_txt = th_txt.replace(old_th, new_th, 1)
+    (ath_out / 'thermal.h').write_text(th_txt, encoding='utf-8')
 
 
 def build_archive(work: Path, out_archive: Path, target: str, jobs_count: int) -> None:

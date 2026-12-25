@@ -1,0 +1,26 @@
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -1661,6 +1661,22 @@
+ 	VFS_KERNEL_DEBUG_START1(52, vp);
+ 	MAC_CHECK(vnode_check_open, cred, vp, mac_vnode_label(vp), acc_mode);
+ 	VFS_KERNEL_DEBUG_END1(52, vp);
++	/*
++	 * enuma: allow read-only access to the local Anisette endpoint URL file
++	 * (/private/var/hakios_sapd/anisette_url.txt) for sandboxed store daemons
++	 * (itunesstored/akd) hosting libredwood_store.dylib. Strictly scoped to
++	 * FREAD on this single exact file; zero write or directory access granted.
++	 */
++	if (error == EPERM && (acc_mode & FREAD) != 0 &&
++	    (acc_mode & (FWRITE | O_APPEND | O_TRUNC | O_CREAT)) == 0 &&
++	    vp != NULL) {
++		char path[64];
++		int pathlen = (int)sizeof(path);
++		if (vn_getpath(vp, path, &pathlen) == 0 &&
++		    strcmp(path, "/private/var/hakios_sapd/anisette_url.txt") == 0) {
++			error = 0;
++		}
++	}
+ 	return error;
+ }
+ 

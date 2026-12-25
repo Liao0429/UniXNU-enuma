@@ -32,6 +32,8 @@ extern u_int32_t necp_drop_all_order __attribute__((weak_import));
 extern u_int32_t necp_drop_all_level __attribute__((weak_import));
 extern u_int32_t necp_drop_unentitled_order __attribute__((weak_import));
 extern u_int32_t necp_session_count __attribute__((weak_import));
+extern uint32_t tcp_recvspace __attribute__((weak_import));
+extern uint32_t tcp_sendspace __attribute__((weak_import));
 extern void rtalloc_scoped(void *, unsigned int) __attribute__((weak_import));
 extern void rtfree(void *) __attribute__((weak_import));
 struct proc;
@@ -345,17 +347,6 @@ bool en0_has_ipv4() {
     return ok;
 }
 
-bool has_fresh_bss(const uint8_t *ssid, uint32_t ssidLen) {
-    nw_bss_info b;
-    const int count = nw_wifi_bss_count();
-    for (int i = 0; i < count; ++i) {
-        if (nw_wifi_bss_get(i, &b) || sheng_wifi_held_stale(b.age_ms)) continue;
-        if (!ssid || !ssidLen) return true;
-        if (b.ssid_len == ssidLen && !memcmp(b.ssid, ssid, ssidLen)) return true;
-    }
-    return false;
-}
-
 void post_link_rssi(const nw_wifi_status &st) {
     const int rssi = effective_rssi(st);
     link_event ev{};
@@ -487,7 +478,7 @@ mbuf_t allocate_rx(size_t length) {
         if (!gRxSpare) gRxSpare = __atomic_exchange_n(&gRxSpareParked, static_cast<mbuf_t>(nullptr), __ATOMIC_ACQ_REL);
         if (!gRxSpare) {
             unsigned chunks = 1;
-            (void)mbuf_allocpacket_list(128, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
+            (void)mbuf_allocpacket_list(256, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare);
         }
         if (gRxSpare) {
             mbuf_t p = gRxSpare;
@@ -627,6 +618,34 @@ void apply_rx_csum(mbuf_t m, const uint8_t *frame, size_t held, size_t length, u
     }
 }
 
+static inline bool should_bpf_tap(ifnet_t ifp, const uint8_t *frame, size_t len) {
+    if (!ifp || (ifnet_flags(ifp) & IFF_PROMISC) != 0 || !frame || len < 14u || (frame[0] & 1u) != 0) {
+        return true;
+    }
+    const unsigned ethType = (static_cast<unsigned>(frame[12]) << 8) | frame[13];
+    if (ethType == 0x0806u || ethType == 0x888Eu) return true; /* ARP, EAPOL */
+    if (ethType == 0x0800u && len >= 34u && (frame[14] >> 4) == 4u) {
+        const unsigned ihl = static_cast<unsigned>(frame[14] & 0x0fu) * 4u;
+        if (frame[23] == 17u && ihl >= 20u && len >= 14u + ihl + 4u) {
+            const unsigned sp = (static_cast<unsigned>(frame[14 + ihl]) << 8) | frame[14 + ihl + 1];
+            const unsigned dp = (static_cast<unsigned>(frame[14 + ihl + 2]) << 8) | frame[14 + ihl + 3];
+            if ((sp == 67u || sp == 68u) && (dp == 67u || dp == 68u)) return true; /* DHCPv4 */
+        }
+        return false;
+    }
+    if (ethType == 0x86DDu && len >= 54u && (frame[14] >> 4) == 6u) {
+        const uint8_t nh = frame[20];
+        if (nh == 58u) return true; /* ICMPv6 / NDP */
+        if (nh == 17u && len >= 58u) {
+            const unsigned sp = (static_cast<unsigned>(frame[54]) << 8) | frame[55];
+            const unsigned dp = (static_cast<unsigned>(frame[56]) << 8) | frame[57];
+            if ((sp == 546u || sp == 547u) && (dp == 546u || dp == 547u)) return true; /* DHCPv6 */
+        }
+        return false;
+    }
+    return false;
+}
+
 void on_rx_packet_ex(void *context, size_t length, nw_packet_reader reader, uint32_t csum_flags) {
     if (!gIf || length < 14) return;
     enum : size_t { Align = 2 };
@@ -658,10 +677,11 @@ void on_rx_packet_ex(void *context, size_t length, nw_packet_reader reader, uint
     mbuf_pkthdr_setlen(m, length);
     mbuf_pkthdr_setrcvif(m, gIf);
     apply_rx_csum(m, frame, held, length, csum_flags);
+    const bool tapBpf = should_bpf_tap(gIf, frame, held);
     void *ethHdr = mbuf_data(m);
     mbuf_pkthdr_setheader(m, ethHdr);
     mbuf_adj(m, 14);
-    bpf_tap_in(gIf, DLT_EN10MB, m, ethHdr, 14);
+    if (tapBpf) bpf_tap_in(gIf, DLT_EN10MB, m, ethHdr, 14);
     mbuf_setnextpkt(m, nullptr);
     if (gRxTail) mbuf_setnextpkt(gRxTail, m);
     else gRxHead = m;
@@ -704,7 +724,11 @@ errno_t if_output(ifnet_t ifp, mbuf_t m) {
     errno_t error = EINVAL;
     ifnet_t target = ifp ? ifp : gIf;
     if (length >= 14 && length <= 2000) {
-        if (target) bpf_tap_out(target, DLT_EN10MB, m, nullptr, 0);
+        const size_t firstLen = mbuf_len(m);
+        const bool tapOut = !target || (firstLen < 58u && firstLen < length)
+            ? true
+            : should_bpf_tap(target, static_cast<const uint8_t *>(mbuf_data(m)), firstLen);
+        if (target && tapOut) bpf_tap_out(target, DLT_EN10MB, m, nullptr, 0);
         if (mbuf_len(m) >= length) note_frame(static_cast<const uint8_t *>(mbuf_data(m)), length, true);
         else note_packet(m, length, mbuf_read, true);
         uint32_t csumFlags = 0u;
@@ -919,8 +943,8 @@ int apple80211(bool set, apple80211req &rq) {
             }
             const uint8_t *wantSsid = (ssid && ssidLength && ssidLength <= 32) ? ssid : nullptr;
             const uint32_t wantSsidLen = wantSsid ? ssidLength : 0;
-            const bool fresh = has_fresh_bss(wantSsid, wantSsidLen);
-            if (scanType == kScanTypeCached && nw_wifi_bss_count() > 0) {
+            const bool heldAny = nw_wifi_bss_count() > 0;
+            if (scanType == kScanTypeCached && heldAny) {
                 *scan_cursor_for_self(continuous_ms()) = 0u;
                 return 0;
             }
@@ -930,7 +954,7 @@ int apple80211(bool set, apple80211req &rq) {
             const sheng_wifi_link link = st.state == NW_STA_UP ? ShengWifiLinkUp
                                          : st.state >= NW_STA_AUTH ? ShengWifiLinkJoining
                                          : ShengWifiLinkNone;
-            if (!sheng_wifi_scan_on_air(&gAir, link, now - gLinkUpMs, fresh, mhz, frequencies, now)) {
+            if (!sheng_wifi_scan_on_air(&gAir, link, now - gLinkUpMs, heldAny, mhz, frequencies, now)) {
                 if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
                 gScanning = 1;
                 *scan_cursor_for_self(now) = 0u;
@@ -939,31 +963,32 @@ int apple80211(bool set, apple80211req &rq) {
                 thread_call_enter_delayed(gCachedScan, at);
                 return 0;
             }
-            /* Defer non-directed background scans while data plane is actively transferring
-             * (prevents 55-154 ms off-channel latency spikes during throughput tests/streaming). */
-            {
-                static uint32_t sLastScanCheckRx = 0u;
-                const uint32_t curRx = __atomic_load_n(&gRxFrames, __ATOMIC_RELAXED);
-                const uint32_t rxDelta = curRx - sLastScanCheckRx;
-                sLastScanCheckRx = curRx;
-                const uint64_t lastIo = (&enuma_wifi_last_io_ns != nullptr)
-                    ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0u;
-                uint64_t nowNs = 0u;
-                absolutetime_to_nanoseconds(mach_absolute_time(), &nowNs);
-                const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 5000000000ULL : true);
-                if (link == ShengWifiLinkUp && fresh && ioRecent && rxDelta >= 16u) {
-                    if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
-                    gScanning = 1;
-                    *scan_cursor_for_self(now) = 0u;
-                    uint64_t at;
-                    clock_interval_to_deadline(2000, kMillisecondScale, &at);
-                    thread_call_enter_delayed(gCachedScan, at);
-                    return 0;
-                }
+            /* Defer background scans while data plane is actively transferring
+             * (prevents 1.5-3.5s off-channel stalls during throughput tests/streaming). */
+            static uint32_t sLastAirScanRx = 0u;
+            static uint32_t sLastAirScanTx = 0u;
+            const uint32_t curRx = __atomic_load_n(&gRxFrames, __ATOMIC_RELAXED);
+            const uint32_t curTx = gKindsOut.ip4 + gKindsOut.ip6;
+            const uint32_t pktsSinceAir = (curRx - sLastAirScanRx) + (curTx - sLastAirScanTx);
+            const uint64_t lastIo = (&enuma_wifi_last_io_ns != nullptr)
+                ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0u;
+            uint64_t nowNs = 0u;
+            absolutetime_to_nanoseconds(mach_absolute_time(), &nowNs);
+            const bool ioRecent = (lastIo != 0u) && (nowNs >= lastIo ? (nowNs - lastIo) < 5000000000ULL : true);
+            if (link == ShengWifiLinkUp && heldAny && (ioRecent || pktsSinceAir >= 16u)) {
+                if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
+                gScanning = 1;
+                *scan_cursor_for_self(now) = 0u;
+                uint64_t at;
+                clock_interval_to_deadline(2000, kMillisecondScale, &at);
+                thread_call_enter_delayed(gCachedScan, at);
+                return 0;
             }
             const bool merged = __atomic_load_n(&gScanning, __ATOMIC_ACQUIRE) != 0;
             gScanning = 1;
             scan_cursors_reset_all();
+            sLastAirScanRx = curRx;
+            sLastAirScanTx = curTx;
             const int result = nw_wifi_scan_frequencies(
                 wantSsid, wantSsidLen,
                 frequencies ? mhz : nullptr, frequencies);
@@ -1366,6 +1391,8 @@ extern "C" void enuma_wifi_net_start(const uint8_t mac[6]) {
     }
     e = ifnet_attach(ifp, nullptr);
     if (e) { logf(3, "wifi-net: attach failed %d", e); ifnet_release(ifp); return; }
+    if (&tcp_recvspace && tcp_recvspace < 556032u) tcp_recvspace = 556032u;
+    if (&tcp_sendspace && tcp_sendspace < 370688u) tcp_sendspace = 370688u;
     ifnet_set_lladdr(ifp, mac, 6);
     (void)bpf_attach(ifp, DLT_EN10MB, 14, nullptr, nullptr);
     gIf = ifp;

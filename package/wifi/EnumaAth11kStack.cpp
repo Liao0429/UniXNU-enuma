@@ -37,6 +37,9 @@ extern void thread_set_thread_name(thread_t thread, const char *name);
 extern int armcpu_spi_attach(uint32_t intid, bool edge, void (*fn)(void *), void *ctx,
                              void (*fn2)(void *), void *ctx2) __attribute__((weak_import));
 extern bool enuma_wcn_dma_arena(uint64_t *pa_out, uint64_t *size_out) __attribute__((weak_import));
+extern bool enuma_wcn_wifi_is_coherent(void) __attribute__((weak_import));
+extern uint32_t enuma_wcn_wifi_cb6_fsr(void) __attribute__((weak_import));
+extern int nw_wifi_chip_temp_get(void) __attribute__((weak_import));
 extern int enuma_wcn_wifi_prepare_for_ath11k(uint32_t *bar_addr_out, uint32_t *bar_size_out);
 
 extern const uint8_t g_qca6390_amss_fw[];
@@ -138,7 +141,8 @@ uint64_t pBootNs() {
     return ns;
 }
 uint64_t pNow() { return pNowNs() / 1000000ULL; }
-void pSleep(unsigned ms) { IOSleep(ms); }
+void msiWait(unsigned ms);
+void pSleep(unsigned ms) { if (gMsiAttached) msiWait(ms); else IOSleep(ms); }
 void pBusyDelayUs(unsigned us) { IODelay(us); }
 void pHalt() { for (;;) IOSleep(1000); }
 
@@ -266,6 +270,26 @@ bool arenaInit() {
     if (!pa || bytes < 0x1000000ULL || pa + bytes > 0x100000000ULL) {
         return false;
     }
+    const bool coherent = (&enuma_wcn_wifi_is_coherent != nullptr) && enuma_wcn_wifi_is_coherent();
+    if (coherent) {
+        IODeviceMemory *mem = IODeviceMemory::withRange(pa, bytes);
+        gArena.map = mem ? mem->map(kIOMapAnywhere | kIOMapCopybackCache) : nullptr;
+        gArena.cached = (gArena.map != nullptr);
+        if (mem) mem->release();
+        if (!gArena.map) return false;
+        gArena.va = reinterpret_cast<uint8_t *>(gArena.map->getVirtualAddress());
+        gArena.pa = pa;
+        gArena.bytes = static_cast<size_t>(bytes);
+        gArena.blocks = static_cast<Arena::Block *>(IOMallocData(kArenaBlocks * sizeof(Arena::Block)));
+        if (!gArena.blocks) return false;
+        gArena.blocks[0] = {4096u, static_cast<uint32_t>(gArena.bytes - 4096u), false};
+        gArena.count = 1u;
+        gArena.used = gArena.peak = 4096u;
+        gArena.failures = 0u;
+        bzero(gArena.va, 4096u);
+        pLog(6, "wifi: DMA 64M COH_WB arena (CB6 S1)");
+        return true;
+    }
     uint32_t wantCached = 0u;
     PE_parse_boot_argn("enuma-wifi-cached", &wantCached, sizeof(wantCached));
     if (wantCached != 0u && bytes >= (kStreamBytes + (32u << 20))) {
@@ -338,7 +362,9 @@ void *pDmaAlloc(size_t n, uint64_t *bus) {
         gArena.used += n;
         if (gArena.used > gArena.peak) gArena.peak = gArena.used;
         bzero(p, n);
-        __asm__ volatile("dsb sy" ::: "memory");
+        if (!gArena.cached) {
+            __asm__ volatile("dsb sy" ::: "memory");
+        }
         if (bus) *bus = gArena.pa + start;
         return p;
     }
@@ -389,6 +415,7 @@ uint64_t pDmaMap(void *p, size_t n, int dir) {
 }
 
 void pDmaSync(uint64_t bus, size_t n, int dir) {
+    if (gArena.cached) return;
     if (busInStream(bus)) {
         cacheLines(gStream.va + (bus - gStream.pa), n, dir != 1 /* DMA_TO_DEVICE */);
         return;
@@ -742,6 +769,8 @@ void netStartOnce() {
     }
 }
 
+volatile uint32_t gWrkActivePm = 0u, gWrkMaxStepUs = 0u, gWrkYields = 0u;
+
 void wifiWorker(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "enuma-wifi-ath11k");
     gStk.state = 1u;
@@ -820,9 +849,26 @@ void wifiWorker(void *, wait_result_t) {
     gStk.state = 2u;
 
     uint64_t sliceStarted = pNowNs();
+    uint64_t reportStarted = sliceStarted;
+    uint64_t activeNs = 0ULL, longestStepNs = 0ULL;
+    uint32_t yields = 0u;
     uint64_t nextLinkPollMs = pNow() + 2000ULL;
     for (;;) {
+        const uint64_t stepBegan = pNowNs();
         const int busy = nw_wifi_step();
+        const uint64_t stepEnded = pNowNs();
+        const uint64_t stepNs = stepEnded - stepBegan;
+        activeNs += stepNs;
+        if (stepNs > longestStepNs) longestStepNs = stepNs;
+        if (stepEnded - reportStarted >= 2000000000ULL) {
+            const uint64_t elapsed = stepEnded - reportStarted;
+            __atomic_store_n(&gWrkActivePm, elapsed ? static_cast<uint32_t>((activeNs * 1000ULL) / elapsed) : 0u, __ATOMIC_RELAXED);
+            __atomic_store_n(&gWrkMaxStepUs, static_cast<uint32_t>(longestStepNs / 1000ULL), __ATOMIC_RELAXED);
+            __atomic_store_n(&gWrkYields, yields, __ATOMIC_RELAXED);
+            activeNs = longestStepNs = 0ULL;
+            yields = 0u;
+            reportStarted = stepEnded;
+        }
         if (!gStk.netRegistered && nw_wifi_stats.stage >= 4u) {
             netStartOnce();
         }
@@ -855,6 +901,7 @@ void wifiWorker(void *, wait_result_t) {
             __atomic_store_n(&enuma_wifi_last_io_ns, nowNs, __ATOMIC_RELEASE);
             if (nowNs - sliceStarted >= 4000000ULL) {
                 thread_yield_to_preemption();
+                ++yields;
                 sliceStarted = pNowNs();
             }
         }
@@ -905,7 +952,10 @@ extern "C" void enuma_wifi_stack_start_async(void) {
         gStk.state = 1u;
         gStk.lastErr = 0;
         thread_t th = nullptr;
-        if (kernel_thread_start(wifiWorker, nullptr, &th) != KERN_SUCCESS || !th) {
+        const kern_return_t kr = (&kernel_thread_start_priority != nullptr)
+            ? kernel_thread_start_priority(wifiWorker, nullptr, 92, &th)
+            : kernel_thread_start(wifiWorker, nullptr, &th);
+        if (kr != KERN_SUCCESS || !th) {
             gStk.state = 4u;
             gStk.lastErr = -12;
             return;
@@ -989,8 +1039,8 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) {
     nw_buffer_stats bs{};
     if (gStk.started) nw_wifi_buffer_stats_get(&bs);
     appendf(out, cap, pos,
-            "[usb] WCN_WIFI_PERF: dma=%s slab=%u/%u(f=%u) csum=%u pool_hit=%llu pool_miss=%llu pool_kb=%llu(%llu) live_dma=%llu peak_dma=%llu fail=%llu where=%llx/%llx\r\n",
-            gStream.enabled ? "SPLIT_WB" : "WC",
+            "[usb] WCN_WIFI_PERF: dma=%s slab=%u/%u(f=%u) csum=%u pool_hit=%llu pool_miss=%llu pool_kb=%llu(%llu) live_dma=%llu peak_dma=%llu fail=%llu where=%llx/%llx cb6_fsr=0x%x chip_t=%dC wrk=%u/%uus/y%u\r\n",
+            gArena.cached ? "COH_WB" : (gStream.enabled ? "SPLIT_WB" : "WC"),
             gStream.live, gStream.peak, gStream.failures,
             enuma_wifi_net_hw_csum(),
             static_cast<unsigned long long>(bs.pool_hits),
@@ -1001,7 +1051,12 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) {
             static_cast<unsigned long long>(bs.peak_dma),
             static_cast<unsigned long long>(bs.allocation_failures),
             static_cast<unsigned long long>(nw_wifi_where[0]),
-            static_cast<unsigned long long>(nw_wifi_where[1]));
+            static_cast<unsigned long long>(nw_wifi_where[1]),
+            (&enuma_wcn_wifi_cb6_fsr != nullptr) ? enuma_wcn_wifi_cb6_fsr() : 0u,
+            (&nw_wifi_chip_temp_get != nullptr) ? nw_wifi_chip_temp_get() : -999,
+            __atomic_load_n(&gWrkActivePm, __ATOMIC_RELAXED),
+            __atomic_load_n(&gWrkMaxStepUs, __ATOMIC_RELAXED),
+            __atomic_load_n(&gWrkYields, __ATOMIC_RELAXED));
 
     const int nBss = gStk.started ? nw_wifi_bss_count() : 0;
     for (int i = 0; i < nBss && i < 32; ++i) {

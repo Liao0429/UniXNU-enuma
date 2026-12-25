@@ -357,7 +357,7 @@ static int wifi_smmu_cb6_init(uint32_t cb)
     auto cb_rd32 = [&](uint32_t off) -> uint32_t { return g_win.smmu[(cb_off + off) / 4u]; };
     const uint32_t oas = (idr2 >> 4) & 0x7u;
     const uint32_t tcr2 = (7u << 15) | (1u << 4) | (oas & 0x7u);
-    const uint32_t tcr  = (2u << 30) | 0x2000u | 32u | (1u << 23);
+    const uint32_t tcr  = 0x00803520u;
     const uint64_t asid_hi = 0xFBULL << 48; // private ASID distinct from CB4
     cb_wr32(0x10u, tcr2);
     cb_wr32(0x30u, tcr);
@@ -1810,6 +1810,112 @@ static void wifi_worker(void *, wait_result_t)
 
 extern "C" void enuma_wifi_stack_start_async(void) __attribute__((weak_import));
 
+static IOBufferMemoryDescriptor *g_ath11k_cb6_pt_desc = nullptr;
+static uint32_t g_ath11k_cb6_off = 0u;
+static bool g_ath11k_cb6_coherent = false;
+
+static void wifi_smmu_cb6_init_identity_coherent(uint32_t cb)
+{
+    uint32_t want_coh = 1u;
+    PE_parse_boot_argn("enuma-wifi-coherent", &want_coh, sizeof(want_coh));
+    if (want_coh == 0u) {
+        g_ath11k_cb6_coherent = false;
+        IOLog("enuma wifi(ath11k): CB%u coherent Stage-1 disabled by boot-arg\n", cb);
+        return;
+    }
+    if (!g_win.smmu) {
+        g_ath11k_cb6_coherent = false;
+        return;
+    }
+    const uint32_t idr1 = g_win.smmu[0x24u / 4u];
+    const uint32_t idr2 = g_win.smmu[0x28u / 4u];
+    const uint32_t pg = (idr1 & (1u << 31)) ? 0x10000u : 0x1000u;
+    const uint32_t cb_base = (1u << (((idr1 >> 28) & 0x7u) + 1u)) * pg;
+    const uint32_t gr1_base = pg;
+    const uint32_t cb_off = cb_base + cb * pg;
+    if (cb_off + pg > 0x00100000u) {
+        g_ath11k_cb6_coherent = false;
+        return;
+    }
+    const uint32_t cba2r = g_win.smmu[(gr1_base + 0x800u + cb * 4u) / 4u];
+    if ((cba2r & 1u) == 0u) {
+        g_ath11k_cb6_coherent = false;
+        IOLog("enuma wifi(ath11k): CB%u CBA2R.VA64=0, staying in bypass\n", cb);
+        return;
+    }
+
+    if (!g_ath11k_cb6_pt_desc) {
+        g_ath11k_cb6_pt_desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMemoryMapperNone,
+            4096u, 0x00000000FFFFFFFFULL);
+        if (!g_ath11k_cb6_pt_desc || g_ath11k_cb6_pt_desc->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+            OSSafeReleaseNULL(g_ath11k_cb6_pt_desc);
+            g_ath11k_cb6_coherent = false;
+            IOLog("enuma wifi(ath11k): CB%u PT alloc failed, staying in bypass\n", cb);
+            return;
+        }
+    }
+    IOByteCount seg_len = 0;
+    const uint64_t pt_pa = static_cast<uint64_t>(
+        g_ath11k_cb6_pt_desc->getPhysicalSegment(0, &seg_len, kIOMemoryMapperNone));
+    uint64_t *l1 = static_cast<uint64_t *>(g_ath11k_cb6_pt_desc->getBytesNoCopy());
+    if (!l1 || !pt_pa || seg_len < 4096u) {
+        g_ath11k_cb6_coherent = false;
+        return;
+    }
+
+    memset(l1, 0, 4096u);
+    // ARMv8 4KiB Stage-1 L1 1GiB Block: UXN|PXN (bits 54:53), nG (11), AF (10),
+    // SH=Inner Shareable (9:8=0b11), AP=EL0/EL1 RW (7:6=0b01), AttrIndx=0 (MAIR0[0]=0xFF WB-RWA), Block (1:0=0b01).
+    constexpr uint64_t kL1BlockAttr = 0x0060000000000F41ULL;
+    constexpr uint64_t kPaMask = 0x0000FFFFFFFFF000ULL;
+    for (uint64_t i = 0; i < 4ULL; ++i) {
+        l1[i] = (i << 30) | kL1BlockAttr;
+    }
+    dma_cache_clean_inval(l1, 4096u);
+
+    auto cb_wr32 = [&](uint32_t off, uint32_t v) { g_win.smmu[(cb_off + off) / 4u] = v; };
+    auto cb_rd32 = [&](uint32_t off) -> uint32_t { return g_win.smmu[(cb_off + off) / 4u]; };
+    const uint32_t oas = (idr2 >> 4) & 0x7u;
+    const uint32_t tcr2 = (7u << 15) | (1u << 4) | (oas & 0x7u);
+    const uint32_t tcr = (2u << 30) | 0x2000u | 32u | (1u << 23);
+    const uint64_t asid_hi = 0xFBULL << 48;
+    cb_wr32(0x10u, tcr2);
+    cb_wr32(0x30u, tcr);
+    cb_wr32(0x20u, static_cast<uint32_t>((pt_pa & kPaMask) & 0xFFFFFFFFULL));
+    cb_wr32(0x24u, static_cast<uint32_t>(((pt_pa & kPaMask) | asid_hi) >> 32));
+    cb_wr32(0x28u, 0u);
+    cb_wr32(0x2Cu, static_cast<uint32_t>(asid_hi >> 32));
+    cb_wr32(0x38u, 0x000044FFu); // MAIR0: attr0=WB (0xFF coherent with PARF_NO_SNOOP_OVERRIDE), attr1=NC (0x44)
+    cb_wr32(0x3Cu, 0u);
+    cb_wr32(0x58u, 0xFFFFFFFFu); // Clear stale FSR
+    __asm__ volatile("dsb sy" ::: "memory");
+    cb_wr32(0x618u, 0u);         // CB_TLBIALL
+    __asm__ volatile("dsb sy" ::: "memory");
+    cb_wr32(0x7F0u, 0u);         // CB_TLBSYNC
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (unsigned i = 0; i < 10000u; ++i) {
+        if ((cb_rd32(0x7F4u) & 1u) == 0u) break;
+        IODelay(1u);
+    }
+    cb_wr32(0x00u, 0x1167u);     // SCTLR: M=1, TRE=1, AFE=1, CFRE=1, HUPCF=1, ASIDPNE=1
+    __asm__ volatile("dsb sy" ::: "memory");
+    IODelay(50u);
+
+    g_ath11k_cb6_off = cb_off;
+    g_ath11k_cb6_coherent = true;
+    IOLog("enuma wifi(ath11k): CB%u Stage-1 1:1 coherent WB-IS enabled (pt=0x%llx)\n",
+          cb, static_cast<unsigned long long>(pt_pa));
+}
+
+extern "C" bool enuma_wcn_wifi_is_coherent(void) { return g_ath11k_cb6_coherent; }
+
+extern "C" uint32_t enuma_wcn_wifi_cb6_fsr(void)
+{
+    if (!g_win.smmu || !g_ath11k_cb6_off) return 0u;
+    return g_win.smmu[(g_ath11k_cb6_off + 0x58u) / 4u];
+}
+
 extern "C" bool enuma_wcn_dma_arena(uint64_t *pa_out, uint64_t *size_out)
 {
     if (!pa_out || !size_out) return false;
@@ -1871,6 +1977,7 @@ extern "C" int enuma_wcn_wifi_prepare_for_ath11k(uint32_t *bar_addr_out, uint32_
         const uint32_t cb_base = (1u << (((idr1 >> 28) & 0x7u) + 1u)) * pg;
         const uint32_t id_bits = exids ? 0xFFFFu : 0x7FFFu;
         bool rc_ok = false, ep_ok = false;
+        uint32_t pcie_cb = 0xFFFFFFFFu;
         for (uint32_t i = 0u; i < num_smr; ++i) {
             const uint32_t smr = g_win.smmu[(0x800u + i * 4u) / 4u];
             const uint32_t s2cr = g_win.smmu[(0xC00u + i * 4u) / 4u];
@@ -1886,7 +1993,13 @@ extern "C" int enuma_wcn_wifi_prepare_for_ath11k(uint32_t *bar_addr_out, uint32_
                 bool pass = (type == 1u); // S2CR BYPASS
                 if (type == 0u && cb_base + cb * pg + 4u <= 0x00100000u) {
                     const uint32_t sctlr = g_win.smmu[(cb_base + cb * pg) / 4u];
-                    if ((sctlr & 1u) == 0u) pass = true;
+                    if ((sctlr & 1u) == 0u) {
+                        pass = true;
+                        if (match_ep) pcie_cb = cb;
+                    } else if (g_ath11k_cb6_coherent && cb * pg + cb_base == g_ath11k_cb6_off) {
+                        pass = true;
+                        if (match_ep) pcie_cb = cb;
+                    }
                 }
                 if (pass) {
                     if (match_rc) rc_ok = true;
@@ -1894,7 +2007,12 @@ extern "C" int enuma_wcn_wifi_prepare_for_ath11k(uint32_t *bar_addr_out, uint32_
                 }
             }
         }
-        if (rc_ok && ep_ok) rc = SM8250_PCIE_OK;
+        if (rc_ok && ep_ok) {
+            rc = SM8250_PCIE_OK;
+            if (pcie_cb != 0xFFFFFFFFu && !g_ath11k_cb6_coherent) {
+                wifi_smmu_cb6_init_identity_coherent(pcie_cb);
+            }
+        }
     }
     enuma_wifi_diag[1] = static_cast<uint32_t>(rc);
     if (rc != SM8250_PCIE_OK) {

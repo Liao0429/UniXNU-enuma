@@ -689,6 +689,7 @@ def build_gpu(output, record, diag_level=2):
                 '__attribute__((weak)) bool native_adreno_note_ubwc_companion(uint64_t, void *, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }\n'
                 '__attribute__((weak)) void native_adreno_clear_ubwc_surface(uint64_t) {}\n'
                 '__attribute__((weak)) void native_adreno_clear_ubwc_by_companion(void *) {}\n'
+                '__attribute__((weak)) void native_adreno_unpair_ubwc_surface(uint64_t) {}\n'
                 '}\n',
             )
             uc_src = one(
@@ -710,6 +711,11 @@ def build_gpu(output, record, diag_level=2):
                 "    if(!entry || entry->unreleasable)return kIOReturnBadArgument;\n"
                 "    if(request->bytes)memcpy(entry->metadata,request->text,request->bytes);\n",
                 "    if(!entry || entry->unreleasable)return kIOReturnBadArgument;\n"
+                '    if(entry->imported && entry->memory.spanCount() &&\n'
+                '       request->bytes==4u && memcmp(request->text,"UBWU",4)==0) {\n'
+                '        native_adreno_unpair_ubwc_surface(entry->memory.spans()[0].physical);\n'
+                '        return kIOReturnSuccess;\n'
+                '    }\n'
                 '    if(entry->imported &&\n'
                 '       ((request->bytes==28u && memcmp(request->text,"UBWC",4)==0) ||\n'
                 '        (request->bytes==20u && memcmp(request->text,"UBW4",4)==0) ||\n'

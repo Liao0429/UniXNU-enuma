@@ -938,6 +938,33 @@ enuma_ensure_hakios_config(proc_t p, uint64_t scratch)
     (void)fchmod(p, &ma, &result);
     struct close_args cl = {.fd = fd};
     (void)sys_close(p, &cl, &result);
+
+    /* Clear any stale LAN nac_signer.conf (e.g. dead 192.168.1.2:19837) so accountsd
+     * never blocks 25s in SYN_SENT during Apple Music / Store requests. */
+    static const char kNacPath[] = "/private/var/hakios_sapd/nac_signer.conf";
+    static const char kNacData[] = "enabled=0\n";
+    if (copyout(kNacPath, scratch, sizeof(kNacPath)) == 0) {
+        struct open_args nop = {
+            .path = scratch,
+            .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+            .mode = 0644,
+        };
+        if (open(p, &nop, &result) == 0) {
+            int nfd = result;
+            uint64_t ndata = scratch + 256;
+            if (copyout(kNacData, ndata, sizeof(kNacData) - 1) == 0) {
+                user_ssize_t written = 0;
+                struct write_args nwa = {.fd = nfd, .cbuf = ndata, .nbyte = sizeof(kNacData) - 1};
+                (void)write(p, &nwa, &written);
+            }
+            struct fchown_args nca = {.fd = nfd, .uid = 501, .gid = 501};
+            (void)fchown(p, &nca, &result);
+            struct fchmod_args nma = {.fd = nfd, .mode = 0644};
+            (void)fchmod(p, &nma, &result);
+            struct close_args ncl = {.fd = nfd};
+            (void)sys_close(p, &ncl, &result);
+        }
+    }
 }
 
 static void

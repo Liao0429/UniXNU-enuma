@@ -207,6 +207,16 @@ def transform_display_sources(native_src, enuma_src):
         '    IOLockUnlock(gEnumaUbwcLock);\n'
         '    if (found) static_cast<IOMemoryDescriptor *>(c)->release();\n'
         '}\n'
+        'void native_adreno_unpair_ubwc_surface(uint64_t pa) {\n'
+        '    if (!gEnumaUbwcLock || !pa) return;\n'
+        '    void *comp = nullptr;\n'
+        '    IOLockLock(gEnumaUbwcLock);\n'
+        '    for (auto &e : gEnumaUbwcEntries) {\n'
+        '        if (e.physical == pa) { comp = e.compDesc; e = {}; break; }\n'
+        '    }\n'
+        '    IOLockUnlock(gEnumaUbwcLock);\n'
+        '    if (comp) static_cast<IOMemoryDescriptor *>(comp)->release();\n'
+        '}\n'
         '}\n',
     )
     native_disp = one(
@@ -482,6 +492,7 @@ def transform_display_sources(native_src, enuma_src):
         "                    const uint32_t uerr=mdp[(vig+0x138)/4];\n"
         "                    if(uerr){enuma_dpu_ubwc_diag[3]=enuma_dpu_ubwc_diag[3]+1u;enuma_dpu_ubwc_diag[4]=uerr;}\n"
         "                    mdp[(vig+0x138)/4]=0x80000000u;\n"
+        "                    mdp[(vig+0x38)/4]=bootOp[k];\n"
         "                    mdp[(vig+0x1c)/4]=0u;\n"
         "                    mdp[(vig+0x28)/4]=bootStride1[k];\n"
         "                    mdp[(vig+0x30)/4]=bootFmt[k];\n"
@@ -510,7 +521,7 @@ def transform_display_sources(native_src, enuma_src):
     native_disp = one(
         native_disp,
         "    struct DirectSlot {OSObject *surface;IOMemoryDescriptor *memory;uint32_t iova;uint64_t used,physical,midPhysical,lastPhysical;};\n",
-        "    struct DirectSlot {OSObject *surface;IOMemoryDescriptor *memory;IOMemoryDescriptor *compMemory;uint32_t iova;uint64_t used,physical,midPhysical,lastPhysical,anchorPhysical;bool ubwcActive;uint32_t ubwcPixelOffset,ubwcPixelPitch,ubwcFlagPitch,ubwcTotalBytes;};\n",
+        "    struct DirectSlot {OSObject *surface;IOMemoryDescriptor *memory;IOMemoryDescriptor *compMemory;uint32_t iova;uint64_t used,physical,midPhysical,lastPhysical,anchorPhysical;bool ubwcActive;uint32_t ubwcPixelOffset,ubwcPixelPitch,ubwcFlagPitch,ubwcTotalBytes;bool stale;};\n",
     )
     native_disp = one(
         native_disp,
@@ -547,24 +558,19 @@ def transform_display_sources(native_src, enuma_src):
         "        const uint64_t lastPa=count?directPages[count-1]:0;\n"
         "        slot={surface,memory,iova,directClock,firstPa,midPa,lastPa};\n",
         "        int hitIdx=-1;\n"
-        "        for(unsigned k=0;k<kDirectSlots;++k)if(directSlots[k].surface==surface && directSlots[k].memory==memory){hitIdx=int(k);break;}\n"
+        "        for(unsigned k=0;k<kDirectSlots;++k)if(!directSlots[k].stale && directSlots[k].surface==surface && directSlots[k].memory==memory){hitIdx=int(k);break;}\n"
         "        IOMemoryDescriptor *compMem=nullptr;\n"
         "        uint32_t ubwcTotal=0,ubwcOff=0,ubwcPitch=0,ubwcFpitch=0;\n"
-        "        bool hasUbwc=false;\n"
+        "        bool hasUbwc=false,queriedUbwc=false;\n"
         "        if(hitIdx>=0 && dpuUbwc && directSlots[hitIdx].anchorPhysical) {\n"
         "            hasUbwc=enumaUbwcRetain(directSlots[hitIdx].anchorPhysical,&compMem,&ubwcTotal,&ubwcOff,&ubwcPitch,&ubwcFpitch);\n"
-        "            if(directSlots[hitIdx].ubwcActive && !hasUbwc && directSlots[hitIdx].compMemory) {\n"
-        "                directSlots[hitIdx].used=directClock;return hitIdx;\n"
-        "            }\n"
+        "            queriedUbwc=true;\n"
         "            if(directSlots[hitIdx].ubwcActive==hasUbwc && directSlots[hitIdx].compMemory==compMem && directSlots[hitIdx].ubwcPixelOffset==ubwcOff && directSlots[hitIdx].ubwcPixelPitch==ubwcPitch && directSlots[hitIdx].ubwcFlagPitch==ubwcFpitch && directSlots[hitIdx].ubwcTotalBytes==ubwcTotal) {\n"
         "                if(compMem){compMem->complete();compMem->release();}\n"
         "                directSlots[hitIdx].used=directClock;return hitIdx;\n"
         "            }\n"
         "            if(hitIdx!=shownSlot && hitIdx!=pendingSlot && hitIdx!=stagedSlot && !snapshotPin.isPinnedSlot(hitIdx)) {\n"
         "                pick=hitIdx;\n"
-        "            } else {\n"
-        "                if(compMem){compMem->complete();compMem->release();}\n"
-        "                directSlots[hitIdx].used=directClock;return hitIdx;\n"
         "            }\n"
         "        } else if(hitIdx>=0) {\n"
         "            directSlots[hitIdx].used=directClock;return hitIdx;\n"
@@ -585,7 +591,7 @@ def transform_display_sources(native_src, enuma_src):
         "        if(memory->getLength()>8192ull*4096 || memory->prepare()!=kIOReturnSuccess){if(compMem){compMem->complete();compMem->release();}native_legacy_direct[2]=native_legacy_direct[2]+1;return -1;}\n"
         "        IOByteCount aLen=0;\n"
         "        const uint64_t anchorPa=memory->getPhysicalSegment(0,&aLen,kIOMemoryMapperNone);\n"
-        "        if(hitIdx<0 && dpuUbwc && anchorPa) {\n"
+        "        if(!queriedUbwc && dpuUbwc && anchorPa) {\n"
         "            hasUbwc=enumaUbwcRetain(anchorPa,&compMem,&ubwcTotal,&ubwcOff,&ubwcPitch,&ubwcFpitch);\n"
         "        }\n"
         "        IOMemoryDescriptor *mapMem=compMem?compMem:memory;\n"
@@ -607,7 +613,8 @@ def transform_display_sources(native_src, enuma_src):
         "        const uint64_t firstPa=count?directPages[0]:0;\n"
         "        const uint64_t midPa=count?directPages[count/2]:0;\n"
         "        const uint64_t lastPa=count?directPages[count-1]:0;\n"
-        "        slot={surface,memory,compMem,iova,directClock,firstPa,midPa,lastPa,anchorPa,hasUbwc,ubwcOff,ubwcPitch,ubwcFpitch,ubwcTotal};\n"
+        "        if(hitIdx>=0 && hitIdx!=pick){directSlots[hitIdx].stale=true;directSlots[hitIdx].used=0;}\n"
+        "        slot={surface,memory,compMem,iova,directClock,firstPa,midPa,lastPa,anchorPa,hasUbwc,ubwcOff,ubwcPitch,ubwcFpitch,ubwcTotal,false};\n"
         "        __atomic_store_n(&gEnumaScanoutSlotPa[pick],anchorPa,__ATOMIC_RELEASE);\n",
     )
     native_disp = one(
