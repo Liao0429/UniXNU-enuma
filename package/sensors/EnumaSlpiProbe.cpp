@@ -3368,6 +3368,21 @@ void native_orient_set_sink(void (*fn)(void *, uint32_t), void *ctx) {
     if (slock) IOLockUnlock(slock);
 }
 
+extern "C" int enuma_slpi_inject_orient(uint32_t orient) {
+    if (orient < 1u || orient > 4u) return -1;
+    IOLock *slock = getSinkLock();
+    if (slock) IOLockLock(slock);
+    OrientHidSinkFn ofn = __atomic_load_n(&gOrientSinkFn, __ATOMIC_ACQUIRE);
+    void *octx = __atomic_load_n(&gOrientSinkCtx, __ATOMIC_ACQUIRE);
+    if (ofn) {
+        ofn(octx, orient);
+    } else {
+        __atomic_store_n(&gHidPendingOrient, orient, __ATOMIC_RELEASE);
+    }
+    if (slock) IOLockUnlock(slock);
+    return ofn ? 0 : 1;
+}
+
 void native_als_set_sink(void (*fn)(void *, int32_t), void *ctx) {
     IOLock *slock = getSinkLock();
     if (slock) IOLockLock(slock);

@@ -419,6 +419,40 @@ def restore_unchanged_times(tree, records):
                         os.utime(path, None)
 
 
+def patches_digest(regen):
+    h = hashlib.sha256()
+    h.update((os.environ.get("BK_INCREMENTAL_DIGEST") or "").encode())
+    series = (
+        regen.BASE / "profiles/arch/arm64/patches/xnu/series",
+        regen.SOC / "patches/xnu/series",
+        regen.DEVICE / "patches/xnu/os-series",
+        regen.DEVICE / "patches/xnu/series",
+    )
+    for listing in series:
+        h.update(b"\0S:")
+        h.update(str(listing).encode())
+        if not listing.is_file():
+            h.update(b":MISSING")
+            continue
+        raw = listing.read_bytes()
+        h.update(b":")
+        h.update(raw)
+        for line in raw.decode(errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            patch = (regen.BASE / "kits/XnuPrelink" / line.split("/", 1)[1]
+                     if line.startswith("component:XnuPrelink/") else listing.parent / line)
+            h.update(b"\0P:")
+            h.update(str(patch).encode())
+            if patch.is_file():
+                h.update(b":")
+                h.update(sha256(patch).encode())
+            else:
+                h.update(b":MISSING")
+    return h.hexdigest()
+
+
 def build(output):
     output.mkdir()
     work, state_path, previous = workspace(output)
@@ -456,7 +490,7 @@ def build(output):
         regen.XNU = regen.TREE / ".cache/xnu-work"
         regen.SDK = regen.TREE / ".cache/fakeroot"
 
-    current = os.environ.get("BK_INCREMENTAL_DIGEST")
+    current = patches_digest(regen)
     if previous is None:
         set_work(work)
         regen.prepare()

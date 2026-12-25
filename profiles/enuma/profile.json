@@ -187,12 +187,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
+          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "7e1c2616a762e33e8e2cac349abd1e70eab12006a5b24afc0025da6acbb7b644",
+          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
           "kind": "source"
         },
         {
@@ -2511,7 +2511,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "profiles/enuma/regen.py",
@@ -2567,12 +2567,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
+          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "7e1c2616a762e33e8e2cac349abd1e70eab12006a5b24afc0025da6acbb7b644",
+          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
           "kind": "source"
         },
         {
@@ -2890,7 +2890,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "profiles/enuma/regen.py",
@@ -2946,12 +2946,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "f026521d097e4d7e57ab868e73ca284fb52d28cd59ef767ed3c988b07d1bf6ca",
+          "sha256": "9d02a4409e60fc176854e652b1f5de2d06032f3e8c654157cb1738b1c88bc734",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "7e1c2616a762e33e8e2cac349abd1e70eab12006a5b24afc0025da6acbb7b644",
+          "sha256": "dbdd7826f7c169f915aedbb90e236a5d32fddb9c98a5da183f70e8cca1196967",
           "kind": "source"
         },
         {
@@ -2987,7 +2987,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "profiles/enuma/arm-drivers.py",
@@ -3065,7 +3065,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "profiles/enuma/arm-drivers.py",
@@ -3221,7 +3221,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -3306,7 +3306,7 @@
         {
           "path": "profiles/enuma/xnu-objects.py",
           "kind": "source",
-          "sha256": "93fe17ca6ea0cf2706fbcdd1e8b76fb3c77d100b646ef3f2964b94d8adb7d066"
+          "sha256": "0fbd388296b07579e5bbec97357d0df1774928669bdfedf31c17b9b4692d13ef"
         },
         {
           "path": "/mnt/d/Code/PortingiOS/UniXNU/scripts/build-corecrypto-14.py",
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "f156a92bd533f799728969a0aa4919f1f120aa6c005d3bfd214c46ec34bfa17a"
+          "sha256": "e1af644ec6468f1a7754e3cff7ee6690f8819d7fb82a64ae774a23f2ac24edc7"
         },
         {
           "path": "profiles/enuma/direct-board.py",

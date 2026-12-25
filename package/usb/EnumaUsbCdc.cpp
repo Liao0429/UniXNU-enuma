@@ -42,6 +42,7 @@ extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_rej_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_disp_last_diag[16] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_hist[8][4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_hist_cnt __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_btn_diag[4] __attribute__((weak_import));
@@ -130,6 +131,7 @@ extern "C" volatile int native_staged_apps_failed __attribute__((weak_import));
 extern "C" volatile int native_staged_apps_error __attribute__((weak_import));
 extern "C" int enuma_touch_inject_point(int x_px, int y_px, int down) __attribute__((weak_import));
 extern "C" int enuma_buttons_inject_key(int key, int down) __attribute__((weak_import));
+extern "C" int enuma_slpi_inject_orient(uint32_t orient) __attribute__((weak_import));
 extern "C" int enuma_dpu_snapshot_get_pages(uint64_t *out_pas, uint32_t max_pages,
                                             uint32_t *out_count, uint32_t *out_w,
                                             uint32_t *out_h, uint32_t *out_stride) __attribute__((weak_import));
@@ -1194,6 +1196,17 @@ static void emit_dpu_probe(UsbCdcContext *c)
                  enuma_disp_rej_diag[2], enuma_disp_rej_diag[3],
                  enuma_disp_rej_diag[4], enuma_disp_rej_diag[5],
                  enuma_disp_rej_diag[6], enuma_disp_rej_diag[7]);
+        tx_enqueue_str(c, line);
+    }
+    if (&enuma_disp_last_diag) {
+        snprintf(line, sizeof(line),
+                 "DISP_LAST h=%08x,%08x,%08x,%08x mk=%x,%x,%x src=%u,%u,%u,%u dst=%u,%u,%u,%u s=%ux%u\r\n",
+                 enuma_disp_last_diag[0], enuma_disp_last_diag[1],
+                 enuma_disp_last_diag[2], enuma_disp_last_diag[3],
+                 enuma_disp_last_diag[4], enuma_disp_last_diag[5], enuma_disp_last_diag[6],
+                 enuma_disp_last_diag[7], enuma_disp_last_diag[8], enuma_disp_last_diag[9], enuma_disp_last_diag[10],
+                 enuma_disp_last_diag[11], enuma_disp_last_diag[12], enuma_disp_last_diag[13], enuma_disp_last_diag[14],
+                 enuma_disp_last_diag[15] >> 16, enuma_disp_last_diag[15] & 0xffffu);
         tx_enqueue_str(c, line);
     }
     if (&enuma_bl_wake_diag) {
@@ -2620,6 +2633,20 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             tx_enqueue_str(c, "SENSOR not linked\r\n");
         }
         tx_enqueue_str(c, "=== END SENSOR ===\r\n");
+    } else if (strncmp(cmd, "orient ", 7) == 0) {
+        const char *p = cmd + 7;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (p[0] < '1' || p[0] > '4' || (p[1] != '\0' && p[1] != ' ' && p[1] != '\t')) {
+            tx_enqueue_str(c, "ERR_ORIENT usage: orient <1..4>\r\n");
+        } else if (!&enuma_slpi_inject_orient) {
+            tx_enqueue_str(c, "ERR_ORIENT_NOT_LINKED\r\n");
+        } else {
+            const uint32_t o = static_cast<uint32_t>(p[0] - '0');
+            const int rc = enuma_slpi_inject_orient(o);
+            char line[64];
+            snprintf(line, sizeof(line), "ORIENT_OK o=%u rc=%d\r\n", o, rc);
+            tx_enqueue_str(c, line);
+        }
     } else if (strcmp(cmd, "cam") == 0) {
         char line[192];
         if (&enuma_cam_diag) {

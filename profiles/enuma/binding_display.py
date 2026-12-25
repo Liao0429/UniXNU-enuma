@@ -153,6 +153,7 @@ def transform_display_sources(native_src, enuma_src):
         'void enuma_dpu_set_slot_ubwc(uint32_t iova, uint32_t active, uint32_t pixel_offset, uint32_t pixel_pitch, uint32_t flag_pitch, uint32_t total_bytes) __attribute__((weak_import));\n'
         'volatile uint32_t enuma_dpu_ubwc_diag[8] = {}; // [0]ready [1]decVer [2]ubwcFlips [3]uerrEvents [4]lastErr [5]mdss144 [6]ctrl2 [7]pred\n'
         'volatile uint32_t enuma_disp_rej_diag[8] = {}; // [0]cnt [1]reason [2]opt0 [3]surfW [4]surfH [5]srcW [6]srcH [7]dstW\n'
+        'volatile uint32_t enuma_disp_last_diag[16] = {}; // [0..3]bytes[0..15] [4..6]masks [7..10]src [11..14]dst [15](sw<<16|sh|ubwc?0x80000000)\n'
         'static bool gEnumaSnapLinearHold = false;\n'
         'static uint32_t gEnumaSnapDpuqHits = 0u;\n'
         'static IOMemoryDescriptor *gEnumaLinearMem[4] = {};\n'
@@ -1015,6 +1016,18 @@ def transform_display_sources(native_src, enuma_src):
         "            enuma_disp_rej_diag[1]=reason;enuma_disp_rej_diag[2]=ro;\n"
         "            enuma_disp_rej_diag[3]=rw;enuma_disp_rej_diag[4]=rh;\n"
         "            enuma_disp_rej_diag[5]=rsW;enuma_disp_rej_diag[6]=rsH;enuma_disp_rej_diag[7]=rdW;\n"
+        "        }\n"
+        "        if(accepted && reason==0 && request) {\n"
+        "            auto rb=reinterpret_cast<const unsigned char *>(request);\n"
+        "            uint32_t h[4]={},mk[3]={},sr[4]={},dr[4]={};\n"
+        "            memcpy(h,rb,16);memcpy(mk,rb+kRequestMasks,12);memcpy(sr,rb+kRequestRect0,16);memcpy(dr,rb+kRequestRect1,16);\n"
+        "            for(unsigned i=0;i<4;++i)enuma_disp_last_diag[i]=h[i];\n"
+        "            for(unsigned i=0;i<3;++i)enuma_disp_last_diag[4+i]=mk[i];\n"
+        "            for(unsigned i=0;i<4;++i)enuma_disp_last_diag[7+i]=sr[i];\n"
+        "            for(unsigned i=0;i<4;++i)enuma_disp_last_diag[11+i]=dr[i];\n"
+        "            uint32_t sw=0,sh=0;\n"
+        "            if(surface){sw=(uint32_t)native_legacy_surface_width(surface);sh=(uint32_t)native_legacy_surface_height(surface);}\n"
+        "            enuma_disp_last_diag[15]=(sw<<16)|(sh&0xffffu);\n"
         "        }\n"
         "        native_legacy_swap_validation_observed(accepted,reason,request,surface);return accepted;\n",
     )

@@ -1,0 +1,68 @@
+Prefer an idle Prime core (default CPU 7 on SM8250-AC) when choosing an idle
+core on PSET_AMP_P. Override/disable with boot-arg edge-prime-cpu=-1.
+Adapted from pubglite55-UniXNU-nuwa/patches/xnu-11417/sheng-edge-prime-cpu.patch
+and UniXNU-sheng/patches/xnu-12377/sheng-edge-prime-cpu.patch for XNU 10063.
+
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -270,6 +270,27 @@ TUNABLE_DEV_WRITEABLE(int, safe_fixed_multiplier, "safe_fixed_multiplier", SAFE_
+ 
+ #define         MAX_POLL_QUANTA                 2
+ TUNABLE(int, max_poll_quanta, "poll", MAX_POLL_QUANTA);
++TUNABLE(int, enuma_edge_prime_cpu, "edge-prime-cpu", 7);
++
++static inline int
++sched_pick_idle_cpu(processor_set_t pset, uint64_t map, int last_chosen, bool use_next)
++{
++#if __AMP__
++	if (pset->pset_type == PSET_AMP_P && enuma_edge_prime_cpu >= 0 && enuma_edge_prime_cpu < 64 &&
++	    (map & (1ULL << enuma_edge_prime_cpu)) != 0) {
++		return enuma_edge_prime_cpu;
++	}
++#else
++	(void)pset;
++#endif
++	if (use_next) {
++		int cpuid = lsb_next(map, last_chosen);
++		if (cpuid >= 0) {
++			return cpuid;
++		}
++	}
++	return lsb_first(map);
++}
+ 
+ #define         SCHED_POLL_YIELD_SHIFT          4               /* 1/16 */
+ int             sched_poll_yield_shift = SCHED_POLL_YIELD_SHIFT;
+@@ -5340,10 +5361,7 @@ sched_choose_processor(
+ 		/*
+ 		 * Look at the preferred cores first.
+ 		 */
+-		int cpuid = lsb_next(preferred_idle_primary_map, pset->cpu_preferred_last_chosen);
+-		if (cpuid < 0) {
+-			cpuid = lsb_first(preferred_idle_primary_map);
+-		}
++		int cpuid = sched_pick_idle_cpu(pset, preferred_idle_primary_map, pset->cpu_preferred_last_chosen, true);
+ 		if (cpuid >= 0) {
+ 			processor = processor_array[cpuid];
+ 			pset->cpu_preferred_last_chosen = cpuid;
+@@ -5355,10 +5373,7 @@ sched_choose_processor(
+ 		 */
+ 		if (pset->perfcontrol_cpu_migration_bitmask != 0) {
+ 			uint64_t non_avoided_idle_primary_map = idle_primary_map & ~pset->perfcontrol_cpu_migration_bitmask;
+-			cpuid = lsb_next(non_avoided_idle_primary_map, pset->cpu_preferred_last_chosen);
+-			if (cpuid < 0) {
+-				cpuid = lsb_first(non_avoided_idle_primary_map);
+-			}
++			cpuid = sched_pick_idle_cpu(pset, non_avoided_idle_primary_map, pset->cpu_preferred_last_chosen, true);
+ 			if (cpuid >= 0) {
+ 				processor = processor_array[cpuid];
+ 				pset->cpu_preferred_last_chosen = cpuid;
+@@ -5369,7 +5384,7 @@ sched_choose_processor(
+ 		/*
+ 		 * Fall back to any remaining idle cores if none of the preferred ones and non-avoided ones are available.
+ 		 */
+-		cpuid = lsb_first(idle_primary_map);
++		cpuid = sched_pick_idle_cpu(pset, idle_primary_map, -1, false);
+ 		if (cpuid >= 0) {
+ 			processor = processor_array[cpuid];
+ 			return processor;
