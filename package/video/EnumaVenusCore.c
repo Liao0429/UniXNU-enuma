@@ -409,9 +409,10 @@ int enuma_venus_encode_set_plane_constraints(uint8_t *out, size_t cap, uint32_t 
     return 0;
 }
 
-int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
-                           uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
-                           uint32_t input_tag, uint32_t flags, size_t *out_len)
+int enuma_venus_encode_etb_ts(uint8_t *out, size_t cap, uint32_t session_id,
+                              uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
+                              uint32_t input_tag, uint32_t flags, uint64_t timestamp,
+                              size_t *out_len)
 {
     if (!out || cap < ENUMA_HFI_SESSION_ETB_PKT_BYTES) {
         return -1;
@@ -421,6 +422,8 @@ int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
     put_le32(out + 0,  ENUMA_HFI_SESSION_ETB_PKT_BYTES);
     put_le32(out + 4,  ENUMA_HFI_CMD_SESSION_EMPTY_BUFFER);
     put_le32(out + 8,  session_id);
+    put_le32(out + 12, (uint32_t)(timestamp >> 32));
+    put_le32(out + 16, (uint32_t)(timestamp & 0xFFFFFFFFu));
     put_le32(out + 20, flags);
     put_le32(out + 32, 0u);          /* offset */
     put_le32(out + 36, alloc_len);
@@ -430,6 +433,32 @@ int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
     if (out_len) {
         *out_len = ENUMA_HFI_SESSION_ETB_PKT_BYTES;
     }
+    return 0;
+}
+
+int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
+                           uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
+                           uint32_t input_tag, uint32_t flags, size_t *out_len)
+{
+    return enuma_venus_encode_etb_ts(out, cap, session_id, buf_iova, alloc_len,
+                                     filled_len, input_tag, flags, 0ULL, out_len);
+}
+
+int enuma_venus_parse_fbd(const uint8_t *buf, size_t len, struct enuma_hfi_fbd_info *out)
+{
+    if (!buf || !out || len < 84u) {
+        return -1;
+    }
+    if (get_le32(buf + 4) != ENUMA_HFI_MSG_SESSION_FBD) {
+        return -2;
+    }
+    out->stream_id = get_le32(buf + 12);
+    out->error_type = get_le32(buf + 20);
+    out->timestamp = ((uint64_t)get_le32(buf + 24) << 32) | (uint64_t)get_le32(buf + 28);
+    out->flags = get_le32(buf + 32);
+    out->filled_len = get_le32(buf + 52);
+    out->offset = get_le32(buf + 56);
+    out->output_tag = get_le32(buf + 80);
     return 0;
 }
 

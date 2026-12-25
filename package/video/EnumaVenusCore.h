@@ -299,9 +299,24 @@ int enuma_venus_encode_set_buffer(uint8_t *out, size_t cap, uint32_t session_id,
                                   uint32_t buf_iova, size_t *out_len);
 int enuma_venus_encode_set_plane_constraints(uint8_t *out, size_t cap, uint32_t session_id,
                                              uint32_t buffer_type, size_t *out_len);
+struct enuma_hfi_fbd_info {
+    uint32_t stream_id;
+    uint32_t error_type;
+    uint64_t timestamp;
+    uint32_t flags;
+    uint32_t filled_len;
+    uint32_t offset;
+    uint32_t output_tag;
+};
+
+int enuma_venus_encode_etb_ts(uint8_t *out, size_t cap, uint32_t session_id,
+                              uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
+                              uint32_t input_tag, uint32_t flags, uint64_t timestamp,
+                              size_t *out_len);
 int enuma_venus_encode_etb(uint8_t *out, size_t cap, uint32_t session_id,
                            uint32_t buf_iova, uint32_t alloc_len, uint32_t filled_len,
                            uint32_t input_tag, uint32_t flags, size_t *out_len);
+int enuma_venus_parse_fbd(const uint8_t *buf, size_t len, struct enuma_hfi_fbd_info *out);
 int enuma_venus_encode_ftb_stream(uint8_t *out, size_t cap, uint32_t session_id,
                                   uint32_t stream_id, uint32_t buf_iova, uint32_t alloc_len,
                                   uint32_t output_tag, size_t *out_len);

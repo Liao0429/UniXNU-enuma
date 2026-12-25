@@ -1006,6 +1006,19 @@ static void venus_bringup_worker(void *, wait_result_t)
 
 } // namespace
 
+static volatile int32_t g_venus_rx_pause = 0;
+
+extern "C" void enuma_venus_pause_rx(int pause)
+{
+    if (pause) __atomic_fetch_add(&g_venus_rx_pause, 1, __ATOMIC_ACQ_REL);
+    else __atomic_fetch_sub(&g_venus_rx_pause, 1, __ATOMIC_ACQ_REL);
+}
+
+extern "C" int enuma_venus_rx_paused(void)
+{
+    return (__atomic_load_n(&g_venus_rx_pause, __ATOMIC_ACQUIRE) > 0) ? 1 : 0;
+}
+
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
 {
     if (!out_buf || out_cap <= 0) return -1;
@@ -1014,6 +1027,8 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                  static_cast<int32_t>(enuma_venus_diag[0]));
         return -19;
     }
+    enuma_venus_pause_rx(1);
+    IOSleep(10u);
     if (!g_venus_lock) g_venus_lock = IOLockAlloc();
     IOLockLock(g_venus_lock);
 
@@ -1543,6 +1558,7 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
     }
     vsmmu_refresh_fsr();
     IOLockUnlock(g_venus_lock);
+    enuma_venus_pause_rx(0);
     if (sfr_str[0] != '\0') {
         uint32_t m0_g = g_videocc_va ? mmio_rd32(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR) : 0u;
         uint32_t m0_c = g_videocc_va ? mmio_rd32(g_videocc_va, ENUMA_VIDEOCC_MVS0_CBCR) : 0u;

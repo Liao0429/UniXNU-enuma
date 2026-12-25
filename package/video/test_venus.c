@@ -158,6 +158,35 @@ int main(void)
     /* Invalid alignment rejected */
     assert(enuma_hfi_queue_write(qmem, ENUMA_HFI_IFACEQ_CMD_IDX, tx_pkt, 13u) == -1);
 
+    /* ETB 64-bit timestamp encode + FBD parse roundtrip */
+    {
+        uint8_t etb[ENUMA_HFI_SESSION_ETB_PKT_BYTES];
+        size_t elen = 0u;
+        const uint64_t ts = 0x0123456789ABCDEFULL;
+        assert(enuma_venus_encode_etb_ts(etb, sizeof(etb), 0x300u, 0x26000000u,
+                                         65536u, 1024u, 2u, 0x10u, ts, &elen) == 0);
+        assert(elen == ENUMA_HFI_SESSION_ETB_PKT_BYTES);
+        assert(etb[12] == 0x67u && etb[15] == 0x01u); /* time_stamp_hi LE */
+        assert(etb[16] == 0xEFu && etb[19] == 0x89u); /* time_stamp_lo LE */
+
+        uint8_t fbd[84];
+        memset(fbd, 0, sizeof(fbd));
+        fbd[0] = 84u;
+        fbd[4] = 0x08u; fbd[5] = 0x10u; fbd[6] = 0x22u; fbd[7] = 0x00u; /* FBD */
+        fbd[12] = 1u; /* stream_id = 1 (OPB) */
+        fbd[20] = 0u; /* error_type = 0 */
+        memcpy(fbd + 24, etb + 12, 8); /* timestamp hi/lo */
+        fbd[32] = 1u; /* EOS flag */
+        fbd[52] = 0x00u; fbd[53] = 0x40u; fbd[54] = 0x02u; /* filled_len = 0x24000 */
+        fbd[56] = 0u; /* offset */
+        fbd[80] = 5u; /* output_tag */
+        struct enuma_hfi_fbd_info fi;
+        assert(enuma_venus_parse_fbd(fbd, sizeof(fbd), &fi) == 0);
+        assert(fi.stream_id == 1u && fi.error_type == 0u && fi.timestamp == ts);
+        assert(fi.flags == 1u && fi.filled_len == 0x24000u && fi.offset == 0u && fi.output_tag == 5u);
+        assert(enuma_venus_parse_fbd(fbd, 64u, &fi) == -1);
+    }
+
     free(qmem);
     printf("ALL VENUS CORE UNIT TESTS PASSED\n");
     return 0;
