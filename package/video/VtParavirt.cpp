@@ -391,7 +391,7 @@ int vt_paravirt_attach(void) {
     vt_paravirt_oid.oid_descr = "VideoToolbox paravirtualization stage";
     vt_paravirt_oid.oid_version = SYSCTL_OID_VERSION;
     sysctl_register_oid(&vt_paravirt_oid);
-    uint32_t enabled = 0;   // enuma-venus=1 gates publication (default 0 / disabled)
+    uint32_t enabled = 1;   /* default ON; pass enuma-venus=0 to disable */
     PE_parse_boot_argn("enuma-venus", &enabled, sizeof enabled);
     return enabled ? publish() : 0;
 }

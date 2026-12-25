@@ -550,10 +550,10 @@ IOReturn EnumaBacklight::setProperties(OSObject *properties)
     if (!brtObj) {
         if (OSNumber *nits = OSDynamicCast(OSNumber, src->getObject("brightness-nits"))) {
             const int32_t rawNits = static_cast<int32_t>(nits->unsigned32BitValue());
-            if (rawNits <= 0 ||
-                (rawNits <= static_cast<int32_t>(ENUMA_BL_MIN_NITS << 16) && m_hwLevel > 100u)) {
+            if (rawNits <= static_cast<int32_t>(ENUMA_BL_MIN_NITS << 16)) {
                 // 21H461 CoreBrightness emits dummy brightness-nits=0 and min-nits (2.0 nits = 131072)
-                // sidecar writes during boot/wake; ignoring them prevents dropping to lvl=10.
+                // sidecar writes during boot/wake; unconditionally ignoring them prevents dropping
+                // low remembered brightness (e.g. lvl=52) down to lvl=10.
                 bl_hist_record(2u, static_cast<uint32_t>(rawNits), m_hwLevel);
                 return kIOReturnSuccess;
             }

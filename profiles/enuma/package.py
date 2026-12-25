@@ -55,12 +55,19 @@ BB_COREACC_TEXT_FIXUP = "backboardd,23bcc,03cd0114,c0035fd6"
 # str x0, [sp, #72] -> str xzr, [sp, #72] so scalar DisplayBrightness from DisplayOpen does not throw
 # -[__NSCFNumber objectForKey:@"NitsPhysical"] on brightness slider release after sleep/wake.
 CB_SLIDER_TELEMETRY_TEXT_FIXUP = "dyld_shared_cache_arm64.17,29e8088,e02700f9,ff2700f9"
-# Portrait 768pt keyboard width & .?123 fix (restored from 4a21db2):
-# UIKitCore UIKBScreenTraits idiom lookup (0x18a1a11c4, file_off 0x33f51c4).
-# At 1536x2458 @2x (768x1229 pt), w+h=1997 >= 1946, so mov w9, #6 -> mov w9, #0 skips the
-# scaled-compatibility idiom downgrade loop (26/24) and stays on native UIUserInterfaceIdiomPad (1),
-# fixing both initial right-shift and .?123 / Emoji keyplane switching.
-UIKB_TRAITS_800PT_TEXT_FIXUP = "dyld_shared_cache_arm64.03,33f51c4,c9008052,09008052"
+# Portrait 800pt / Landscape 1280pt keyboard width & .?123 fix (21H461 UIKitCore):
+# 1) UIKBScreenTraits idiom lookup (0x18a1a11c4, file_off 0x33f51c4):
+#    mov w9, #6 -> mov w9, #1 so Entry 0 (768x1024 -> idiom 0x1a) matches instead of skipping
+#    the loop (mov w9, #0 -> raw idiom 1).
+# 2) Riven derived-keyboard builder (0x18a2aee40..0x18a2afba8):
+#    At 1600x2560 @2x (800x1280 pt), long edge 1280.0 > 1210.0 (*(0x18b339e28)) sets w21=1
+#    and jumps via 0x18a2af574 to the 12.9" iPad Pro non-Pro branch (0x18a2af694), bypassing
+#    idiom 0x1a (0x18a2af8c4 -> 0x18a2afb40, Wildcat-Portrait 800x258 / Wildcat-Landscape 1280x343).
+UIKB_TRAITS_800PT_TEXT_FIXUP = "dyld_shared_cache_arm64.03,33f51c4,c9008052,29008052"
+UIKB_RIVEN_1280PT_TEXT_FIXUPS = (
+    "dyld_shared_cache_arm64.03,350348c,f5d79f1a,15008052",
+    "dyld_shared_cache_arm64.03,350356c,e8c79f1a,28008052",
+)
 # PUIPrivacyController::refreshLocationServicesAvailable (dyld_shared_cache_arm64.27, VA 0x1d9cc4e5c):
 # cbz x23, +44 -> b +44 so CommCenter XPC error falls through with nil subscriptions and caches @YES.
 PUI_LOCATION_AVAIL_TEXT_FIXUP = "dyld_shared_cache_arm64.27,50ece5c,770100b4,0b000014"
@@ -76,14 +83,14 @@ FIG_FLASHLIGHT_TEXT_FIXUPS = (
     "dyld_shared_cache_arm64.13,21ce54,e8d920b000cd46f9a1561594821a40f9,200080521f2003d51f2003d51f2003d5",
     "dyld_shared_cache_arm64.13,21ce64,af941494,1f2003d5",
 )
-# 1536x2458 @2x (768x1229 pt, exact Entry 0 768pt iPad width, 0.02% distortion, 6144B exact 256B-aligned pitch).
+# 1600x2560 @2x (800x1280 pt, 1:1 native panel, zero scaling, 6400B exact 256B-aligned pitch).
 KERNEL_ARGS = (
     "-v", "serial=3", "pmgr=2", "native-ufs-root=1", "sheng-pmgr=2",
     "offline-mobile-graphics-load=1", "offline-legacy-register=1", "offline-legacy-phase=4",
     "offline-legacy-gop=1", "offline-legacy-pm=1", "offline-legacy-validate=1",
     "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "sheng-vsync=120",
     "sheng-vsync-fixed=1", "sheng-fb-gpu=1", "sheng-dpu-scanout=2",
-    "fb-logical-w=1536", "fb-logical-h=2458", "dpu-scale=1", "dpu-ubwc=1",
+    "dpu-ubwc=1",
     "sheng-aks=1", "amfi_get_out_of_my_way=1", "sheng-disable-watchdogd=1", "sheng-lite=1", "-no_corpses", "-no_slto_panic",
     "ml-timeout-lock-panic-scale=40", "kt_fixed_zones=120", "use_contiguous_hint=0",
     "sheng-no-lc=1", "enuma-cpufreq=2",
@@ -235,7 +242,8 @@ def payload_step(out, kernel, audit, random_file, random_sha256, diag_level=2):
     text_fixups = list(ctx.board["payload"].get("text_fixups", ()))
     for fixup in (LS_PREFS_TEXT_FIXUP, LS_CONTAINER_WAIT_TEXT_FIXUP,
                   BB_COREACC_TEXT_FIXUP, CB_SLIDER_TELEMETRY_TEXT_FIXUP,
-                  UIKB_TRAITS_800PT_TEXT_FIXUP, PUI_LOCATION_AVAIL_TEXT_FIXUP,
+                  UIKB_TRAITS_800PT_TEXT_FIXUP, *UIKB_RIVEN_1280PT_TEXT_FIXUPS,
+                  PUI_LOCATION_AVAIL_TEXT_FIXUP,
                   *FIG_FLASHLIGHT_TEXT_FIXUPS):
         if fixup not in text_fixups:
             text_fixups.append(fixup)

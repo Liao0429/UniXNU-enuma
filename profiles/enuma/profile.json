@@ -2671,7 +2671,7 @@
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "5f1127eac625f62d8ccf7ac6a6ca195e6d96ff06f35837a22edf84c7f8370f7c",
+          "sha256": "49499a425d70f63483363d3ae16ce46af5bfa359f4d9800e8fd4845377be2b5b",
           "kind": "source"
         }
       ],
@@ -4183,7 +4183,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
+          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4285,7 +4285,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
+          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
         }
       ],
       "outputs": [
@@ -4312,7 +4312,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "e7a027e2d61ac49366cd4c6a01d2990ceaf353e10360ba8d5430c3ed57079d72"
+          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",
@@ -4373,7 +4373,7 @@
         },
         {
           "path": "../uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd",
-          "sha256": "6863a7074dc30cb4ee8167eacce88eb4a0c3bf9487e837b88c299ae18bb14eb7",
+          "sha256": "17d29a47fa1ba53956c6a3216616eda2e6c7c2e428e8c4d0becc2ed14beca9cd",
           "kind": "external"
         },
         {

@@ -34,7 +34,7 @@
          //   IOSurfaceID in CFSTR("Opd2404UbwcSurfId") so both subsequent producer frames AND cross-
          //   process WindowServer/screencapture consumers bind the identical UBWC4 companion!
 -        const BOOL nativeSize=desc.width==3000u && (desc.height==2120u || desc.height==2030u) && bpr==12032u;
-+        const BOOL nativeSize=(desc.width==3000u && (desc.height==2120u || desc.height==2030u) && bpr==12032u) || (desc.width==1536u && desc.height==2458u && bpr==6144u);
++        const BOOL nativeSize=(desc.width==3000u && (desc.height==2120u || desc.height==2030u) && bpr==12032u) || (desc.width==1536u && desc.height==2458u && bpr==6144u) || (desc.width==1600u && desc.height==2560u && bpr==6400u);
          const BOOL geomUbwcScanoutEligible =
              (planeCount <= 1u && plane == 0u && !bindBiPlanarYCbCr &&
               (fmt == NM_FMT_BGRA8_UNORM || fmt == NM_FMT_BGRA8_UNORM_SRGB) &&

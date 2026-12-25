@@ -36,11 +36,12 @@ def simulate_native_ufs_store_open(ud_first_lba, ud_last_lba, image_bytes=ROOT_I
 
 def test_uikb_screen_traits_text_fixup():
     src = (DEVICE / "profiles/enuma/package.py").read_text()
-    for arg in ('"fb-logical-w=1488"', '"fb-logical-h=2266"', '"dpu-scale=1"'):
-        assert arg in src, f"{arg} missing in profiles/enuma/package.py"
-    adt_toml = (DEVICE / "profiles/enuma/adt-arkv.toml").read_text()
-    assert "artwork-device-subtype = 2266" in adt_toml, "artwork-device-subtype must be 2266 (iPad mini 6 1488x2266)"
-    print("PASS: test_dpu_scale_ipad_pro_11_contract")
+    for removed in ('"fb-logical-w=', '"fb-logical-h=', '"dpu-scale=1"'):
+        assert removed not in src, f"{removed} should be removed for 1600x2560 1:1 scanout"
+    assert '"dyld_shared_cache_arm64.03,33f51c4,c9008052,29008052"' in src
+    assert '"dyld_shared_cache_arm64.03,350348c,f5d79f1a,15008052"' in src
+    assert '"dyld_shared_cache_arm64.03,350356c,e8c79f1a,28008052"' in src
+    print("PASS: test_1600x2560_1to1_and_uikb_text_fixups")
 
 
 def test_dynamic_rom_capacities_128g_256g_512g_1t():

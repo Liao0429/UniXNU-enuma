@@ -1701,8 +1701,9 @@ extern "C" void enuma_venus_start(void)
     if (!OSCompareAndSwap(0u, 1u, &s_started)) {
         return;
     }
-    uint32_t enabled = 0u;
-    if (!PE_parse_boot_argn("enuma-venus", &enabled, sizeof(enabled)) || enabled == 0u) {
+    uint32_t enabled = 1u;   /* default ON; pass enuma-venus=0 to disable */
+    PE_parse_boot_argn("enuma-venus", &enabled, sizeof(enabled));
+    if (enabled == 0u) {
         return;
     }
     /* Publish VideoToolbox paravirtualization driver early before mediaserverd starts */

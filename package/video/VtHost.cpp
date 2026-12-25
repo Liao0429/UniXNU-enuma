@@ -730,7 +730,10 @@ void pixelBufferAttributes(Session *s);
 int directMode() {
     static int mode = -1;
     if (mode < 0) {
-        int value = 0; /* default copyFrame on 21H461: avoids IOSurface pool starvation (err 82) & ensures full dc civac */
+        // Default vt-direct=0: on 21H461 <enuma-serial>, vt-direct=1 triggers SMMU CB8 fault
+        // FSR=0x80000402 (MULTI|TF, irq=17440647) because WebKit IOSurface pages are
+        // outside the CB8 0x26000000..0x35FFFFFF mapped pool; keep copyFrame safe path.
+        int value = 0; /* pass vt-direct=1 only when IOSurface pool is mapped in CB8 */
         PE_parse_boot_argn("vt-direct", &value, sizeof value);
         mode = value;
     }
