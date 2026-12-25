@@ -610,6 +610,62 @@ static bool enable_gdsc(void *cc_va, uint32_t off)
     return false;
 }
 
+extern "C" {
+volatile uint32_t enuma_venus_clk_diag[2] = {0};
+}
+
+static bool enable_video_pll0_and_mvs0_rcg(void *cc_va)
+{
+    uint32_t mode = mmio_rd32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE);
+    if (mode == 0xFFFFFFFFu) {
+        return false;
+    }
+    if ((mode & 0x80000005u) != 0x80000005u) {
+        /* 37.5 * 19.2 MHz = 720 MHz (SVS corner per upstream Linux videocc-sm8250.c) */
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_L_VAL, 0x25u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_CAL_L_VAL, 0x44u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_ALPHA_VAL, 0x8000u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_CONFIG_CTL, 0x20485699u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_CONFIG_CTL_U, 0x00002261u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_CONFIG_CTL_U1, 0x329A699Cu);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_USER_CTL, 0x00000001u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_USER_CTL_U, 0x00000805u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_USER_CTL_U1, 0x0u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_OPMODE, 0x0u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE, 0x6u);
+        IODelay(10u);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_OPMODE, 0x1u);
+        bool locked = false;
+        for (uint32_t i = 0u; i < 500u; ++i) {
+            if ((mmio_rd32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE) & 0x80000000u) != 0u) {
+                locked = true;
+                break;
+            }
+            IODelay(10u);
+        }
+        if (!locked) {
+            enuma_venus_clk_diag[0] = mmio_rd32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE);
+            return false;
+        }
+        uint32_t cur = mmio_rd32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE);
+        mmio_wr32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE, cur | 0x1u);
+    }
+
+    uint32_t cfg = (mmio_rd32(cc_va, ENUMA_VIDEOCC_MVS0_CFG_RCGR) & ~0x071Fu) | (1u << 8) | 1u;
+    mmio_wr32(cc_va, ENUMA_VIDEOCC_MVS0_CFG_RCGR, cfg);
+    uint32_t cmd = mmio_rd32(cc_va, ENUMA_VIDEOCC_MVS0_CMD_RCGR) | 1u;
+    mmio_wr32(cc_va, ENUMA_VIDEOCC_MVS0_CMD_RCGR, cmd);
+    for (uint32_t i = 0u; i < 500u; ++i) {
+        if ((mmio_rd32(cc_va, ENUMA_VIDEOCC_MVS0_CMD_RCGR) & 1u) == 0u) {
+            break;
+        }
+        IODelay(10u);
+    }
+    enuma_venus_clk_diag[0] = mmio_rd32(cc_va, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE);
+    enuma_venus_clk_diag[1] = mmio_rd32(cc_va, ENUMA_VIDEOCC_MVS0_CFG_RCGR);
+    return true;
+}
+
 static void venus_bringup_worker(void *, wait_result_t)
 {
     /* Wait until lockscreen is fully live so COM4 and boot are never impacted */
@@ -651,9 +707,12 @@ static void venus_bringup_worker(void *, wait_result_t)
         return;
     }
 
-    /* 1b. Enable VIDEOCC AHB/XO clocks, MVS0C/MVS0 GDSCs & branch clocks (fail-closed before VIDC!) */
+    /* 1b. Enable VIDEOCC AHB/XO clocks, VIDEO_PLL0 (720 MHz), MVS0 RCG, MVS0C/MVS0 GDSCs & branch clocks */
     bool v_ahb = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_AHB_CBCR);
     bool v_xo  = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_XO_CBCR);
+    bool pll_ok = enable_video_pll0_and_mvs0_rcg(g_videocc_va);
+    IOLog("EnumaVenus: VIDEO_PLL0 ok=%d mode=0x%08x mvs0_rcg=0x%08x\n",
+          pll_ok ? 1 : 0, enuma_venus_clk_diag[0], enuma_venus_clk_diag[1]);
     bool c_on  = enable_gdsc(g_videocc_va, ENUMA_VIDEOCC_MVS0C_GDSCR);
     bool c_clk = enable_cbcr(g_videocc_va, ENUMA_VIDEOCC_MVS0C_CBCR);
     bool m_on  = enable_gdsc(g_videocc_va, ENUMA_VIDEOCC_MVS0_GDSCR);

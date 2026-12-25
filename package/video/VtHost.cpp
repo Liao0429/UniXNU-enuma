@@ -68,6 +68,9 @@ volatile uint32_t vt_host_frames_skipped;   // of those, never given to the devi
 volatile uint32_t vt_host_error_stage;
 volatile int32_t vt_host_error_value;
 volatile uint32_t vt_host_replies, vt_host_unknown, vt_host_last_unknown;
+volatile uint32_t vt_host_last_msg;
+volatile int32_t vt_host_last_dfrm_err;
+volatile uint32_t vt_host_idle_closes;
 // The host's last diagnostic lines, a compact ring of 8 to save kernel __DATA (IOLog also prints to kernel log).
 char vt_host_trace[8][112];
 volatile uint32_t vt_host_trace_count;
@@ -1007,9 +1010,10 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
     const SurfaceView surface = s->replySurface;
     if (bytesused) {
         // The VPU wrote the picture past this CPU's caches: drop every line over the full Y+UV buffer before reading.
-        if (buffer.buffer) buffer.buffer->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
         if (&enuma_venus_dcache_sync && buffer.bytes && buffer.length) {
             enuma_venus_dcache_sync(buffer.bytes, uint32_t(buffer.length));
+        } else if (buffer.buffer) {
+            buffer.buffer->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
         }
         copyFrame(s, buffer, surface);
     }
@@ -1490,6 +1494,7 @@ void workerMain(void *argument, wait_result_t) {
             IOLockUnlock(s->lock);
             if (finish) replyStatus(s->client, h, 0);
             if (evicted) logEnd(s, "let go");
+            else vt_host_idle_closes = vt_host_idle_closes + 1;
             closeDevice(s);
             IOLockLock(s->lock);
             break;
@@ -2867,6 +2872,7 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
         return 0;
     }
     IOLockLock(c->lock);
+    vt_host_last_msg = h.type;
     Session *s = findSession(c, h.uuid);
     switch (h.type) {
     case cc("decs"): decoderList(c, h); break;
@@ -2963,6 +2969,7 @@ int vt_host_message(void *host, const uint8_t *m, uint32_t n, const uint32_t *su
         }
         const int error = s ? queueFrameAnswered(s, m, n, h.request, sync) : -12903;
         if (error == Deferred) break;
+        if (error != 0) vt_host_last_dfrm_err = error;
         uint8_t buffer[128];
         Writer w(buffer, sizeof buffer);
         w.header(h.type, FlagReply, h.uuid, h.request);

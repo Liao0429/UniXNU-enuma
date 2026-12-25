@@ -48,6 +48,21 @@ extern "C" {
 #define ENUMA_GCC_VIDEO_XO_CBCR         0x0B03Cu
 
 /* VIDEOCC GDSC & CBCR offsets (from fdt-live.dts & upstream Linux videocc-sm8250.c) */
+#define ENUMA_VIDEOCC_PLL0_BASE         0x042Cu
+#define ENUMA_PLL_OFF_MODE              0x00u
+#define ENUMA_PLL_OFF_L_VAL             0x04u
+#define ENUMA_PLL_OFF_CAL_L_VAL         0x08u
+#define ENUMA_PLL_OFF_USER_CTL          0x0Cu
+#define ENUMA_PLL_OFF_USER_CTL_U        0x10u
+#define ENUMA_PLL_OFF_USER_CTL_U1       0x14u
+#define ENUMA_PLL_OFF_CONFIG_CTL        0x18u
+#define ENUMA_PLL_OFF_CONFIG_CTL_U      0x1Cu
+#define ENUMA_PLL_OFF_CONFIG_CTL_U1     0x20u
+#define ENUMA_PLL_OFF_STATUS            0x30u
+#define ENUMA_PLL_OFF_OPMODE            0x38u
+#define ENUMA_PLL_OFF_ALPHA_VAL         0x40u
+#define ENUMA_VIDEOCC_MVS0_CMD_RCGR     0x0B94u
+#define ENUMA_VIDEOCC_MVS0_CFG_RCGR     0x0B98u
 #define ENUMA_VIDEOCC_MVS0C_GDSCR       0x0BF8u
 #define ENUMA_VIDEOCC_MVS0C_CBCR        0x0C34u
 #define ENUMA_VIDEOCC_MVS1C_GDSCR       0x0C98u

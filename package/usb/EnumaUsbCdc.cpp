@@ -72,6 +72,7 @@ extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_venus_clk_diag[2] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_media_diag[14] __attribute__((weak_import));
 extern "C" char enuma_venus_fw_ver[64] __attribute__((weak_import));
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap) __attribute__((weak_import));
@@ -90,6 +91,9 @@ extern "C" volatile int32_t vt_host_error_value __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_direct __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_copies __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_frames_dropped __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_last_msg __attribute__((weak_import));
+extern "C" volatile int32_t vt_host_last_dfrm_err __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_idle_closes __attribute__((weak_import));
 extern "C" char vt_host_trace[8][112] __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_trace_count __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
@@ -2651,9 +2655,11 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                          enuma_venus_media_diag[8], enuma_venus_media_diag[9]);
                 tx_enqueue_str(c, line);
                 snprintf(line, sizeof(line),
-                         "VMEDIA2 etb_tx=%u ftb_tx=%u sfail=0x%x/0x%x\r\n",
+                         "VMEDIA2 etb_tx=%u ftb_tx=%u sfail=0x%x/0x%x pll=0x%x rcg=0x%x\r\n",
                          enuma_venus_media_diag[10], enuma_venus_media_diag[11],
-                         enuma_venus_media_diag[12], enuma_venus_media_diag[13]);
+                         enuma_venus_media_diag[12], enuma_venus_media_diag[13],
+                         &enuma_venus_clk_diag ? enuma_venus_clk_diag[0] : 0u,
+                         &enuma_venus_clk_diag ? enuma_venus_clk_diag[1] : 0u);
                 tx_enqueue_str(c, line);
             }
         } else {
@@ -2674,7 +2680,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         char line[256];
         if (&vt_paravirt_stage) {
             snprintf(line, sizeof(line),
-                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u dir=%u cp=%u drp=%u err=%u(%u:%d)\r\n",
+                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u dir=%u cp=%u drp=%u err=%u(%u:%d) lm=0x%x de=%d ic=%u\r\n",
                      vt_paravirt_stage, vt_paravirt_opens, vt_paravirt_messages,
                      vt_paravirt_sent, vt_paravirt_dropped,
                      vt_paravirt_selectors[0], vt_paravirt_selectors[3],
@@ -2686,7 +2692,10 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      &vt_host_frames_dropped ? vt_host_frames_dropped : 0u,
                      &vt_host_errors ? vt_host_errors : 0u,
                      &vt_host_error_stage ? vt_host_error_stage : 0u,
-                     &vt_host_error_value ? vt_host_error_value : 0);
+                     &vt_host_error_value ? vt_host_error_value : 0,
+                     &vt_host_last_msg ? vt_host_last_msg : 0u,
+                     &vt_host_last_dfrm_err ? vt_host_last_dfrm_err : 0,
+                     &vt_host_idle_closes ? vt_host_idle_closes : 0u);
             tx_enqueue_str(c, line);
             if (&vt_host_trace_count && &vt_host_trace) {
                 uint32_t tc = vt_host_trace_count;
