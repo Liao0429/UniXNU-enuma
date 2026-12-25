@@ -437,6 +437,10 @@ static void handle_sequence_changed(MediaSession *s, uint32_t new_w, uint32_t ne
     uint32_t dpb_sz = s->dpb_size > s->cap_sizeimage ? s->dpb_size : s->cap_sizeimage;
     dpb_sz = align_up(dpb_sz, 4096u);
 
+    if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), s->id, ENUMA_HFI_BUFFER_OUTPUT, s->width, s->height, &plen) == 0)
+        (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
+    if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), s->id, ENUMA_HFI_BUFFER_OUTPUT2, s->width, s->height, &plen) == 0)
+        (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
     if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), s->id, ENUMA_HFI_BUFFER_OUTPUT, dpb_slots, &plen) == 0)
         (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
     if (enuma_venus_encode_set_buf_count(pkt, sizeof(pkt), s->id, ENUMA_HFI_BUFFER_OUTPUT2, cap_slots, &plen) == 0)
@@ -616,7 +620,18 @@ static void rx_dispatcher_thread(void *, wait_result_t)
             IOLockUnlock(g_media_lock);
             deliver_events(batch, bcnt, sink, ctx);
         }
-        if (!got_any) IOSleep(4u);
+        if (!got_any) {
+            bool any_active = false;
+            IOLockLock(g_media_lock);
+            for (unsigned i = 0; i < kMaxSessions; ++i) {
+                if (g_sessions[i].used && g_sessions[i].hfi_open && !g_sessions[i].closing) {
+                    any_active = true;
+                    break;
+                }
+            }
+            IOLockUnlock(g_media_lock);
+            IOSleep(any_active ? 1u : 10u);
+        }
     }
 }
 

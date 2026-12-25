@@ -58,6 +58,7 @@ extern "C" {
 int proc_selfpid(void);
 ipc_space_t get_task_ipcspace(task_t task);
 kern_return_t mach_port_deallocate(ipc_space_t space, mach_port_name_t name);
+void enuma_venus_dcache_sync(const void *va, uint32_t len) __attribute__((weak_import));
 
 // For the boot log: sessions made, frames given, frames emitted, errors; the last error's stage and value.
 volatile uint32_t vt_host_sessions, vt_host_frames_in, vt_host_frames_out, vt_host_errors;
@@ -726,7 +727,7 @@ void pixelBufferAttributes(Session *s);
 int directMode() {
     static int mode = -1;
     if (mode < 0) {
-        int value = 1;
+        int value = 0; /* default copyFrame on 21H461: avoids IOSurface pool starvation (err 82) & ensures full dc civac */
         PE_parse_boot_argn("vt-direct", &value, sizeof value);
         mode = value;
     }
@@ -936,6 +937,9 @@ void copyFrame(Session *s, const Mapped &from, const SurfaceView &to) {
                 row(surface + to.plane[1].offset + y * to.plane[1].bytesPerRow, chroma + uint64_t(y) * s->captureStride, width,
                     to.plane[1].bytesPerRow);
         }
+        if (&enuma_venus_dcache_sync && to.size) {
+            enuma_venus_dcache_sync(surface, uint32_t(to.size));
+        }
     }
     OSSafeReleaseNULL(map);
     memory->complete();
@@ -1002,9 +1006,11 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
     memcpy(pixelBuffer, s->replyUuid, 16);
     const SurfaceView surface = s->replySurface;
     if (bytesused) {
-        // The VPU wrote the picture past this CPU's caches: the lines an earlier frame's copy left over the buffer are dropped
-        // before it is read.
-        if (buffer.buffer) buffer.buffer->performOperation(kIOMemoryIncoherentIOFlush, 0, bytesused);
+        // The VPU wrote the picture past this CPU's caches: drop every line over the full Y+UV buffer before reading.
+        if (buffer.buffer) buffer.buffer->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
+        if (&enuma_venus_dcache_sync && buffer.bytes && buffer.length) {
+            enuma_venus_dcache_sync(buffer.bytes, uint32_t(buffer.length));
+        }
         copyFrame(s, buffer, surface);
     }
     // Demt: the frame, decoded into that pixel buffer.
@@ -1285,6 +1291,9 @@ bool feedInput(Session *s) {
     Mapped &out = s->output[index];
     const uint32_t size = input.size < out.length ? input.size : uint32_t(out.length);
     memcpy(out.bytes, input.bytes, size);
+    if (&enuma_venus_dcache_sync && out.bytes && size) {
+        enuma_venus_dcache_sync(out.bytes, size);
+    }
     IOFree(input.bytes, input.capacity);
     V4l2Buffer b = {};
     b.index = index; b.type = TypeOutputMplane;

@@ -86,6 +86,11 @@ extern "C" volatile uint32_t vt_host_frames_out __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_errors __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_error_stage __attribute__((weak_import));
 extern "C" volatile int32_t vt_host_error_value __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_direct __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_copies __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_frames_dropped __attribute__((weak_import));
+extern "C" char vt_host_trace[8][112] __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_trace_count __attribute__((weak_import));
 extern "C" void enuma_sensors_get_telemetry(void *out) __attribute__((weak_import));
 extern "C" const char *enuma_sensors_get_frpc_trace(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
@@ -2653,17 +2658,28 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         char line[256];
         if (&vt_paravirt_stage) {
             snprintf(line, sizeof(line),
-                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u err=%u(%u:%d)\r\n",
+                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u dir=%u cp=%u drp=%u err=%u(%u:%d)\r\n",
                      vt_paravirt_stage, vt_paravirt_opens, vt_paravirt_messages,
                      vt_paravirt_sent, vt_paravirt_dropped,
                      vt_paravirt_selectors[0], vt_paravirt_selectors[3],
                      &vt_host_sessions ? vt_host_sessions : 0u,
                      &vt_host_frames_in ? vt_host_frames_in : 0u,
                      &vt_host_frames_out ? vt_host_frames_out : 0u,
+                     &vt_host_direct ? vt_host_direct : 0u,
+                     &vt_host_copies ? vt_host_copies : 0u,
+                     &vt_host_frames_dropped ? vt_host_frames_dropped : 0u,
                      &vt_host_errors ? vt_host_errors : 0u,
                      &vt_host_error_stage ? vt_host_error_stage : 0u,
                      &vt_host_error_value ? vt_host_error_value : 0);
             tx_enqueue_str(c, line);
+            if (&vt_host_trace_count && &vt_host_trace) {
+                uint32_t tc = vt_host_trace_count;
+                uint32_t start = (tc > 4u) ? (tc - 4u) : 0u;
+                for (uint32_t ti = start; ti < tc; ++ti) {
+                    snprintf(line, sizeof(line), "  VT[%u] %s\r\n", ti, vt_host_trace[ti % 8u]);
+                    tx_enqueue_str(c, line);
+                }
+            }
         } else {
             tx_enqueue_str(c, "VTPV not linked\r\n");
         }
