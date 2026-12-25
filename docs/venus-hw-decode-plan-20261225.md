@@ -91,7 +91,15 @@ iPadOS App (Safari / Bilibili / Photos)
     - `BEFORE SAFARI`: `VENUS st=3 err=0 fw=1974900 irq=6 hfi=ok smmu=0 ctrl=0x40000001 pas=0 ver=14:VIDEO.VPU.1.0-00099-PROD-1`、`VTPV stage=2 opens=0 msgs=0 sent=0 drop=0 sel0=0 sel3=0 sess=0 in=0 out=0 err=0(0:0)`
     - `AFTER SAFARI`: **`VTPV stage=2 opens=1 msgs=1 sent=1 drop=0 sel0=1 sel3=1 sess=0 in=0 out=0 err=0(0:0)`**（Safari/`WebKit.GPU` 完成 `IOUserClient` 打开、缓冲/队列映射 `sel0=1`、发送 `'vtpv'` `decs` 发现请求 `sel3=1` 并零丢包收到 `VtHost` 应答 `sent=1 drop=0 err=0(0:0)`）。
     - 全栈零回归：`DPU_DIRECT flips=638 map=6 mfail=0 slow=0 maxus=8365`、`smmu=0`、零崩溃。
-  - **留待下轮收尾**：① 阶段 2：在 `EnumaVenus.cpp` 中查明 `SEQUENCE_CHANGED` 后 `SFR` 报 `NOC error: isr_status:0x40, PC1:0xdeadbead, PC2:0x0, CPU access`（已在 `137251d` 加入 `RELEASE_BUFFERS (0x21100b)` + `320×240` IDR + `SFR` 打印，`RELEASE_BUFFERS` 已实测 `22100c:0 22100c:0`），拿到非零线性 NV12 `FBD` 与确定性 CRC32；② 阶段 3：补齐 `EnumaVenusMedia.cpp` 的后台 HFI RX 事件分发线程（`MediaEvtDqbuf` / `MediaEvtEvent`），在内置 Safari 播放 1080p H.264/HEVC 视频验收 `sess > 0, in > 0, out > 0, smmu = 0` 与画面色彩。
+  - **阶段 2 闭环验收（`0ebe24b`）**：
+    - 根因：① 物理 DMA 缓冲落在 `venus_ns` 上限 `0xE0000000` 之上（`0xe1f0d000/e1f1d000/e301b000`），触发 `NOC error: isr_status:0x40, PC1:0xdeadbead`；② CB8 Stage-1 页表项缺 `AP[2:1]=0b01`（`CB_FSR=0x80000408`）。
+    - 修复：在 `EnumaVenus.cpp` 启用共享 SMMU-500 CB8 Stage-1（`T0SZ=30` 恒等映射保护音频与 `hfi_pa`，`0x26000000..0x35FFFFFF` 256 MiB 专用 Venus IOVA 池，`kSmmuDescApRw = 1ULL << 6`）。
+    - 实机连续两次 `COM4 venus-test` 完全一致：`cyc=10/10 last=0 ib=5 ld=0 st=0 ebd=0 fbd=0 b=147456 off=0 nz=115199 ny=64000 nuv=26879 crc=0x0b30e7af evt=1(0x1000003) cs=0x40000001 pa=0x26669000/26679000/26879000 smmu=0`；共享 CB8 音频 `AUDIO st=5 amps=8/8 lpass=5 AUDIO_HALO ok=8/8` 零回归。
+  - **阶段 3 零拷贝分发器上线（`11bf52a`）**：
+    - 完成跨仓核查（`pubglite55-UniXNU-nuwa` / `Kerfand-UniXNU-fuxi` `IrisMedia.cpp`）：修正 `iris_media_card()` 含 `"decoder"`、`IocEnumFramesizes type=3`、`IocQuerybuf plane.length`、无锁 `MediaEvtDqbuf`；`CAPTURE` 返回 `fmt->height = h_align` 对齐 `VtHost.cpp:900` 线性 NV12 色度偏移。
+    - 新增 `enuma_venus_encode_etb_ts()` / `enuma_venus_parse_fbd()`（`test_venus` ASan+UBSan PASS）、`enuma_venus_pause_rx()` 与 `EnumaVenusMedia.cpp` 后台 HFI RX 事件分发线程 + CB8 零拷贝映射。
+    - 实机复核：`venus-test` 与 RX 线程共存通过（`crc=0x0b30e7af smmu=0`）；内置 Safari 启动 `VTPV stage=2 opens=1 msgs=1 sent=1 drop=0 sel0=1 sel3=1 sess=0 in=0 out=0 err=0(0:0)`（`DPU_DIRECT flips=1067 mfail=0 slow=0`）。
+    - 待用户在内置 Safari 播放 1080p H.264 视频后读取 `COM4 vtpv` / `COM4 venus` / `COM4 snap` 完成 `sess > 0, in > 0, out > 0, err = 0, smmu = 0` 与画面色彩实测验收。
 
 ## 6. 关键风险与缓解
 
