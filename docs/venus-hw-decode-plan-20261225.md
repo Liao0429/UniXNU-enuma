@@ -99,7 +99,17 @@ iPadOS App (Safari / Bilibili / Photos)
     - 完成跨仓核查（`pubglite55-UniXNU-nuwa` / `Kerfand-UniXNU-fuxi` `IrisMedia.cpp`）：修正 `iris_media_card()` 含 `"decoder"`、`IocEnumFramesizes type=3`、`IocQuerybuf plane.length`、无锁 `MediaEvtDqbuf`；`CAPTURE` 返回 `fmt->height = h_align` 对齐 `VtHost.cpp:900` 线性 NV12 色度偏移。
     - 新增 `enuma_venus_encode_etb_ts()` / `enuma_venus_parse_fbd()`（`test_venus` ASan+UBSan PASS）、`enuma_venus_pause_rx()` 与 `EnumaVenusMedia.cpp` 后台 HFI RX 事件分发线程 + CB8 零拷贝映射。
     - 实机复核：`venus-test` 与 RX 线程共存通过（`crc=0x0b30e7af smmu=0`）；内置 Safari 启动 `VTPV stage=2 opens=1 msgs=1 sent=1 drop=0 sel0=1 sel3=1 sess=0 in=0 out=0 err=0(0:0)`（`DPU_DIRECT flips=1067 mfail=0 slow=0`）。
-    - 待用户在内置 Safari 播放 1080p H.264 视频后读取 `COM4 vtpv` / `COM4 venus` / `COM4 snap` 完成 `sess > 0, in > 0, out > 0, err = 0, smmu = 0` 与画面色彩实测验收。
+  - **阶段 3 1080p 真硬解闭环与 30 分钟长稳验收（`05eed6a` + `2053937` + `8de83ea`）**：
+    - `05eed6a`：按上游 Linux `hfi_helper.h` 修正 HFI V6 `struct hfi_buffer_requirements` 真实 `count_min` 偏移 **`+12`（`hold_count`）**，`IntBuf.size` 保留原始 `bsize`，`finish_capture_reconf_locked()` 补发 `INPUT` 与更新后 `OUTPUT` 计数并在 `SESSION_CONTINUE` 前保活 `mvs0`；`CaptureInFlight` 提至 `20`，`EnumaUsbCdc.cpp` 新增 `VMEDIA2` 遥测；实机打通 1080p `in=1774 out=1774 cp=1774 drp=0 err=0(0:0)`。
+    - `2053937`：实现 `CidDecDisplayDelayEnable`/`CidDecDisplayDelay` → `ENUMA_HFI_PROP_PARAM_VDEC_OUTPUT_ORDER (0x01203005)` = `DECODE (0x01000002)` + `WORK_MODE_1`，根治 `VtHost` 解码序 `frame` ID 与 Venus 显示序 POC 重排错配导致的画面乱序抽搐（`test_venus.c` 补齐单测）。
+    - `8de83ea`：按上游 Linux `videocc-sm8250.c` / `CLK_ALPHA_PLL_TYPE_LUCID`（`OPMODE=0x38, ALPHA_VAL=0x40, CAL_L_VAL=0x44, USER_CTL_U1=0`）锁频 **`VIDEO_PLL0` 720 MHz** 并切换 **`MVS0 RCG`（`0x100101`）**，根治此前 `19.2 MHz` `bi_tcxo` 回退时钟导致的 `15 FPS` 半速与每 `30s/~900 帧` 断流卡停；去掉 `VtHost.cpp` 重复 capture cache flush 并补充 `pll/rcg/lm/de/ic` 遥测。
+    - **实机长稳遥测（内置 Safari 1080p B 站实播 30+ 分钟）**：
+      - `VTPV stage=2 opens=7 msgs=139666 sent=139691 drop=0 sel0=37 sel3=139666 sess=8 in=45967 out=45940 dir=0 cp=45940 drp=27 err=0(0:0) lm=0x6466696e de=0 ic=15`
+      - `VENUS st=3 err=0 fw=1974900 irq=179425 hfi=ok smmu=0 ctrl=0x40000001 pas=0 ver=14:VIDEO.VPU.1.0-00099-PROD-1`
+      - `VMEDIA seq=15 ebd=45968 fbd0=0 fbd1=45952(nz=45941) dpb=8/3153920 opb=10/3133440 err=0x0`
+      - `VMEDIA2 etb_tx=45967 ftb_tx=46112 sfail=0x0/0x0 pll=0xd8000007 rcg=0x100101`
+      - 实测温度与电量：`soc_max=50.2°C`、`gpu=49.4°C`、`batt m_soc=99 m_mv=4471 m_ma=+314 m_t=28°C`（净补电）；Webcam 逐帧核验 `25.0 FPS` 满速推进、无乱序抽搐、无偏绿、无花屏。
+    - **收口门禁**：`test_venus`（`-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined`）PASS、`scripts/test_enuma_adt_gate.py` 10/10 PASS、`bk check inputs --deny-history` 458/458 PASS；默认保持 `enuma-venus=0`。
 
 ## 6. 关键风险与缓解
 
