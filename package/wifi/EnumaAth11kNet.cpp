@@ -42,6 +42,7 @@ extern int proc_pid(struct proc *) __attribute__((weak_import));
 #include <kern/locks.h>
 #include <kern/thread.h>
 #include <kern/thread_call.h>
+#include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <stdarg.h>
 #include "nw_abi.h"
@@ -124,6 +125,7 @@ uint8_t gMac[6];
 lck_grp_t *gGrp;
 lck_mtx_t *gLock;
 bool gPower = true;
+bool gHwCsum = true;
 uint32_t gPowerSaveMode = 1u;  // 802.11 PS mode requested by Apple80211 (0=off, 1=fast PS, 2=max PS)
 bool gLinkSuppressed;
 bool gKeyed;
@@ -595,7 +597,37 @@ void note_packet(void *context, size_t length, nw_packet_reader reader, bool out
     }
 }
 
-void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
+void apply_rx_csum(mbuf_t m, const uint8_t *frame, size_t held, size_t length, uint32_t csum_flags) {
+    if (!gHwCsum || !(csum_flags & NW_CSUM_RX_VALID) || held < 34) return;
+    const unsigned ethType = static_cast<unsigned>(frame[12]) << 8 | frame[13];
+    if (ethType == 0x0800u) {
+        const uint8_t *ip = frame + 14;
+        const unsigned ihl = static_cast<unsigned>(ip[0] & 0x0fu) * 4u;
+        const unsigned total = static_cast<unsigned>(ip[2]) << 8 | ip[3];
+        const unsigned frag = (static_cast<unsigned>(ip[6]) << 8 | ip[7]) & 0x3fffu;
+        if ((ip[0] >> 4) != 4u || ihl != 20u || frag != 0u || total < 20u || 14u + total > length) return;
+        const uint8_t proto = ip[9];
+        if (proto == 6u && total >= 40u) {
+            mbuf_set_csum_performed(m, MBUF_CSUM_DID_IP | MBUF_CSUM_IP_GOOD | MBUF_CSUM_DID_DATA | MBUF_CSUM_PSEUDO_HDR, 0xffffu);
+        } else if (proto == 17u && total >= 28u && held >= 42u && (frame[40] | frame[41]) != 0u) {
+            mbuf_set_csum_performed(m, MBUF_CSUM_DID_IP | MBUF_CSUM_IP_GOOD | MBUF_CSUM_DID_DATA | MBUF_CSUM_PSEUDO_HDR, 0xffffu);
+        } else {
+            mbuf_set_csum_performed(m, MBUF_CSUM_DID_IP | MBUF_CSUM_IP_GOOD, 0u);
+        }
+    } else if (ethType == 0x86ddu && held >= 62u) {
+        const uint8_t *ip6 = frame + 14;
+        const unsigned plen = static_cast<unsigned>(ip6[4]) << 8 | ip6[5];
+        const uint8_t nh = ip6[6];
+        if ((ip6[0] >> 4) != 6u || 14u + 40u + plen > length) return;
+        if (nh == 6u && plen >= 20u) {
+            mbuf_set_csum_performed(m, MBUF_CSUM_DID_DATA | MBUF_CSUM_PSEUDO_HDR, 0xffffu);
+        } else if (nh == 17u && plen >= 8u && (frame[60] | frame[61]) != 0u) {
+            mbuf_set_csum_performed(m, MBUF_CSUM_DID_DATA | MBUF_CSUM_PSEUDO_HDR, 0xffffu);
+        }
+    }
+}
+
+void on_rx_packet_ex(void *context, size_t length, nw_packet_reader reader, uint32_t csum_flags) {
     if (!gIf || length < 14) return;
     enum : size_t { Align = 2 };
     mbuf_t m = allocate_rx(length + Align);
@@ -620,9 +652,12 @@ void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
         first = false;
     }
     if (done != length) { mbuf_freem(m); return; }
-    note_frame(static_cast<const uint8_t *>(mbuf_data(m)), mbuf_len(m), false);
+    const uint8_t *frame = static_cast<const uint8_t *>(mbuf_data(m));
+    const size_t held = mbuf_len(m);
+    note_frame(frame, held, false);
     mbuf_pkthdr_setlen(m, length);
     mbuf_pkthdr_setrcvif(m, gIf);
+    apply_rx_csum(m, frame, held, length, csum_flags);
     void *ethHdr = mbuf_data(m);
     mbuf_pkthdr_setheader(m, ethHdr);
     mbuf_adj(m, 14);
@@ -633,17 +668,21 @@ void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
     gRxTail = m;
     gRxPendingPackets++;
     gRxPendingBytes += static_cast<uint32_t>(length);
-    if (gRxPendingPackets >= 64) flush_rx();
+    if (gRxPendingPackets >= 128) flush_rx();
+}
+
+void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
+    on_rx_packet_ex(context, length, reader, 0u);
 }
 
 int flat_read(void *context, size_t offset, void *destination, size_t length) {
     memcpy(destination, static_cast<uint8_t *>(context) + offset, length);
     return 0;
 }
-void on_rx(const uint8_t *eth, size_t length) { on_rx_packet(const_cast<uint8_t *>(eth), length, flat_read); }
+void on_rx(const uint8_t *eth, size_t length) { on_rx_packet_ex(const_cast<uint8_t *>(eth), length, flat_read, 0u); }
 
 const struct nw_wifi_events gEvents = {
-    on_scan_done, on_connect_done, on_link_lost, on_rx, flush_rx, on_rx_packet, on_link_update, nullptr,
+    on_scan_done, on_connect_done, on_link_lost, on_rx, flush_rx, on_rx_packet, on_link_update, on_rx_packet_ex,
 };
 
 int mbuf_read(void *context, size_t offset, void *destination, size_t length) {
@@ -651,22 +690,47 @@ int mbuf_read(void *context, size_t offset, void *destination, size_t length) {
 }
 void mbuf_release(void *context) { mbuf_freem(static_cast<mbuf_t>(context)); }
 
-errno_t if_output(ifnet_t, mbuf_t m) {
+errno_t wifi_tx_errno(int result) {
+    switch (result) {
+    case -12: return ENOMEM;
+    case -22: return EINVAL;
+    case -105: return ENOBUFS;
+    default: return ENOBUFS;
+    }
+}
+
+errno_t if_output(ifnet_t ifp, mbuf_t m) {
     const size_t length = mbuf_pkthdr_len(m);
+    errno_t error = EINVAL;
+    ifnet_t target = ifp ? ifp : gIf;
     if (length >= 14 && length <= 2000) {
-        if (gIf) bpf_tap_out(gIf, DLT_EN10MB, m, nullptr, 0);
+        if (target) bpf_tap_out(target, DLT_EN10MB, m, nullptr, 0);
         if (mbuf_len(m) >= length) note_frame(static_cast<const uint8_t *>(mbuf_data(m)), length, true);
         else note_packet(m, length, mbuf_read, true);
-        if (nw_wifi_tx_packet(m, length, mbuf_read, mbuf_release)) {
+        uint32_t csumFlags = 0u;
+        if (gHwCsum) {
+            mbuf_csum_request_flags_t req = 0;
+            uint32_t val = 0;
+            mbuf_get_csum_requested(m, &req, &val);
+            if (req & MBUF_CSUM_REQ_TCP) csumFlags |= NW_CSUM_TX_TCP4;
+            if (req & MBUF_CSUM_REQ_UDP) csumFlags |= NW_CSUM_TX_UDP4;
+            if (req & MBUF_CSUM_REQ_TCPIPV6) csumFlags |= NW_CSUM_TX_TCP6;
+            if (req & MBUF_CSUM_REQ_UDPIPV6) csumFlags |= NW_CSUM_TX_UDP6;
+        }
+        int wakeNeeded = 0;
+        const int result = nw_wifi_tx_packet_ex(m, length, mbuf_read, mbuf_release, csumFlags, &wakeNeeded);
+        if (result) {
             ++gTxRefused;
+            error = wifi_tx_errno(result);
         } else {
-            ifnet_stat_increment_out(gIf, 1, static_cast<uint32_t>(length), 0);
-            enuma_wifi_wake();
+            if (target) ifnet_stat_increment_out(target, 1, static_cast<uint32_t>(length), 0);
+            if (wakeNeeded) enuma_wifi_wake();
             return 0;
         }
     }
     mbuf_freem(m);
-    return 0;
+    if (target) ifnet_stat_increment_out(target, 0, 0, 1);
+    return error;
 }
 void if_event_stub(ifnet_t, const struct kev_msg *) {}
 
@@ -1260,6 +1324,11 @@ extern "C" void enuma_wifi_net_start(const uint8_t mac[6]) {
     memcpy(gMac, mac, 6);
     gGrp = lck_grp_alloc_init("wifi-net", LCK_GRP_ATTR_NULL);
     gLock = lck_mtx_alloc_init(gGrp, LCK_ATTR_NULL);
+    {
+        uint32_t hwCsum = 1u;
+        PE_parse_boot_argn("wifi-hw-csum", &hwCsum, sizeof(hwCsum));
+        gHwCsum = (hwCsum != 0u);
+    }
 
     struct ifnet_init_eparams p;
     memset(&p, 0, sizeof(p));
@@ -1292,6 +1361,9 @@ extern "C" void enuma_wifi_net_start(const uint8_t mac[6]) {
     ifnet_set_hdrlen(ifp, 14);
     ifnet_set_addrlen(ifp, 6);
     ifnet_set_eflags(ifp, IFEF_ENQUEUE_MULTI, IFEF_ENQUEUE_MULTI);
+    if (gHwCsum) {
+        (void)ifnet_set_offload(ifp, IFNET_CSUM_TCP | IFNET_CSUM_UDP | IFNET_CSUM_TCPIPV6 | IFNET_CSUM_UDPIPV6);
+    }
     e = ifnet_attach(ifp, nullptr);
     if (e) { logf(3, "wifi-net: attach failed %d", e); ifnet_release(ifp); return; }
     ifnet_set_lladdr(ifp, mac, 6);
@@ -1316,6 +1388,8 @@ extern "C" void enuma_wifi_net_kinds(char *out, size_t cap) {
              gKindsOut.arp, gKindsOut.ip4, gKindsOut.dhcp, gKindsOut.dns,
              gKindsOut.tcp, gKindsOut.tcp_syn, gKindsOut.tcp_synack, gKindsOut.icmp, gKindsOut.ip6, gKindsOut.other);
 }
+
+extern "C" uint32_t enuma_wifi_net_hw_csum(void) { return gHwCsum ? 1u : 0u; }
 
 extern "C" void enuma_wifi_net_stats(uint32_t *up, uint32_t *ioctls, uint32_t *scanReqs, uint32_t *scanRes) {
     if (up) *up = gIf ? 1u : 0u;

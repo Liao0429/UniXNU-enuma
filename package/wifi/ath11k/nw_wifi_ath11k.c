@@ -147,7 +147,7 @@ int nw_wifi_start(const struct lx_platform *p, const struct nw_board *b) {
   ath11k_debug_mask = b && b->diagnostics
       ? (ATH11K_DBG_QMI | ATH11K_DBG_PCI | ATH11K_DBG_BOOT | ATH11K_DBG_WMI | ATH11K_DBG_MAC)
       : 0;
-  nw_wifi_buffer_pool_configure(1024 * 1024);
+  nw_wifi_buffer_pool_configure(12 * 1024 * 1024);
   lx_root_init();
   lx_log_tap = log_tap;
   nw_qrtr_init();

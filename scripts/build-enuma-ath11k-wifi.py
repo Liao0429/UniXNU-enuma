@@ -23,7 +23,7 @@ KEEP_SYMBOLS = {
     '_nw_wifi_start', '_nw_wifi_step', '_nw_wifi_stop', '_nw_wifi_stats', '_nw_wifi_set_events',
     '_nw_wifi_scan', '_nw_wifi_scan_frequencies', '_nw_wifi_bss_count', '_nw_wifi_bss_get',
     '_nw_wifi_connect', '_nw_wifi_disconnect', '_nw_wifi_tx', '_nw_wifi_status_get',
-    '_nw_wifi_where', '_nw_wifi_power', '_nw_wifi_tx_packet', '_nw_wifi_link_state',
+    '_nw_wifi_where', '_nw_wifi_power', '_nw_wifi_tx_packet', '_nw_wifi_tx_packet_ex', '_nw_wifi_link_state',
     '_nw_wifi_tx_reasons', '_nw_wifi_buffer_stats_get', '_nw_wifi_buffer_pool_configure',
     '_nw_wifi_buffer_pool_trim', '_nw_wifi_irq_mode', '_nw_wifi_irq_pending',
     '_nw_wifi_wait_ms', '_nw_wifi_poll', '_nw_wifi_set_platform',
@@ -164,6 +164,26 @@ def prepare_ath11k_tree(work: Path) -> None:
         mainline_c.write_text(ms.replace(old_copy, new_copy, 1), encoding='utf-8')
     elif 'raw_ie_len' not in ms:
         raise SystemExit('unexpected nw_mainline.c ie_len copy anchor')
+
+    # Route packet buffer allocations (nw_net.c buffer_alloc) through the board's
+    # cached WB slab allocator (enuma_wifi_dma_alloc_stream), keeping control/ring
+    # allocations on the write-combine arena (mirrors FuxiWifiNw21.cpp).
+    net_c = work / 'src/nw_net.c'
+    ns = net_c.read_text(encoding='utf-8')
+    if 'enuma_wifi_dma_alloc_stream' not in ns:
+        inc_anchor = '#include <linux/rbtree.h>\n'
+        if ns.count(inc_anchor) != 1:
+            raise SystemExit('unexpected nw_net.c include anchor')
+        ns = ns.replace(
+            inc_anchor,
+            inc_anchor + 'extern void *enuma_wifi_dma_alloc_stream(size_t n, u64 *bus);\n',
+            1,
+        )
+        alloc_anchor = '    b = lx_plat->dma_alloc(size, &bus);'
+        if ns.count(alloc_anchor) != 2:
+            raise SystemExit(f'unexpected nw_net.c buffer_alloc count: {ns.count(alloc_anchor)}')
+        ns = ns.replace(alloc_anchor, '    b = enuma_wifi_dma_alloc_stream(size, &bus);')
+        net_c.write_text(ns, encoding='utf-8')
 
     # Prepare chip-agnostic generated trees + MHI + ath11k-src
     subprocess.run(['bash', 'tools/pin-headers.sh'], cwd=work, check=True)

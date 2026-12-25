@@ -49,6 +49,7 @@ extern const uint8_t g_qca6390_bdf_fw_end[];
 extern void __GLOBAL__sub_I_EnumaAth11kNet(void) __asm__("__GLOBAL__sub_I_EnumaAth11kNet.cpp");
 extern void enuma_wifi_net_start(const uint8_t mac[6]);
 extern void enuma_wifi_net_stats(uint32_t *up, uint32_t *ioctls, uint32_t *scanReqs, uint32_t *scanRes);
+extern uint32_t enuma_wifi_net_hw_csum(void);
 extern void enuma_wifi_net_stats_ext(char *ip_out, size_t ip_cap,
                                      uint64_t *pkts_in, uint64_t *pkts_out,
                                      uint32_t *rx_ok, uint32_t *rx_err, uint32_t *tx_drop);
@@ -95,6 +96,7 @@ struct Arena {
     unsigned count = 0;
     size_t used = 0, peak = 0;
     unsigned failures = 0;
+    bool cached = false;
 } gArena;
 
 constexpr unsigned kLogRingSize = 64u;
@@ -173,6 +175,84 @@ void pLog(int level, const char *line) {
     }
 }
 
+constexpr size_t kStreamBytes = 24u << 20;
+constexpr size_t kStreamSizes[] = {
+    512u, 1024u, 2048u, 2560u, 4096u, 8192u, 16384u, 32768u, 65536u
+};
+constexpr unsigned kStreamClasses = sizeof(kStreamSizes) / sizeof(kStreamSizes[0]);
+
+struct StreamSlab {
+    IOMemoryMap *map = nullptr;
+    uint8_t *va = nullptr;
+    uint64_t pa = 0;
+    size_t bytes = 0, next = 0;
+    void *freeList[kStreamClasses] = {};
+    uint32_t live = 0, peak = 0, failures = 0;
+    bool enabled = false;
+} gStream;
+IOSimpleLock *gStreamLock = nullptr;
+
+inline bool inStream(const void *p) {
+    return gStream.enabled &&
+           static_cast<const uint8_t *>(p) >= gStream.va &&
+           static_cast<const uint8_t *>(p) < gStream.va + gStream.bytes;
+}
+
+inline bool busInStream(uint64_t bus) {
+    return gStream.enabled && bus >= gStream.pa && bus < gStream.pa + gStream.bytes;
+}
+
+void cacheLines(const uint8_t *p, size_t n, bool invalidate) {
+    if (!n) return;
+    uintptr_t a = reinterpret_cast<uintptr_t>(p) & ~static_cast<uintptr_t>(63u);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(p) + n;
+    if (invalidate) {
+        for (; a < end; a += 64u) __asm__ volatile("dc civac, %0" :: "r"(a) : "memory");
+    } else {
+        for (; a < end; a += 64u) __asm__ volatile("dc cvac, %0" :: "r"(a) : "memory");
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+void *streamAlloc(size_t n, uint64_t *bus) {
+    unsigned c = 0u;
+    while (c < kStreamClasses && kStreamSizes[c] < n) ++c;
+    if (c == kStreamClasses) return nullptr;
+    const size_t block = 64u + kStreamSizes[c];
+    IOSimpleLockLock(gStreamLock);
+    uint8_t *h = static_cast<uint8_t *>(gStream.freeList[c]);
+    if (h) {
+        gStream.freeList[c] = *reinterpret_cast<void **>(h + 8u);
+    } else if (gStream.next + block <= gStream.bytes) {
+        h = gStream.va + gStream.next;
+        gStream.next += block;
+    }
+    if (h) {
+        ++gStream.live;
+        if (gStream.live > gStream.peak) gStream.peak = gStream.live;
+    } else {
+        ++gStream.failures;
+    }
+    IOSimpleLockUnlock(gStreamLock);
+    if (!h) return nullptr;
+    *reinterpret_cast<uint32_t *>(h) = c;
+    uint8_t *data = h + 64u;
+    bzero(data, kStreamSizes[c]);
+    if (bus) *bus = gStream.pa + static_cast<uint64_t>(data - gStream.va);
+    return data;
+}
+
+void streamFree(void *p) {
+    uint8_t *h = static_cast<uint8_t *>(p) - 64u;
+    const uint32_t c = *reinterpret_cast<const uint32_t *>(h);
+    if (c >= kStreamClasses) return;
+    IOSimpleLockLock(gStreamLock);
+    *reinterpret_cast<void **>(h + 8u) = gStream.freeList[c];
+    gStream.freeList[c] = h;
+    --gStream.live;
+    IOSimpleLockUnlock(gStreamLock);
+}
+
 bool arenaInit() {
     if (gArena.va) return true;
     uint64_t pa = 0ULL, bytes = 0ULL;
@@ -186,8 +266,31 @@ bool arenaInit() {
     if (!pa || bytes < 0x1000000ULL || pa + bytes > 0x100000000ULL) {
         return false;
     }
+    uint32_t wantCached = 0u;
+    PE_parse_boot_argn("enuma-wifi-cached", &wantCached, sizeof(wantCached));
+    if (wantCached != 0u && bytes >= (kStreamBytes + (32u << 20))) {
+        const uint64_t streamPa = pa + bytes - kStreamBytes;
+        IODeviceMemory *smem = IODeviceMemory::withRange(streamPa, kStreamBytes);
+        IOMemoryMap *smap = smem ? smem->map(kIOMapAnywhere | kIOMapCopybackCache) : nullptr;
+        if (smem) smem->release();
+        if (smap && !gStreamLock) gStreamLock = IOSimpleLockAlloc();
+        if (smap && gStreamLock) {
+            gStream.map = smap;
+            gStream.va = reinterpret_cast<uint8_t *>(smap->getVirtualAddress());
+            gStream.pa = streamPa;
+            gStream.bytes = kStreamBytes;
+            gStream.next = 0u;
+            gStream.live = gStream.peak = gStream.failures = 0u;
+            bzero(gStream.freeList, sizeof(gStream.freeList));
+            gStream.enabled = true;
+            bytes -= kStreamBytes;
+        } else if (smap) {
+            smap->release();
+        }
+    }
     IODeviceMemory *mem = IODeviceMemory::withRange(pa, bytes);
     gArena.map = mem ? mem->map(kIOMapAnywhere | kIOMapWriteCombineCache) : nullptr;
+    gArena.cached = false;
     if (mem) mem->release();
     if (!gArena.map) return false;
     gArena.va = reinterpret_cast<uint8_t *>(gArena.map->getVirtualAddress());
@@ -201,6 +304,7 @@ bool arenaInit() {
     gArena.used = gArena.peak = 4096u;
     gArena.failures = 0u;
     bzero(gArena.va, 4096u);
+    pLog(6, gStream.enabled ? "wifi: DMA split 40M WC arena + 24M WB packet slab" : "wifi: DMA 64M WC arena");
     return true;
 }
 
@@ -246,7 +350,12 @@ void *pDmaAlloc(size_t n, uint64_t *bus) {
 }
 
 void pDmaFree(size_t, void *p, uint64_t) {
-    if (!p || static_cast<uint8_t *>(p) < gArena.va ||
+    if (!p) return;
+    if (inStream(p)) {
+        streamFree(p);
+        return;
+    }
+    if (static_cast<uint8_t *>(p) < gArena.va ||
         static_cast<uint8_t *>(p) >= gArena.va + gArena.bytes) return;
     const uint32_t off = static_cast<uint32_t>(static_cast<uint8_t *>(p) - gArena.va);
     for (unsigned i = 0; i < gArena.count; ++i) {
@@ -269,13 +378,30 @@ void pDmaFree(size_t, void *p, uint64_t) {
     }
 }
 
-uint64_t pDmaMap(void *p, size_t, int) {
+uint64_t pDmaMap(void *p, size_t n, int dir) {
+    if (inStream(p)) {
+        cacheLines(static_cast<const uint8_t *>(p), n, dir != 1 /* DMA_TO_DEVICE */);
+        return gStream.pa + static_cast<uint64_t>(static_cast<uint8_t *>(p) - gStream.va);
+    }
     if (static_cast<uint8_t *>(p) < gArena.va ||
         static_cast<uint8_t *>(p) >= gArena.va + gArena.bytes) return 0ULL;
     return gArena.pa + static_cast<uint64_t>(static_cast<uint8_t *>(p) - gArena.va);
 }
 
-void pDmaSync(uint64_t, size_t, int) { __asm__ volatile("dsb sy" ::: "memory"); }
+void pDmaSync(uint64_t bus, size_t n, int dir) {
+    if (busInStream(bus)) {
+        cacheLines(gStream.va + (bus - gStream.pa), n, dir != 1 /* DMA_TO_DEVICE */);
+        return;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+extern "C" void *enuma_wifi_dma_alloc_stream(size_t n, uint64_t *bus) {
+    if (gStream.enabled) {
+        if (void *p = streamAlloc(n, bus)) return p;
+    }
+    return pDmaAlloc(n, bus);
+}
 
 void *hAlloc(size_t n) {
     uint8_t *p = static_cast<uint8_t *>(IOMallocData(n + 16u));
@@ -666,6 +792,9 @@ void wifiWorker(void *, wait_result_t) {
     uint32_t wifiDiag = 0u;
     PE_parse_boot_argn("log-wifi", &wifiDiag, sizeof(wifiDiag));
     board.diagnostics = wifiDiag ? 1u : 0u;
+    uint32_t mrrs = 512u;
+    PE_parse_boot_argn("wifi-mrrs", &mrrs, sizeof(mrrs));
+    board.pci_mrrs = static_cast<uint16_t>(mrrs);
 
     (void)controlStart();
     pLog(6, "wifi: starting Linux ath11k + mac80211/cfg80211 stack");
@@ -724,7 +853,7 @@ void wifiWorker(void *, wait_result_t) {
         } else {
             const uint64_t nowNs = pNowNs();
             __atomic_store_n(&enuma_wifi_last_io_ns, nowNs, __ATOMIC_RELEASE);
-            if (nowNs - sliceStarted >= 8000000ULL) {
+            if (nowNs - sliceStarted >= 4000000ULL) {
                 thread_yield_to_preemption();
                 sliceStarted = pNowNs();
             }
@@ -857,6 +986,22 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) {
     char diag[512] = {};
     enuma_wifi_net_diag(diag, sizeof(diag));
     appendf(out, cap, pos, "[usb] WCN_WIFI_DIAG: %s\r\n", diag);
+    nw_buffer_stats bs{};
+    if (gStk.started) nw_wifi_buffer_stats_get(&bs);
+    appendf(out, cap, pos,
+            "[usb] WCN_WIFI_PERF: dma=%s slab=%u/%u(f=%u) csum=%u pool_hit=%llu pool_miss=%llu pool_kb=%llu(%llu) live_dma=%llu peak_dma=%llu fail=%llu where=%llx/%llx\r\n",
+            gStream.enabled ? "SPLIT_WB" : "WC",
+            gStream.live, gStream.peak, gStream.failures,
+            enuma_wifi_net_hw_csum(),
+            static_cast<unsigned long long>(bs.pool_hits),
+            static_cast<unsigned long long>(bs.pool_misses),
+            static_cast<unsigned long long>(bs.pool_cached_bytes / 1024ULL),
+            static_cast<unsigned long long>(bs.pool_cached_blocks),
+            static_cast<unsigned long long>(bs.live_dma),
+            static_cast<unsigned long long>(bs.peak_dma),
+            static_cast<unsigned long long>(bs.allocation_failures),
+            static_cast<unsigned long long>(nw_wifi_where[0]),
+            static_cast<unsigned long long>(nw_wifi_where[1]));
 
     const int nBss = gStk.started ? nw_wifi_bss_count() : 0;
     for (int i = 0; i < nBss && i < 32; ++i) {

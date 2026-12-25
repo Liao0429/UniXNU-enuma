@@ -4959,7 +4959,7 @@
         {
           "path": "/mnt/d/Code/PortingiOS/enuma/.bk-cache/ath11k-out/libEnumaAth11kWifi.a",
           "kind": "external",
-          "sha256": "7f57f376bd9ed73e866acde6c8e5517e91989129b0eb21e332debc7550e72abd"
+          "sha256": "edd78b8b6290e5b7ebc1a4fa756b6672b0e34e1a79a848fbcbceb6850186217a"
         },
         {
           "path": "package/bluetooth/EnumaBtBoard.h",
