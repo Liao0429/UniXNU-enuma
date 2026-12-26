@@ -25,7 +25,7 @@ static const char lite_jobs[] =
     "com.apple.WatchFacesWallpaperSupport.KaleidoscopePoster,com.apple.NanoUniverse.AegirProxyApp.AegirPoster,"
     "com.apple.coreduetd,com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,"
     "com.apple.siriinferenced,com.apple.siriknowledged,com.apple.duetexpertd,"
-    "com.apple.modelcatalogd,com.apple.passd,com.apple.financed,com.apple.backupd,com.apple.mobile.backupd,"
+    "com.apple.modelcatalogd,com.apple.financed,com.apple.backupd,com.apple.mobile.backupd,"
     "com.apple.airplayd,com.apple.voicemail.vmd,com.apple.nearbyd,com.apple.mobileassetd,com.apple.lskdd,"
     "com.apple.coresymbolicationd,com.apple.momentsd,com.apple.adprivacyd,com.apple.metrickitd,"
     "com.apple.symptomsd-diag,com.apple.ASPCarryLog,com.apple.WorkflowKit.BackgroundShortcutRunner,"

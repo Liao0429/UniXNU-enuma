@@ -2739,7 +2739,7 @@
         },
         {
           "path": "package/BootWatchdogPolicy.c",
-          "sha256": "0e50ea91199a7d42315eeee040582b027bc8b634e63841eff3c2a16f874306c8",
+          "sha256": "99585e655f77614bd884e83788c37864a3b0adda7e4756bc4201c1e198fa84ca",
           "kind": "source"
         },
         {
