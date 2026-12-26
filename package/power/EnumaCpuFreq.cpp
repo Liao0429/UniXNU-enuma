@@ -36,6 +36,7 @@ extern "C" uint32_t sched_load_average;
 extern "C" void sched_perfcontrol_update_recommended_cores(uint32_t recommended_cores);
 extern "C" uint32_t sched_mach_factor;
 extern "C" uint32_t processor_avail_count;
+extern "C" volatile uint32_t armcpu_cpu_init_completed __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_last_touch_ns;
 extern "C" volatile uint64_t enuma_last_frame_miss_ns __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_wifi_last_io_ns __attribute__((weak_import));
@@ -75,8 +76,8 @@ extern "C" volatile uint32_t enuma_cpufreq_mhz[4] = {0u, 0u, 0u, 0u};
 #define EPSS_DOM_L3             3u
 
 #define EPSS_POLL_MS            8u
-#define EPSS_RAMPDOWN_TICKS     12u
-#define EPSS_RAMPDOWN_MAX_STEP  2u
+#define EPSS_RAMPDOWN_TICKS     20u
+#define EPSS_RAMPDOWN_MAX_STEP  1u
 #define XNU_LOAD_SCALE          1000u
 
 static inline uint32_t epss_rd32(void *base, uint32_t off)
@@ -333,13 +334,20 @@ static void cpufreq_worker(void *, wait_result_t)
         return dom.rows - 1u;
     };
 
+    uint64_t start_ticks = 0ULL, worker_start_ns = 0ULL;
+    clock_get_uptime(&start_ticks);
+    absolutetime_to_nanoseconds(start_ticks, &worker_start_ns);
+
     for (;;) {
         uint64_t ticks = 0ULL, now_ns = 0ULL;
         clock_get_uptime(&ticks);
         absolutetime_to_nanoseconds(ticks, &now_ns);
 
         const uint64_t last_touch_ns = __atomic_load_n(&enuma_last_touch_ns, __ATOMIC_ACQUIRE);
-        if (!pcore_applied && __atomic_load_n(&processor_avail_count, __ATOMIC_RELAXED) >= 8u) {
+        if (!pcore_applied &&
+            __atomic_load_n(&processor_avail_count, __ATOMIC_RELAXED) >= 8u &&
+            (!(&armcpu_cpu_init_completed) ||
+             __atomic_load_n(&armcpu_cpu_init_completed, __ATOMIC_ACQUIRE) != 0u)) {
             pcore_applied = true;
             sched_perfcontrol_update_recommended_cores(pcore_mask);
             printf("enuma cpufreq: recommended_cores=0x%x (A77 P-core placement)\n", pcore_mask);
@@ -355,7 +363,10 @@ static void cpufreq_worker(void *, wait_result_t)
             ((__atomic_load_n(&enuma_thermal_state.active, __ATOMIC_RELAXED) == 0u) ||
              (__atomic_load_n(&enuma_thermal_state.allow_boost, __ATOMIC_ACQUIRE) != 0u)) &&
             bcl_boost_ok;
-        const bool boot_boost_time_ok = (boot_boost_ms < 0) || (boot_boost_ms > 0 && now_ns < boot_boost_ns);
+        const uint64_t elapsed_ns = (now_ns >= worker_start_ns) ? (now_ns - worker_start_ns) : 0ULL;
+        const bool boot_boost_time_ok = (boot_boost_ms < 0)
+            ? (elapsed_ns < 75000000000ULL)
+            : (boot_boost_ms > 0 && elapsed_ns < boot_boost_ns);
         const bool boot_boost = thermal_boost_ok && !ui_ready && boot_boost_time_ok;
         const bool miss_boost = thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
                                 (now_ns <= last_miss_ns || (now_ns - last_miss_ns) <= frame_miss_boost_ns);
@@ -369,7 +380,9 @@ static void cpufreq_worker(void *, wait_result_t)
             launch_boost_until_ns = now_ns + 1500ULL * 1000000ULL;
         }
         const bool launch_boost = thermal_boost_ok && ui_ready && (now_ns < launch_boost_until_ns);
-        const bool full_boost = boot_boost || miss_boost || launch_boost;
+        const bool burst_touch = thermal_boost_ok && ui_ready && (last_touch_ns != 0ULL) &&
+                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 180ULL * 1000000ULL);
+        const bool full_boost = boot_boost || miss_boost || launch_boost || burst_touch;
         const bool touch_only = thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns);
         const bool touch_boost = full_boost || touch_only;
@@ -377,10 +390,11 @@ static void cpufreq_worker(void *, wait_result_t)
         const uint32_t cur_gpu_calls = __atomic_load_n(&native_adreno_metal_diag.calls, __ATOMIC_RELAXED);
         const uint32_t cur_flips = (&native_legacy_swapstat)
             ? __atomic_load_n(&native_legacy_swapstat[9], __ATOMIC_RELAXED) : 0u;
-        if (cur_gpu_calls != prev_gpu_calls || cur_flips != prev_flips) {
+        const bool frame_activity = (cur_gpu_calls != prev_gpu_calls) || (cur_flips != prev_flips);
+        if (frame_activity) {
             last_frame_ns = now_ns;
         }
-        gpu_win[gpu_win_idx] = (cur_gpu_calls != prev_gpu_calls) ? 1u : 0u;
+        gpu_win[gpu_win_idx] = frame_activity ? 1u : 0u;
         prev_gpu_calls = cur_gpu_calls;
         prev_flips = cur_flips;
         gpu_win_idx = (gpu_win_idx + 1u) & 7u;
@@ -388,7 +402,7 @@ static void cpufreq_worker(void *, wait_result_t)
         for (uint32_t w = 0u; w < 8u; ++w)
             gpu_active_wins += gpu_win[w];
         if (gpu_active_wins >= 2u)
-            frame_floor_until_ns = now_ns + 250ULL * 1000000ULL;
+            frame_floor_until_ns = now_ns + 350ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
         const uint64_t last_wifi_io_ns = (&enuma_wifi_last_io_ns)
@@ -463,17 +477,17 @@ static void cpufreq_worker(void *, wait_result_t)
         }
 
         if (frame_floor && thermal_boost_ok) {
-            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 60u);
-            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   75u);
-            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  75u);
+            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 75u);
+            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   85u);
+            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  85u);
         }
         if (full_boost && thermal_boost_ok) {
             want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 100u);
         } else if (touch_only && thermal_boost_ok) {
-            // Gentle HID touch floor (aligned with UniXNU-sheng HID_GENTLE): avoid pinning all cores to turbo on bare tap.
-            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 75u);
-            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   65u);
-            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  60u);
+            // Responsive 120Hz touch/transition floor across Silver/Gold/Prime.
+            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 85u);
+            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   85u);
+            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  85u);
         }
 
         // Apply closed-loop TSENS thermal ceiling per cluster (if active).
@@ -551,7 +565,7 @@ static void cpufreq_worker(void *, wait_result_t)
                     ? (((doms[EPSS_DOM_L3].rows - 1u) * max_norm + 500u) / 1000u)
                     : 0u;
                 if (frame_floor && thermal_boost_ok)
-                    want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 60u);
+                    want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 85u);
                 if (touch_boost && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 100u);
                 epss_set_perf_idx(&doms[EPSS_DOM_L3], EPSS_DOM_L3, want_l3);

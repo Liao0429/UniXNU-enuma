@@ -100,6 +100,8 @@ def build_board(output, record, headers):
     qcom_bb_dir = BASE / "drivers/QcomBaseband/baseband"
     qcom_ipa_dir = BASE / "drivers/QcomBaseband/ipa"
     shutil.copyfile(power_dir / "EnumaGeniI2c.h", out / "EnumaGeniI2c.h")
+    shutil.copyfile(DEVICE / "package/EnumaSpmiLock.h", out / "EnumaSpmiLock.h")
+    shutil.copyfile(DEVICE / "package/AppsSmmuLock.h", out / "AppsSmmuLock.h")
     shutil.copyfile(power_dir / "EnumaThermal.h", out / "EnumaThermal.h")
     shutil.copyfile(power_dir / "Bq25970Pump.h", out / "Bq25970Pump.h")
     shutil.copyfile(power_dir / "Pm8150bPdPhy.h", out / "Pm8150bPdPhy.h")

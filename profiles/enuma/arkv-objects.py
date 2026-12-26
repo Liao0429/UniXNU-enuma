@@ -193,10 +193,31 @@ def build(headers, output, diag_level=2):
             '\t\t(void)pid;\n',
         )
     exec_src.write_text(exec_text)
+    console_text = console_src.read_text()
+    console_text = one(
+        console_text,
+        "initialize_screen(PE_Video *info, unsigned int op)\n{\n",
+        "initialize_screen(PE_Video *info, unsigned int op)\n{\n"
+        "\tif (info == NULL && op == kPETextMode) {\n"
+        "\t\tuint32_t vc_text = 0;\n"
+        "\t\tif (!PE_parse_boot_argn(\"-v\", &vc_text, sizeof(vc_text)) &&\n"
+        "\t\t    (!PE_parse_boot_argn(\"vc-text\", &vc_text, sizeof(vc_text)) || vc_text == 0))\n"
+        "\t\t\treturn;\n"
+        "\t}\n",
+    )
+    console_src.write_text(console_text)
     banner = console_src.parent / "live-banner.inc"
     raster = console_src.parent / "live-raster.h"
     banner.write_text(live["stage_panel"](banner.read_text(), one, True))
     raster.write_text(live["stage_raster"](raster.read_text(), one, True))
+    if diag_level == 0:
+        refresh_inc = console_src.parent / "refresh.inc"
+        if refresh_inc.is_file():
+            refresh_inc.write_text(one(
+                refresh_inc.read_text(),
+                "enuma_bp_refresh(void *a __unused, void *b __unused)\n{\n",
+                "enuma_bp_refresh(void *a __unused, void *b __unused)\n{\n\treturn;\n",
+            ))
     for case, source, name in ((exec_case, exec_src, "kern_exec.o"),
                                (console_case, console_src, "video_console.o")):
         cwd, command = recorded_command(case, source, output / name)

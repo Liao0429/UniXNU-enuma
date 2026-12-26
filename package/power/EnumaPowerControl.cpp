@@ -8,14 +8,17 @@
 //   - shinyquagsire23-UniXNU-pdx203/patches/xnu/zzzzzzzzzm-halt-board.patch @ 3983e71
 
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <kern/thread.h>
+#include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "../AppsSmmuLock.h"
+#include "../EnumaSpmiLock.h"
 
 extern "C" {
 extern int (*PE_halt_restart)(unsigned int type);
@@ -150,6 +153,34 @@ struct PowerCtx {
 PowerCtx g_pwr;
 const uint32_t g_wake_spis[1] = { kPowerWakeIntid };
 int (*g_prev_halt_restart)(unsigned int type) = nullptr;
+static IOLock *g_spmi_bus_lock = nullptr;
+
+extern "C" bool enuma_spmi_bus_lock(void) {
+    if (__atomic_load_n(&g_pwr.panicking, __ATOMIC_ACQUIRE) || !ml_get_interrupts_enabled()) {
+        return false;
+    }
+    IOLock *lk = __atomic_load_n(&g_spmi_bus_lock, __ATOMIC_ACQUIRE);
+    if (!lk) {
+        IOLock *fresh = IOLockAlloc();
+        if (!fresh) return false;
+        IOLock *expected = nullptr;
+        if (__atomic_compare_exchange_n(&g_spmi_bus_lock, &expected, fresh, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            lk = fresh;
+        } else {
+            IOLockFree(fresh);
+            lk = expected;
+        }
+    }
+    if (!lk) return false;
+    IOLockLock(lk);
+    return true;
+}
+
+extern "C" void enuma_spmi_bus_unlock(void) {
+    IOLock *lk = __atomic_load_n(&g_spmi_bus_lock, __ATOMIC_ACQUIRE);
+    if (lk) IOLockUnlock(lk);
+}
 
 inline int64_t smc_call(uint64_t fn, uint64_t a1, uint64_t a2 = 0u, uint64_t a3 = 0u) {
     register uint64_t x0 __asm__("x0") = fn;
@@ -161,6 +192,7 @@ inline int64_t smc_call(uint64_t fn, uint64_t a1, uint64_t a2 = 0u, uint64_t a3 
 }
 
 bool spmi_wait(const MmioMap &m, uint32_t base_off) {
+    IODelay(5);
     for (unsigned i = 0u; i < 20000u; ++i) {
         uint32_t st = m.rd32(base_off + kSpmiStatusOff);
         if (st & 1u) return (st & 0x0Eu) == 0u;
@@ -168,7 +200,7 @@ bool spmi_wait(const MmioMap &m, uint32_t base_off) {
     return false;
 }
 
-bool pon_read8(uint8_t reg, uint8_t *out) {
+bool pon_read8_unlocked(uint8_t reg, uint8_t *out) {
     if (!g_pwr.spmi_ok || !g_pwr.obs.base) return false;
     g_pwr.obs.wr32(g_pwr.obs_off + kSpmiCmdOff, (1u << 27) | (static_cast<uint32_t>(reg) << 4));
     if (!spmi_wait(g_pwr.obs, g_pwr.obs_off)) return false;
@@ -176,17 +208,28 @@ bool pon_read8(uint8_t reg, uint8_t *out) {
     return true;
 }
 
-bool pon_write8(uint8_t reg, uint8_t val) {
+bool pon_write8_unlocked(uint8_t reg, uint8_t val) {
     if (!g_pwr.spmi_ok || !g_pwr.chnl.base) return false;
     g_pwr.chnl.wr32(kSpmiWdata0Off, val);
     g_pwr.chnl.wr32(kSpmiCmdOff, (0u << 27) | (static_cast<uint32_t>(reg) << 4));
     return spmi_wait(g_pwr.chnl, 0u);
 }
 
+bool pon_read8(uint8_t reg, uint8_t *out) {
+    EnumaSpmiLock lk;
+    return pon_read8_unlocked(reg, out);
+}
+
+bool pon_write8(uint8_t reg, uint8_t val) {
+    EnumaSpmiLock lk;
+    return pon_write8_unlocked(reg, val);
+}
+
 bool pon_update8(uint8_t reg, uint8_t mask, uint8_t val) {
+    EnumaSpmiLock lk;
     uint8_t cur = 0u;
-    if (!pon_read8(reg, &cur)) return false;
-    return pon_write8(reg, static_cast<uint8_t>((cur & ~mask) | (val & mask)));
+    if (!pon_read8_unlocked(reg, &cur)) return false;
+    return pon_write8_unlocked(reg, static_cast<uint8_t>((cur & ~mask) | (val & mask)));
 }
 
 void wdog_program_and_enable() {

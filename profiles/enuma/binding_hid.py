@@ -110,6 +110,8 @@ def build_hid(prelink, output, record):
     write_fw_blob_header(fw_path, out / "nvt36523_fw_blob.h")
     shutil.copyfile(geni_dir / "GeniSpi.h", out / "GeniSpi.h")
     shutil.copyfile(touch_dir / "Nvt36523.h", out / "Nvt36523.h")
+    shutil.copyfile(touch_dir / "EnumaButtonsCore.h", out / "EnumaButtonsCore.h")
+    shutil.copyfile(DEVICE / "package/EnumaSpmiLock.h", out / "EnumaSpmiLock.h")
     shutil.copyfile(DEVICE / "package/power/EnumaGeniI2c.h", out / "EnumaGeniI2c.h")
     shutil.copyfile(DEVICE / "package/usb/EnumaFrameTrace.h", out / "EnumaFrameTrace.h")
     def call(tag, argv, cwd):

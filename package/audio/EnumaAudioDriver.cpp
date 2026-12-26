@@ -2437,8 +2437,8 @@ extern "C" void enuma_audio_hal_publish(void)
 
 static void audio_start_worker(void *, wait_result_t)
 {
-    // Stage 1 (pre-lockscreen): brief yield for USB CDC-ACM, then bring up 8xCS35L41 & HAL early.
-    IOSleep(4000u);
+    // Stage 1 (pre-lockscreen): brief yield, then bring up 8xCS35L41 & ADSP early before backboardd paging.
+    IOSleep(100u);
     IOService *resource = IOService::getResourceService();
     if (resource) {
         EnumaAudioDriver *drv = OSTypeAlloc(EnumaAudioDriver);
@@ -2463,9 +2463,9 @@ static void audio_start_worker(void *, wait_result_t)
     uint32_t adsp_auto = 1u;
     (void)PE_parse_boot_argn("enuma-adsp-auto", &adsp_auto, sizeof(adsp_auto));
     if (adsp_auto != 0u && g_enumaAudioInstance) {
-        // Stage 1b: bring up ADSP/LPASS early (~15s) so audio is ready before lockscreen,
-        // serialized under AppsSmmuLock to avoid SMMU/PAS contention with Wi-Fi.
-        IOSleep(15000u);
+        // Stage 1b: bring up ADSP/LPASS early (~1.5s) in the low-I/O launchd window
+        // so audio/SLPI finish before UI page-fault peak, serialized under AppsSmmuLock.
+        IOSleep(1500u);
         for (unsigned attempt = 0u;
              attempt < 12u && g_enumaAudioInstance &&
              (static_cast<int32_t>(enuma_audio_diag[4]) == LPASS_ERR_NOENT ||

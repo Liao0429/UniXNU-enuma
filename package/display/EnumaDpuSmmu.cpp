@@ -79,10 +79,10 @@ constexpr uint64_t kAppsSmmuPhys = 0x15000000ULL;
 constexpr size_t   kAppsSmmuSize = 0x00100000u;
 constexpr uint32_t kMdssSid      = 0x0820u;
 
-constexpr uint32_t kNumSlots     = 4u;
+constexpr uint32_t kNumSlots     = 8u;
 constexpr uint32_t kPagesPerSlot = 8192u; // 32 MiB / 4 KiB
 constexpr uint32_t kL3PerSlot    = 16u;   // 16 * 512 = 8192 PTEs
-constexpr uint32_t kTotalPtPages = 2u + kNumSlots * kL3PerSlot; // 1 L1 + 1 L2 + 64 L3 = 66 pages
+constexpr uint32_t kTotalPtPages = 2u + kNumSlots * kL3PerSlot; // 1 L1 + 1 L2 + 128 L3 = 130 pages
 constexpr uint32_t kSlotIovaBase = 0xC0000000u;
 constexpr uint32_t kSlotStride   = 0x02000000u; // 32 MiB
 

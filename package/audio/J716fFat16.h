@@ -46,6 +46,10 @@ typedef struct {
     uint32_t root_size_bytes;
     uint32_t data_offset_bytes;
     uint32_t max_clusters;
+    /* Single 4 KiB read cache eliminates redundant UFS READ(10) on FAT16 table walks. */
+    uint64_t cached_lba;
+    uint8_t cached_valid;
+    uint8_t cached_blk[4096];
 } J716fFat16Vol;
 
 typedef struct {
@@ -63,10 +67,10 @@ int j716f_fat16_mount(J716fFat16Vol *vol, J716fBlockReadFn read_blocks, void *ct
                       uint64_t part_first_lba, uint64_t part_blocks);
 
 /* Locate a file or directory by case-insensitive path like "image/adsp.mdt" or "/image/adsp.b00". */
-int j716f_fat16_find(const J716fFat16Vol *vol, const char *path, J716fFat16File *out);
+int j716f_fat16_find(J716fFat16Vol *vol, const char *path, J716fFat16File *out);
 
 /* Read length bytes starting at offset from an opened FAT16 file into dst. */
-int j716f_fat16_read(const J716fFat16Vol *vol, const J716fFat16File *file,
+int j716f_fat16_read(J716fFat16Vol *vol, const J716fFat16File *file,
                      uint64_t offset, void *dst, size_t length);
 
 #ifdef __cplusplus

@@ -382,7 +382,7 @@
         },
         {
           "path": "profiles/enuma/store-ufs.py",
-          "sha256": "c6916b62ee35244ca108bbfaf138ae94715901e75514832d141c273144f38656",
+          "sha256": "849c1f59f6d8eae40b292b3d3933b18282a6d2806ac617bf73e10b4e99113fbb",
           "kind": "source"
         },
         {
@@ -759,7 +759,7 @@
         },
         {
           "path": "profiles/enuma/arkv-objects.py",
-          "sha256": "0afbe39da25bda847d5589efd3d07b2b55633a3cac3570389e30dfeccf9300f2",
+          "sha256": "f03e0b174473fd74e19c86ec8cff33f17fc5529ebb86acc070f7d782fd005469",
           "kind": "source"
         },
         {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "35dfb5e7552a6cf4805b3b67c845d09b5aba7acbde470e6c752372a67712072b"
+          "sha256": "b9f82c82c28a219039b03914a3cf9e943ec7beaa28e032b354e20d627d90a3ad"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -3822,6 +3822,14 @@
         },
         {
           "path": "package/touch/Nvt36523.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/touch/EnumaButtonsCore.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/EnumaSpmiLock.h",
           "kind": "source"
         },
         {
@@ -4740,7 +4748,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "ec466031f1d2b6b2e33eb35888664aea43e57a041fdd8b784ed589c17f8411c7"
+          "sha256": "7a942dbd2953d358e0e93719475cea0ffb46990a72176e0653578f14b4b807bd"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",
@@ -4797,7 +4805,7 @@
         {
           "path": "package/audio/EnumaAudioDriver.cpp",
           "kind": "source",
-          "sha256": "782590fe9c7e535314b98eba2e791f3673e010729f4e2f5ba896e2c478ba58cf"
+          "sha256": "92d3de734f896dc47318704f9866c1a22b256a6e5299a2b10fb8c916d3e74d70"
         },
         {
           "path": "package/wifi/EnumaWifiDriver.cpp",
@@ -4934,6 +4942,10 @@
         },
         {
           "path": "package/AppsSmmuLock.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/EnumaSpmiLock.h",
           "kind": "source"
         },
         {

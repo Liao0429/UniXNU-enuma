@@ -55,7 +55,7 @@ def patch_ufs_poll_spin(text, replace_once):
         "      __asm__ volatile (\"yield\" ::: \"memory\");\n"
         "      return;\n"
         "    }\n"
-        "    IODelay (20);\n"
+        "    IODelay (4);\n"
         "  }\n"
         "};\n",
     )
@@ -63,7 +63,7 @@ def patch_ufs_poll_spin(text, replace_once):
         text,
         "  clock_interval_to_deadline (timeoutUs, kMicrosecondScale, &port.deadline);\n",
         "  clock_interval_to_deadline (timeoutUs, kMicrosecondScale, &port.deadline);\n"
-        "  clock_interval_to_deadline (250, kMicrosecondScale, &port.spinUntil);\n",
+        "  clock_interval_to_deadline (1000, kMicrosecondScale, &port.spinUntil);\n",
     )
     return text
 
@@ -83,6 +83,17 @@ static inline uint64_t partLe64 (const uint8_t *p) {
 extern "C" int native_ufs_part_find (const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks)
 {
   if (!gHost.ready || !name || !name[0] || strlen (name) > 36) return 0;
+  struct PartCacheEntry { char name[37]; uint32_t lun; uint64_t first; uint64_t blocks; };
+  static PartCacheEntry sCache[6] = {};
+  static unsigned sCacheCount = 0;
+  for (unsigned i = 0; i < sCacheCount; ++i) {
+    if (strcmp (sCache[i].name, name) == 0) {
+      if (lun) *lun = sCache[i].lun;
+      if (first) *first = sCache[i].first;
+      if (blocks) *blocks = sCache[i].blocks;
+      return 1;
+    }
+  }
   uint8_t *block = static_cast<uint8_t *> (IOMallocData (4096));
   if (!block) return 0;
   int found = 0;
@@ -105,6 +116,13 @@ extern "C" int native_ufs_part_find (const char *name, uint32_t *lun, uint64_t *
         if (lun) *lun = unit;
         if (first) *first = start;
         if (blocks) *blocks = end - start + 1;
+        if (sCacheCount < 6) {
+          PartCacheEntry &e = sCache[sCacheCount++];
+          strlcpy (e.name, name, sizeof (e.name));
+          e.lun = unit;
+          e.first = start;
+          e.blocks = end - start + 1;
+        }
         found = 1;
       }
     }
@@ -214,7 +232,7 @@ static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32
   hostWrite (0x20, 1);          // ack completion only
   uint64_t deadline = 0, spinUntil = 0;
   clock_interval_to_deadline (1000000, kMicrosecondScale, &deadline);
-  clock_interval_to_deadline (250, kMicrosecondScale, &spinUntil);
+  clock_interval_to_deadline (1000, kMicrosecondScale, &spinUntil);
   hostWrite (0x58, mask);       // ring all N slots at once!
 
   uint32_t db = mask;
@@ -233,7 +251,7 @@ static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32
     if (mach_absolute_time () < spinUntil) {
       __asm__ volatile ("yield" ::: "memory");
     } else {
-      IODelay (20);
+      IODelay (4);
     }
   }
 

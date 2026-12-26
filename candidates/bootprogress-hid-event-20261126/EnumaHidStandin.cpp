@@ -255,6 +255,8 @@ extern "C" void enuma_hid_standin_start(void)
     unsigned enabled = 0;
     if (!PE_parse_boot_argn("sheng-touch-hid", &enabled, sizeof(enabled)) || enabled != 1)
         return;
+    // Start A650 GPU bring-up immediately in parallel with IOHIDFamily loading.
+    if (&enuma_gpu_start) enuma_gpu_start();
     const int family = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
     const int driver = family ? -1 : OSKext::loadKextWithIdentifier(
         "com.apple.iokit.IOHIDEventDriver", true, false,
@@ -268,7 +270,6 @@ extern "C" void enuma_hid_standin_start(void)
         startStandin(resource);
         enuma_touch_start();
         enuma_buttons_start();
-        if (&enuma_gpu_start) enuma_gpu_start();
         if (&enuma_backlight_start) enuma_backlight_start();
         if (&enuma_battery_start) enuma_battery_start();
         if (&enuma_rtc_start) enuma_rtc_start();

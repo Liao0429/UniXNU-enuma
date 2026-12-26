@@ -28,13 +28,12 @@ static int ascii_ieq(const char *a, const char *b) {
 }
 
 /* Read an arbitrary byte range [byte_off, byte_off + len) inside the partition. */
-static int part_read_bytes(const J716fFat16Vol *vol, uint64_t byte_off, void *dst, size_t len) {
+static int part_read_bytes(J716fFat16Vol *vol, uint64_t byte_off, void *dst, size_t len) {
     if (!vol || !vol->read_blocks || !dst) return J716F_FAT_ERR_ARG;
     if (len == 0) return J716F_FAT_OK;
     const uint64_t part_bytes = vol->part_blocks * 4096ULL;
     if (byte_off > part_bytes || len > part_bytes - byte_off) return J716F_FAT_ERR_RANGE;
 
-    uint8_t blk[4096];
     uint8_t *out = (uint8_t *)dst;
     uint64_t cur = byte_off;
     size_t rem = len;
@@ -56,10 +55,16 @@ static int part_read_bytes(const J716fFat16Vol *vol, uint64_t byte_off, void *ds
             rem -= done;
             continue;
         }
-        if (vol->read_blocks(vol->ctx, vol->part_first_lba + lba_rel, 1u, blk) != 0) {
-            return J716F_FAT_ERR_IO;
+        const uint64_t abs_lba = vol->part_first_lba + lba_rel;
+        if (!vol->cached_valid || vol->cached_lba != abs_lba) {
+            if (vol->read_blocks(vol->ctx, abs_lba, 1u, vol->cached_blk) != 0) {
+                vol->cached_valid = 0u;
+                return J716F_FAT_ERR_IO;
+            }
+            vol->cached_lba = abs_lba;
+            vol->cached_valid = 1u;
         }
-        memcpy(out, blk + off_in_blk, take);
+        memcpy(out, vol->cached_blk + off_in_blk, take);
         out += take;
         cur += take;
         rem -= take;
@@ -162,7 +167,7 @@ int j716f_fat16_mount(J716fFat16Vol *vol, J716fBlockReadFn read_blocks, void *ct
     return J716F_FAT_OK;
 }
 
-static int fat16_next_cluster(const J716fFat16Vol *vol, uint16_t clus, uint16_t *next) {
+static int fat16_next_cluster(J716fFat16Vol *vol, uint16_t clus, uint16_t *next) {
     if (clus < 2u || clus >= vol->max_clusters) return J716F_FAT_ERR_RANGE;
     uint8_t raw[2];
     int rc = part_read_bytes(vol, (uint64_t)vol->fat_offset_bytes + (uint64_t)clus * 2ULL, raw, 2u);
@@ -255,7 +260,7 @@ static int scan_dir_chunk(const uint8_t *buf, size_t bytes, const char *target,
     return J716F_FAT_OK;
 }
 
-static int find_in_dir(const J716fFat16Vol *vol, uint16_t dir_cluster, int is_root,
+static int find_in_dir(J716fFat16Vol *vol, uint16_t dir_cluster, int is_root,
                        const char *component, J716fFat16File *out) {
     uint8_t page[4096];
     LfnAccum lfn;
@@ -299,7 +304,7 @@ static int find_in_dir(const J716fFat16Vol *vol, uint16_t dir_cluster, int is_ro
     return hit ? J716F_FAT_OK : J716F_FAT_ERR_NOT_FOUND;
 }
 
-int j716f_fat16_find(const J716fFat16Vol *vol, const char *path, J716fFat16File *out) {
+int j716f_fat16_find(J716fFat16Vol *vol, const char *path, J716fFat16File *out) {
     if (!vol || !path || !out) return J716F_FAT_ERR_ARG;
     while (*path == '/') ++path;
     if (!*path) return J716F_FAT_ERR_ARG;
@@ -333,7 +338,7 @@ int j716f_fat16_find(const J716fFat16Vol *vol, const char *path, J716fFat16File 
     return J716F_FAT_OK;
 }
 
-int j716f_fat16_read(const J716fFat16Vol *vol, const J716fFat16File *file,
+int j716f_fat16_read(J716fFat16Vol *vol, const J716fFat16File *file,
                      uint64_t offset, void *dst, size_t length) {
     if (!vol || !file || !dst) return J716F_FAT_ERR_ARG;
     if (length == 0u) return J716F_FAT_OK;

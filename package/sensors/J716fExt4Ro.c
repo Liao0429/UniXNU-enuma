@@ -129,7 +129,14 @@ static int ext4_map_block(J716fExt4Vol *vol, const J716fExt4Node *node,
         if (pick < 0) return 0;
         const uint8_t *pe = cur + 12u + (uint32_t)pick * 12u;
         const uint64_t leaf = (uint64_t)e_rd32(pe + 4u) | ((uint64_t)e_rd16(pe + 8u) << 32);
-        if (ext4_read_blk(vol, leaf, vol->blk_c) != 0) return -5;
+        if (!vol->cached_leaf_valid || vol->cached_leaf_blk != leaf) {
+            if (ext4_read_blk(vol, leaf, vol->blk_c) != 0) {
+                vol->cached_leaf_valid = 0u;
+                return -5;
+            }
+            vol->cached_leaf_blk = leaf;
+            vol->cached_leaf_valid = 1u;
+        }
         cur = vol->blk_c;
         cur_cap = 4096u;
     }
@@ -157,10 +164,30 @@ int j716f_ext4_read(J716fExt4Vol *vol, const J716fExt4Node *node,
         if (rc != 0) return rc;
         if (pblk == 0ULL) {
             memset(out + done, 0, take);
-        } else {
-            if (ext4_read_blk(vol, pblk, vol->blk_b) != 0) return -5;
-            memcpy(out + done, vol->blk_b + boff, take);
+            done += take;
+            continue;
         }
+        if (boff == 0u && (todo - done) >= 4096u) {
+            /* Coalesce contiguous 4 KiB physical blocks (up to 32 = 128 KiB) directly into dst. */
+            const uint32_t max_run = (uint32_t)(((todo - done) >> 12) < 32u ? ((todo - done) >> 12) : 32u);
+            uint32_t run = 1u;
+            while (run < max_run) {
+                uint64_t next_pblk = 0ULL;
+                if (ext4_map_block(vol, node, lblk + run, &next_pblk) != 0 ||
+                    next_pblk != pblk + (uint64_t)run) {
+                    break;
+                }
+                ++run;
+            }
+            if (pblk + (uint64_t)run > vol->part_blocks) return -22;
+            if (vol->read_blocks(vol->ctx, vol->part_first_lba + pblk, run, out + done) != 0) {
+                return -5;
+            }
+            done += (size_t)run * 4096u;
+            continue;
+        }
+        if (ext4_read_blk(vol, pblk, vol->blk_b) != 0) return -5;
+        memcpy(out + done, vol->blk_b + boff, take);
         done += take;
     }
     if (out_read) *out_read = done;

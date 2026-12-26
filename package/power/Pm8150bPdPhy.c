@@ -895,25 +895,33 @@ void enuma_chg_resolve_status(uint8_t ext,
                               uint8_t *out_full,
                               uint8_t *out_raw_charging)
 {
+    (void)volt_mv;
     const uint8_t stage = (uint8_t)(chgr_sts & 0x07u);
-    uint8_t full = full_in ? 1u : 0u;
+    uint8_t full = 0u;
     uint8_t raw_chg = 0u;
 
-    if (ext && chgr_ok && usbin_healthy &&
-        stage == ENUMA_PMIC_CHGR_STAGE_TERMINATE && soc_pct >= 98u) {
-        /* Avoid 98-99% UI charging flicker between TERMINATE auto-kick cycles:
+    if (!ext) {
+        full = 0u;
+        raw_chg = 0u;
+    } else if (full_in) {
+        full = 1u;
+        raw_chg = 0u;
+    } else if (chgr_ok && usbin_healthy &&
+               (stage == ENUMA_PMIC_CHGR_STAGE_TERMINATE ||
+                stage == ENUMA_PMIC_CHGR_STAGE_INHIBIT) &&
+               soc_pct >= 98u) {
+        /* Avoid 98-99% UI charging flicker between TERMINATE/INHIBIT auto-kick cycles:
          * keep full=1 latched via full_in only at >=100% (or charge limit), and
          * when still below 100% report topping-off (raw_chg=1) until full_in sets. */
-        if (full || soc_pct >= 100u) {
+        if (soc_pct >= 100u) {
             full = 1u;
             raw_chg = 0u;
         } else {
             full = 0u;
             raw_chg = 1u;
         }
-    } else if (ext && !full) {
-        const uint8_t stage_active = (uint8_t)((stage >= 1u && stage <= 4u) ||
-                                               (stage == 0u && volt_mv < 3200u));
+    } else {
+        const uint8_t stage_active = (uint8_t)(stage <= ENUMA_PMIC_CHGR_STAGE_TAPER);
         raw_chg = (uint8_t)(pps_active || (chgr_ok && stage_active && usbin_healthy) || (curr_ma > 50));
     }
 
@@ -936,14 +944,16 @@ int enuma_buck_should_kick_terminate(uint8_t ext,
     if (!ext || !target_chg_en || latched_full || !chgr_ok || !usbin_healthy) {
         return 0;
     }
-    if ((uint8_t)(chgr_sts & 0x07u) != ENUMA_PMIC_CHGR_STAGE_TERMINATE) {
+    const uint8_t stage = (uint8_t)(chgr_sts & 0x07u);
+    if (stage != ENUMA_PMIC_CHGR_STAGE_TERMINATE &&
+        stage != ENUMA_PMIC_CHGR_STAGE_INHIBIT) {
         return 0;
     }
     if (soc_pct >= 100u) {
         return 0;
     }
     if (soc_pct >= 99u) {
-        /* At 99% SOC near full, skip periodic TERMINATE re-kick to prevent
+        /* At 99% SOC near full, skip periodic TERMINATE/INHIBIT re-kick to prevent
          * charger status oscillation and charging icon flicker. */
         return 0;
     }

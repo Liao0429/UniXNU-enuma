@@ -1122,6 +1122,74 @@ static void test_99pct_terminate_stability_and_unplug(void)
     printf("PASS: test_99pct_terminate_stability_and_unplug\n");
 }
 
+static void test_99pct_inhibit_stage6_charging_status(void)
+{
+    uint8_t full = 0u, raw_chg = 0u;
+    enuma_chg_resolve_status(1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u, 0u,
+                             4446u, 0, 99u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
+    enuma_chg_resolve_status(1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u, 0u,
+                             4450u, 0, 100u, &full, &raw_chg);
+    assert(full == 1u && raw_chg == 0u);
+    printf("PASS: test_99pct_inhibit_stage6_charging_status\n");
+}
+
+static void test_trickle_stage0_all_voltages(void)
+{
+    uint8_t full = 0u, raw_chg = 0u;
+    enuma_chg_resolve_status(1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_TRICKLE, 1u, 0u,
+                             4200u, 0, 80u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
+    printf("PASS: test_trickle_stage0_all_voltages\n");
+}
+
+static void test_unplug_clears_full_latch_and_replug_at_99pct(void)
+{
+    uint8_t latched_full = 1u;
+    uint8_t full = 0u, raw_chg = 0u;
+    /* Unplugged (!ext) never reports FullyCharged=true even if caller passed full_in=1. */
+    enuma_chg_resolve_status(0u, latched_full, 1u, ENUMA_PMIC_CHGR_STAGE_DISABLE, 0u, 0u,
+                             4440u, -100, 99u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 0u);
+
+    /* Simulate unplug clearing m_latchedFull then replug at 99% in INHIBIT=6. */
+    latched_full = 0u;
+    assert(enuma_chg_update_full_latch(99u, 100u, &latched_full) == 0);
+    enuma_chg_resolve_status(1u, latched_full, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u, 0u,
+                             4440u, -50, 99u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
+    printf("PASS: test_unplug_clears_full_latch_and_replug_at_99pct\n");
+}
+
+static void test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct(void)
+{
+    assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u,
+                                            98u, 4400u, 4500u, 100000u, 0u) == 1);
+    assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u,
+                                            99u, 4400u, 4500u, 100000u, 0u) == 0);
+    printf("PASS: test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct\n");
+}
+
+static void test_continuous_ac_100_to_99_hysteresis_no_oscillation(void)
+{
+    uint8_t latched_full = 0u;
+    uint8_t full = 0u, raw_chg = 0u;
+    assert(enuma_chg_update_full_latch(100u, 100u, &latched_full) == 1);
+    assert(latched_full == 1u);
+    for (int t = 0; t < 5; ++t) {
+        assert(enuma_chg_update_full_latch(99u, 100u, &latched_full) == 1);
+        enuma_chg_resolve_status(1u, latched_full, 1u, ENUMA_PMIC_CHGR_STAGE_TERMINATE, 1u, 0u,
+                                 4448u, 0, 99u, &full, &raw_chg);
+        assert(full == 1u && raw_chg == 0u);
+    }
+    /* Dropping to 98% releases full latch and resumes charging cleanly. */
+    assert(enuma_chg_update_full_latch(98u, 100u, &latched_full) == 0);
+    enuma_chg_resolve_status(1u, latched_full, 1u, ENUMA_PMIC_CHGR_STAGE_FASTCHG, 1u, 0u,
+                             4410u, 500, 98u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
+    printf("PASS: test_continuous_ac_100_to_99_hysteresis_no_oscillation\n");
+}
+
 int main(void)
 {
     test_bq25970_init_adc_and_faults();
@@ -1139,6 +1207,11 @@ int main(void)
     test_buck_4500mv_and_terminate_status();
     test_terminate_auto_kick_recharge();
     test_99pct_terminate_stability_and_unplug();
-    printf("ALL 15 FASTCHG TIER3 UNIT TESTS PASSED\n");
+    test_99pct_inhibit_stage6_charging_status();
+    test_trickle_stage0_all_voltages();
+    test_unplug_clears_full_latch_and_replug_at_99pct();
+    test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct();
+    test_continuous_ac_100_to_99_hysteresis_no_oscillation();
+    printf("ALL 20 FASTCHG TIER3 UNIT TESTS PASSED\n");
     return 0;
 }

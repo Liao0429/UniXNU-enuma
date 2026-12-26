@@ -8,6 +8,7 @@
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSString.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
 
@@ -65,12 +66,6 @@ static const unsigned char kOrientDescriptor[] = {
 static const unsigned char kAlsDescriptor[] = {
     0x06,0x00,0xff, 0x09,0x04, 0xa1,0x01,
     0x85,0x0a, 0x09,0x04, 0x15,0x00, 0x26,0xff,0x00, 0x75,0x08, 0x95,0x01, 0x81,0x02,
-    0xc0,
-    0x05,0x20, 0x09,0x41, 0xa1,0x01,
-    0x85,0x09, 0x0a,0xd1,0x04,
-    0x15,0x00, 0x27,0xff,0xff,0xff,0x7f,
-    0x55,0x0d, 0x75,0x20, 0x95,0x01,
-    0x81,0x02,
     0xc0
 };
 
@@ -167,15 +162,115 @@ static void installOrientOnly(IORegistryEntry *driver) {
     }
     *reinterpret_cast<uintptr_t **>(driver) = wrappedTable;
 }
+
+// Separate ALS IOHIDEventDriver wrapper so 21H461 CoreBrightness receives real type=12
+// ambient light events (21H461 IOHIDFamily discards Report 9 Illuminance descriptors).
+enum { kAlsCopyEvent = 201, kAlsEventType = 12 };
+struct AlsEventData {
+    uint32_t size;
+    uint32_t type;
+    uint32_t options;
+    uint8_t  depth;
+    uint8_t  reserved[3];
+    uint32_t level;
+    uint32_t ch0;
+    uint32_t rest[14];
+};
+static_assert(sizeof(AlsEventData) == 80, "IOHIDAmbientLightSensorEventData size");
+
+static uintptr_t originalAlsDispatch = 0;
+static uintptr_t originalAlsCopyEvent = 0;
+static uintptr_t *alsWrappedTable = nullptr;
+static volatile uint32_t gLatestAlsValid = 0;
+static volatile uint32_t gLatestAlsMlux = 0;
+static volatile uint32_t gLatestAlsLux = 0;
+static AlsEventData gAlsDataRing[16];
+static uint32_t gAlsDataRingIdx = 0;
+static uint64_t gLastAlsTs = 0;
+
+static OSObject *makeAlsEvent(uint32_t lux, uint32_t mlux) {
+    OSObject *evt = OSMetaClass::allocClassWithName("IOHIDEvent");
+    if (!evt) return nullptr;
+    uint64_t ts = mach_absolute_time();
+    if (ts <= gLastAlsTs) ts = gLastAlsTs + 1;
+    gLastAlsTs = ts;
+    AlsEventData *slot = &gAlsDataRing[(gAlsDataRingIdx++) & 15u];
+    memset(slot, 0, sizeof(*slot));
+    slot->size = sizeof(AlsEventData);
+    slot->type = kAlsEventType;
+    slot->level = lux;
+    slot->ch0 = mlux;
+    uint8_t *raw = reinterpret_cast<uint8_t *>(evt);
+    *reinterpret_cast<void **>(raw + 16) = slot;
+    *reinterpret_cast<uint64_t *>(raw + 40) = 0xFFFFFFFFULL;
+    *reinterpret_cast<uint64_t *>(raw + 48) = ts;
+    *reinterpret_cast<uint64_t *>(raw + 64) = (1ULL << kAlsEventType);
+    *reinterpret_cast<uint32_t *>(raw + 72) = 0u;
+    return evt;
+}
+
+static OSObject *alsCopyEvent(IOService *self, uint32_t type, OSObject *matching, IOOptionBits options) {
+    if (type == kAlsEventType && __atomic_load_n(&gLatestAlsValid, __ATOMIC_ACQUIRE) != 0u) {
+        return makeAlsEvent(__atomic_load_n(&gLatestAlsLux, __ATOMIC_RELAXED),
+                            __atomic_load_n(&gLatestAlsMlux, __ATOMIC_RELAXED));
+    }
+    if (!originalAlsCopyEvent) return nullptr;
+    return reinterpret_cast<OSObject *(*)(IOService *, uint32_t, OSObject *, IOOptionBits)>(
+        originalAlsCopyEvent)(self, type, matching, options);
+}
+
+static void installAlsOnly(IORegistryEntry *driver) {
+    if (!driver) return;
+    const OSMetaClass *meta = driver->getMetaClass();
+    const char *name = meta ? meta->getClassName() : nullptr;
+    if (!name || strcmp(name, "IOHIDEventDriver") != 0) return;
+    uintptr_t *table = *reinterpret_cast<uintptr_t **>(driver);
+    if (table == alsWrappedTable) return;
+    if (!alsWrappedTable) {
+        uintptr_t *copy = static_cast<uintptr_t *>(IOMalloc(kSlots * sizeof(uintptr_t)));
+        if (!copy) return;
+        memcpy(copy, table, kSlots * sizeof(uintptr_t));
+        originalAlsDispatch = copy[kDispatch];
+        originalAlsCopyEvent = copy[kAlsCopyEvent];
+        copy[kAlsCopyEvent] = reinterpret_cast<uintptr_t>(&alsCopyEvent);
+        __asm__ volatile("dmb ish" ::: "memory");
+        alsWrappedTable = copy;
+    }
+    *reinterpret_cast<uintptr_t **>(driver) = alsWrappedTable;
+}
+
+static IOReturn alsDispatchAction(OSObject *owner, void *p0, void *, void *, void *) {
+    if (!owner || !p0 || !originalAlsDispatch) return kIOReturnSuccess;
+    reinterpret_cast<void(*)(IOService *, OSObject *, IOOptionBits)>(originalAlsDispatch)(
+        static_cast<IOService *>(owner), static_cast<OSObject *>(p0), 0);
+    return kIOReturnSuccess;
+}
+
+static void dispatchAlsEvent(IORegistryEntry *driver, uint32_t lux, uint32_t mlux) {
+    if (!driver || !originalAlsDispatch) return;
+    OSObject *evt = makeAlsEvent(lux, mlux);
+    if (!evt) return;
+    IOWorkLoop *dl = static_cast<IOService *>(driver)->getWorkLoop();
+    if (dl && !dl->inGate()) {
+        dl->runAction(&alsDispatchAction, driver, evt);
+    } else {
+        reinterpret_cast<void(*)(IOService *, OSObject *, IOOptionBits)>(originalAlsDispatch)(
+            static_cast<IOService *>(driver), evt, 0);
+    }
+    evt->release();
+}
 } // namespace sensor_edge
 
 class NativeHidSensor : public IOHIDDevice {
     OSDeclareDefaultStructors(NativeHidSensor)
     IOWorkLoop *inputLoop = nullptr;
     IOTimerEventSource *timer = nullptr;
+    IOService *alsProvider = nullptr;
+    IORegistryEntry *alsDriver = nullptr;
     uint8_t sensorMode = 0; // 1=accel, 2=gyro, 3=orient, 4=als
     uint8_t lastOrientMask = 0;
     bool eventDriverFound = false;
+    bool hidStarted = false;
 
     IOReturn submitReport(IOMemoryDescriptor *report) {
         return handleReport(report, 0, 0);
@@ -206,7 +301,11 @@ class NativeHidSensor : public IOHIDDevice {
                 else if (sensorMode == 3) {
                     native_orient_hid_reports[0] = 1;
                     sensor_edge::installOrientOnly(driver);
-                } else if (sensorMode == 4) native_als_hid_reports[0] = 1;
+                } else if (sensorMode == 4) {
+                    native_als_hid_reports[0] = 1;
+                    alsDriver = driver;
+                    sensor_edge::installAlsOnly(driver);
+                }
             }
         }
         return eventDriverFound;
@@ -344,27 +443,42 @@ class NativeHidSensor : public IOHIDDevice {
     }
     static IOReturn alsAction(OSObject *owner, void *p0, void *, void *, void *) {
         auto *self = OSDynamicCast(NativeHidSensor, owner);
-        if (!self || self->sensorMode != 4 || !self->hasEventDriverCached()) return kIOReturnSuccess;
+        if (!self || self->sensorMode != 4) return kIOReturnSuccess;
         const int32_t raw = static_cast<int32_t>(static_cast<uint32_t>(uintptr_t(p0)));
-        const uint32_t mlux = (raw > 0) ? static_cast<uint32_t>(raw) : 0u;
-        unsigned char r9[5] = {9,
-            static_cast<unsigned char>(mlux & 0xffu),
-            static_cast<unsigned char>((mlux >> 8) & 0xffu),
-            static_cast<unsigned char>((mlux >> 16) & 0xffu),
-            static_cast<unsigned char>((mlux >> 24) & 0xffu)};
-        IOBufferMemoryDescriptor *ab = IOBufferMemoryDescriptor::withBytes(r9, sizeof(r9), kIODirectionNone);
-        IOReturn rc = ab ? self->submitReport(ab) : kIOReturnNoMemory;
-        OSSafeReleaseNULL(ab);
-        native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
-        native_als_hid_reports[2] = mlux;
-        native_als_hid_reports[3] = static_cast<uint32_t>(rc);
+        const bool hadValid = (__atomic_load_n(&sensor_edge::gLatestAlsValid, __ATOMIC_ACQUIRE) != 0u);
+        if (raw < 0 || (!hadValid && raw == 0)) return kIOReturnSuccess;
+        const uint32_t mlux = static_cast<uint32_t>(raw);
+        uint32_t lux = (mlux == 0u) ? 0u : ((mlux + 500u) / 1000u);
+        if (mlux > 0u && lux == 0u) lux = 1u;
+        __atomic_store_n(&sensor_edge::gLatestAlsMlux, mlux, __ATOMIC_RELAXED);
+        __atomic_store_n(&sensor_edge::gLatestAlsLux, lux, __ATOMIC_RELAXED);
+        __atomic_store_n(&sensor_edge::gLatestAlsValid, 1u, __ATOMIC_RELEASE);
+        if (!self->hidStarted && self->alsProvider) {
+            if (self->IOHIDDevice::start(self->alsProvider)) {
+                self->hidStarted = true;
+            }
+        }
+        if (self->hidStarted && self->hasEventDriverCached() && self->alsDriver) {
+            sensor_edge::dispatchAlsEvent(self->alsDriver, lux, mlux);
+            native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
+            native_als_hid_reports[2] = mlux;
+            native_als_hid_reports[3] = 0u;
+        }
         return kIOReturnSuccess;
     }
 
     static void tick(OSObject *owner, IOTimerEventSource *source) {
         auto *self = OSDynamicCast(NativeHidSensor, owner);
         if (!self) return;
-        const bool bound = self->hasEventDriverCached();
+        const bool bound = self->hidStarted && self->hasEventDriverCached();
+        if (self->sensorMode == 4 && bound && self->alsDriver &&
+            __atomic_load_n(&sensor_edge::gLatestAlsValid, __ATOMIC_ACQUIRE) != 0u) {
+            sensor_edge::dispatchAlsEvent(
+                self->alsDriver,
+                __atomic_load_n(&sensor_edge::gLatestAlsLux, __ATOMIC_RELAXED),
+                __atomic_load_n(&sensor_edge::gLatestAlsMlux, __ATOMIC_RELAXED));
+            native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
+        }
         source->setTimeoutMS(bound ? 1000 : 100);
     }
 
@@ -394,13 +508,27 @@ public:
         if (sensorMode == 1) { setProperty("Built-In", true); setProperty("SlpiMotionSensor", true); }
         else if (sensorMode == 2) { setProperty("Built-In", true); setProperty("SlpiGyroSensor", true); }
         else if (sensorMode == 3) { setProperty("Built-In", true); setProperty("SlpiOrientSensor", true); }
-        else if (sensorMode == 4) { setProperty("Built-In", true); setProperty("SlpiAlsSensor", true); }
-        if (!IOHIDDevice::start(provider)) return false;
+        else if (sensorMode == 4) {
+            setProperty("Built-In", true);
+            setProperty("SlpiAlsSensor", true);
+            if (provider) {
+                provider->retain();
+                alsProvider = provider;
+            }
+        }
+        if (sensorMode != 4) {
+            if (!IOHIDDevice::start(provider)) return false;
+            hidStarted = true;
+        }
         timer = IOTimerEventSource::timerEventSource(this, tick);
-        inputLoop = getWorkLoop();
+        inputLoop = (sensorMode == 4) ? IOWorkLoop::workLoop() : getWorkLoop();
         if (!timer || !inputLoop || inputLoop->addEventSource(timer) != kIOReturnSuccess) {
             OSSafeReleaseNULL(timer);
-            IOHIDDevice::stop(provider);
+            if (hidStarted) {
+                hidStarted = false;
+                IOHIDDevice::stop(provider);
+            }
+            OSSafeReleaseNULL(alsProvider);
             return false;
         }
         if (sensorMode == 1 && &native_sensor_set_sink) native_sensor_set_sink(&NativeHidSensor::sensorNotify, this);
@@ -416,7 +544,12 @@ public:
         else if (sensorMode == 3 && &native_orient_set_sink) native_orient_set_sink(nullptr, nullptr);
         else if (sensorMode == 4 && &native_als_set_sink) native_als_set_sink(nullptr, nullptr);
         if (timer) { timer->cancelTimeout(); inputLoop->removeEventSource(timer); OSSafeReleaseNULL(timer); }
-        IOHIDDevice::stop(provider);
+        if (hidStarted) {
+            hidStarted = false;
+            IOHIDDevice::stop(provider);
+        }
+        alsDriver = nullptr;
+        OSSafeReleaseNULL(alsProvider);
     }
     IOWorkLoop *getWorkLoop() const override {
         return inputLoop ? inputLoop : IOService::getWorkLoop();

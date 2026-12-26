@@ -187,16 +187,16 @@ int main(void)
         assert(enuma_venus_parse_fbd(fbd, 64u, &fi) == -1);
     }
 
-    /* HFI V6 VDEC output order (decode order for low-latency / VtHost frame ID matching) */
+    /* HFI V6 VDEC output order (display order so B-frame POC reorder matches VtHost frame IDs) */
     {
         uint8_t opkt[ENUMA_HFI_SESSION_SET_U32_PKT_BYTES];
         size_t olen = 0u;
         assert(enuma_venus_encode_set_u32_prop(opkt, sizeof(opkt), 0x300u,
                                                ENUMA_HFI_PROP_PARAM_VDEC_OUTPUT_ORDER,
-                                               ENUMA_HFI_OUTPUT_ORDER_DECODE, &olen) == 0);
+                                               ENUMA_HFI_OUTPUT_ORDER_DISPLAY, &olen) == 0);
         assert(olen == 24u);
         assert(opkt[16] == 0x05u && opkt[17] == 0x30u && opkt[18] == 0x20u && opkt[19] == 0x01u);
-        assert(opkt[20] == 0x02u && opkt[21] == 0x00u && opkt[22] == 0x00u && opkt[23] == 0x01u);
+        assert(opkt[20] == 0x01u && opkt[21] == 0x00u && opkt[22] == 0x00u && opkt[23] == 0x01u);
     }
 
     free(qmem);

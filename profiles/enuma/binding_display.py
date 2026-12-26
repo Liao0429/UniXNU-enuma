@@ -67,6 +67,7 @@ def transform_display_sources(native_src, enuma_src):
         'extern "C" void native_legacy_blank_display(void);\n'
         'extern "C" void enuma_backlight_set_power(bool on) __attribute__((weak_import));\n'
         'extern "C" void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));\n'
+        'extern "C" void enuma_cpufreq_kick(void) __attribute__((weak_import));\n'
         'extern "C" { volatile uint32_t enuma_frame_dt_ring[256] = {}; volatile uint32_t enuma_frame_dt_idx = 0u; '
         'volatile uint32_t enuma_frame_dt_idle_gaps = 0u; volatile uint64_t enuma_frame_last_ns = 0ULL; '
         'volatile uint64_t enuma_active_frame_ns = 0ULL; '
@@ -74,12 +75,14 @@ def transform_display_sources(native_src, enuma_src):
         'static inline void enuma_record_frame_dt(uint64_t nowAbs) {\n'
         '    uint64_t _fns=0ULL;absolutetime_to_nanoseconds(nowAbs,&_fns);\n'
         '    const uint64_t _prev=enuma_frame_last_ns;enuma_frame_last_ns=_fns;\n'
+        '    if(_prev==0ULL || (_fns>_prev && (_fns-_prev)>100000000ULL)){'
+        'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
         '    if(_prev && _fns>_prev && (_fns-_prev)<50000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
         '    if(_prev && _fns>_prev){const uint64_t _du=(_fns-_prev)/1000ULL;\n'
         '        if(_du>100000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
         '        else if(_du>0ULL){\n'
         '            if(_du>9000ULL){__atomic_store_n(&enuma_last_frame_miss_ns,_fns,__ATOMIC_RELEASE);'
-        'if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
+        'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
         '            const uint32_t _fi=enuma_frame_dt_idx;enuma_frame_dt_ring[_fi&255u]=uint32_t(_du);'
         '__atomic_store_n(&enuma_frame_dt_idx,_fi+1u,__ATOMIC_RELEASE);}}}\n' +
         'namespace {\n'
@@ -90,7 +93,7 @@ def transform_display_sources(native_src, enuma_src):
         '    uint32_t totalBytes, pixelOffset, pixelPitch, flagPitch, users;\n'
         '};\n'
         'EnumaUbwcEntry gEnumaUbwcEntries[kEnumaUbwcMaxEntries] = {};\n'
-        'uint64_t gEnumaScanoutSlotPa[4] = {};\n'
+        'uint64_t gEnumaScanoutSlotPa[8] = {};\n'
         'IOLock *gEnumaUbwcLock = nullptr;\n'
         'bool gEnumaDpuUbwcReady = false;\n'
         'static inline bool enumaUbwcCovers(uint32_t total, uint32_t off, uint32_t pitch, uint32_t fpitch) {\n'
@@ -156,7 +159,7 @@ def transform_display_sources(native_src, enuma_src):
         'volatile uint32_t enuma_disp_last_diag[16] = {}; // [0..3]bytes[0..15] [4..6]masks [7..10]src [11..14]dst [15](sw<<16|sh|ubwc?0x80000000)\n'
         'static bool gEnumaSnapLinearHold = false;\n'
         'static uint32_t gEnumaSnapDpuqHits = 0u;\n'
-        'static IOMemoryDescriptor *gEnumaLinearMem[4] = {};\n'
+        'static IOMemoryDescriptor *gEnumaLinearMem[8] = {};\n'
         'static uint32_t gEnumaLinearShownSlot = 0u;\n'
         'static uint32_t gEnumaLinearFlipSeq = 0u;\n'
         'void enuma_dpu_set_snap_linear_hold(bool hold) { __atomic_store_n(&gEnumaSnapLinearHold, hold, __ATOMIC_RELEASE); }\n'
@@ -188,7 +191,7 @@ def transform_display_sources(native_src, enuma_src):
         '}\n'
         'bool native_adreno_is_dpu_scanout_surface(uint64_t pa) {\n'
         '    if (!pa) return false;\n'
-        '    for (unsigned i = 0; i < 4; ++i) if (__atomic_load_n(&gEnumaScanoutSlotPa[i], __ATOMIC_ACQUIRE) == pa) return true;\n'
+        '    for (unsigned i = 0; i < 8; ++i) if (__atomic_load_n(&gEnumaScanoutSlotPa[i], __ATOMIC_ACQUIRE) == pa) return true;\n'
         '    return false;\n'
         '}\n'
         'bool native_adreno_note_ubwc_surface(uint64_t pa, uint32_t b, uint32_t m0, uint32_t m1, uint32_t m2) { return enumaUbwcStore(pa, nullptr, b, m0, m1, m2); }\n'
@@ -240,8 +243,8 @@ def transform_display_sources(native_src, enuma_src):
         '        const uint64_t enumaIdleNs=(vsyncHz>=120u && enumaLastActNs!=0ULL && enumaNowNs>enumaLastActNs)?(enumaNowNs-enumaLastActNs):0ULL;\n'
         '        uint32_t enumaTargetDiv=1u;\n'
         '        uint32_t enumaTargetHz=vsyncHz;\n'
-        '        if(enumaIdleNs>=5000000000ULL){enumaTargetDiv=4u;enumaTargetHz=30u;}\n'
-        '        else if(enumaIdleNs>=2000000000ULL){enumaTargetDiv=2u;enumaTargetHz=60u;}\n'
+        '        if(enumaIdleNs>=8000000000ULL){enumaTargetDiv=4u;enumaTargetHz=30u;}\n'
+        '        else if(enumaIdleNs>=4000000000ULL){enumaTargetDiv=2u;enumaTargetHz=60u;}\n'
         '        if(enumaTargetDiv>1u) {\n'
         '            if(gEnumaVsyncIdleDiv!=enumaTargetDiv){gEnumaVsyncIdleDiv=enumaTargetDiv;gEnumaIdleTickToggle=0u;}\n'
         '            __atomic_store_n(&enuma_vsync_idle_diag[0],enumaTargetHz,__ATOMIC_RELAXED);\n'
@@ -294,8 +297,36 @@ def transform_display_sources(native_src, enuma_src):
     )
     native_disp = one(
         native_disp,
+        "    static constexpr unsigned kDirectSlots=4;\n",
+        "    static constexpr unsigned kDirectSlots=8;\n",
+    )
+    native_disp = one(
+        native_disp,
+        "           !nativeBgra(format,planes))return;\n",
+        "           (!nativeScanoutFormat(format,planes) || nativeHalf(format,planes)))return;\n",
+    )
+    native_disp = one(
+        native_disp,
+        "        if(!gopVsyncPll) {\n"
+        "            latchCoarseWake=false;\n"
+        "            latchTimer->setTimeoutUS(500);\n"
+        "            return;\n"
+        "        }\n",
+        "        if(!gopVsyncPll) {\n"
+        "            latchCoarseWake=false;\n"
+        "            if(initial && gopHwVblank && &sheng_dpu_vblank_arm) {\n"
+        "                sheng_dpu_vblank_arm(true);\n"
+        "                latchTimer->setTimeoutUS(10000);\n"
+        "            } else {\n"
+        "                latchTimer->setTimeoutUS(initial?500:150);\n"
+        "            }\n"
+        "            return;\n"
+        "        }\n",
+    )
+    native_disp = one(
+        native_disp,
         "    bool directOn=false,directBoot=true;\n",
-        "    bool directOn=false,directBoot=true,bootBlanked=false;\n"
+        "    bool directOn=false,directBoot=true,bootBlanked=false,firstFramePresented=false;\n"
         "    // SM8250 DPU 6.0 QSEED3 3.0 dual-VIG hardware scaler (+0xa00 in VIG0/VIG1).\n"
         "    bool dpuScale=false,programmedScale=false,dpuUbwc=false,programmedUbwc=false;\n"
         "    volatile uint32_t *mdss=nullptr;\n"
@@ -453,7 +484,7 @@ def transform_display_sources(native_src, enuma_src):
         "            else enuma_dpu_set_slot_ubwc(iova,0u,0u,0u,0u,0u);\n"
         "        }\n"
         "        if(slot && slot->memory && iova>=0xc0000000u) {\n"
-        "            const uint32_t ls=((iova-0xc0000000u)/0x02000000u)&3u;\n"
+        "            const uint32_t ls=((iova-0xc0000000u)/0x02000000u)&7u;\n"
         "            __atomic_store_n(&gEnumaLinearMem[ls],slot->memory,__ATOMIC_RELEASE);\n"
         "            __atomic_store_n(&gEnumaLinearShownSlot,ls,__ATOMIC_RELEASE);\n"
         "            __atomic_add_fetch(&gEnumaLinearFlipSeq,1u,__ATOMIC_RELEASE);\n"
@@ -620,12 +651,12 @@ def transform_display_sources(native_src, enuma_src):
     native_disp = one(
         native_disp,
         "        flip(directSlots[slot].iova,stride);directBoot=false;\n",
-        "        flip(directSlots[slot].iova,stride,&directSlots[slot]);directBoot=false;\n",
+        "        flip(directSlots[slot].iova,stride,&directSlots[slot]);directBoot=false;firstFramePresented=true;\n",
     )
     native_disp = one(
         native_disp,
         "                flip(directSlots[slot].iova,uint32_t(sourceStride));directBoot=false;\n",
-        "                flip(directSlots[slot].iova,uint32_t(sourceStride),&directSlots[slot]);directBoot=false;\n",
+        "                flip(directSlots[slot].iova,uint32_t(sourceStride),&directSlots[slot]);directBoot=false;firstFramePresented=true;\n",
     )
     native_disp = one(
         native_disp,
@@ -859,6 +890,15 @@ def transform_display_sources(native_src, enuma_src):
         "            directToBoot();\n",
         "            if(!native_legacy_prepare_scanout(&blank)) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n"
         "            if(!liveCopy.begin(&blank)) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n"
+        "            if(!firstFramePresented) {\n"
+        "                liveCopy.complete();\n"
+        "                transferred=true;\n"
+        "                noteScanTaken(request,&scanBlank);\n"
+        "                stat(8);note(8,-1,request);\n"
+        "                native_legacy_transfer_observed(kIOReturnSuccess,request,blankLength);\n"
+        "                finishTransfer(request,false,mach_absolute_time());\n"
+        "                return;\n"
+        "            }\n"
         "            directToBoot();\n",
     )
     kick = one(
@@ -897,7 +937,7 @@ def transform_display_sources(native_src, enuma_src):
         "        if(nativeFull && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {\n",
         "        if(nativeFull && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {\n"
         "            if(liveCopy.begin(&video)) liveCopy.complete();\n"
-        "            bootBlanked=false;\n",
+        "            bootBlanked=false;firstFramePresented=true;\n",
     )
     # Never expose stale UEFI Apple logo on non-direct fallback inside kickOnce()
     kick = one(
@@ -906,7 +946,7 @@ def transform_display_sources(native_src, enuma_src):
         "        directToBoot();\n"
         "        noteScanTaken(request,&scanBlank);\n",
         "        if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();\n"
-        "        if(!bootBlanked && bootMapping) {\n"
+        "        if(!directBoot && !bootBlanked && bootMapping) {\n"
         "            PE_Video pv={};\n"
         "            if(!PE_current_console(&pv) && pv.v_width && pv.v_height &&\n"
         "               native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n"
@@ -942,7 +982,7 @@ def transform_display_sources(native_src, enuma_src):
         '            __asm__ volatile("dsb sy" ::: "memory");\n'
         "            liveCopy.complete();\n"
         '            {uint64_t copyEnd;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,length);}\n'
-        "            bootBlanked=false;shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(half?9:8);obsPath(half?5:4);\n",
+        "            bootBlanked=false;firstFramePresented=true;shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(half?9:8);obsPath(half?5:4);\n",
     )
     # Half-float CPU copy path
     kick = one(
@@ -968,7 +1008,7 @@ def transform_display_sources(native_src, enuma_src):
         '            __asm__ volatile("dsb sy" ::: "memory");\n'
         "            liveCopy.complete();\n"
         '            {uint64_t copyEnd;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,length);}\n'
-        "            bootBlanked=false;shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(9);\n",
+        "            bootBlanked=false;firstFramePresented=true;shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(9);\n",
     )
     # BGRA / diff CPU copy path
     kick = one(
@@ -1002,7 +1042,7 @@ def transform_display_sources(native_src, enuma_src):
     kick = one(
         kick,
         "        OSSafeReleaseNULL(source);transferred=true;countFormat(8);obsPath(4);\n",
-        "        bootBlanked=false;OSSafeReleaseNULL(source);transferred=true;countFormat(8);obsPath(4);\n",
+        "        bootBlanked=false;firstFramePresented=true;OSSafeReleaseNULL(source);transferred=true;countFormat(8);obsPath(4);\n",
     )
     require("native_legacy_prepare_scanout()" not in kick, "unconverted native_legacy_prepare_scanout() remains in kickOnce")
     native_disp = native_disp[:kick_start] + kick + native_disp[kick_end:]
@@ -1012,6 +1052,11 @@ def transform_display_sources(native_src, enuma_src):
         "    bool validateSwap(const OriginalLegacySwapRequest *request) override {\n",
         "    bool validateSwap(const OriginalLegacySwapRequest *request) override {\n"
         "        enuma_bp_display_mark(ENUMA_DISPLAY_VALIDATE_ENTER);\n",
+    )
+    native_disp = one(
+        native_disp,
+        "            if(reason==5){gPanelBlanked=true;__atomic_store_n(&native_legacy_panel_off,1u,__ATOMIC_RELEASE);}\n",
+        "            if(reason==5 && firstFramePresented){gPanelBlanked=true;__atomic_store_n(&native_legacy_panel_off,1u,__ATOMIC_RELEASE);}\n",
     )
     native_disp = one(
         native_disp,
@@ -1147,7 +1192,8 @@ def transform_display_sources(native_src, enuma_src):
         'void native_gop_presenter_set_source(IOService *, IOService *);\n'
         'bool native_gop_gpu_offer(IOService *, void *, IOMemoryDescriptor *, uint64_t, uint32_t, uint32_t, uint32_t);\n'
         'void enuma_dpu_smmu_init(void) __attribute__((weak_import));\n'
-        'void enuma_cpufreq_start(void) __attribute__((weak_import));',
+        'void enuma_cpufreq_start(void) __attribute__((weak_import));\n'
+        'void enuma_usb_cdc_start(void) __attribute__((weak_import));',
     )
     enuma_disp = one(
         enuma_disp,
@@ -1161,8 +1207,8 @@ def transform_display_sources(native_src, enuma_src):
     )
     enuma_disp = one(
         enuma_disp,
-        "    enuma_legacy_stage = 3;\n",
-        "    enuma_legacy_stage = 3;\n    if (&enuma_cpufreq_start) enuma_cpufreq_start();\n",
+        "    enuma_legacy_stage = 2;\n",
+        "    enuma_legacy_stage = 2;\n    if (&enuma_cpufreq_start) enuma_cpufreq_start();\n    if (&enuma_usb_cdc_start) enuma_usb_cdc_start();\n",
     )
     enuma_disp = one(
         enuma_disp,

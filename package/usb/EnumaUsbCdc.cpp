@@ -27,6 +27,8 @@ extern "C" {
 #include "EnumaLastHangCore.h"
 #include "EnumaCpuTraceCore.h"
 }
+#include "EnumaSpmiLock.h"
+#include "AppsSmmuLock.h"
 
 // Live diagnostic globals from sibling drivers (weak so standalone builds never break)
 extern "C" volatile uint32_t enuma_gpu_diag[6] __attribute__((weak_import));
@@ -258,6 +260,9 @@ struct enuma_batt_full_diag {
 extern "C" {
 void enuma_battery_get_full_diag(struct enuma_batt_full_diag *out) __attribute__((weak_import));
 extern volatile uint32_t enuma_pps_diag[4] __attribute__((weak_import));
+extern volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));
+void enuma_cpufreq_kick(void) __attribute__((weak_import));
+void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));
 }
 
 static volatile uint32_t g_vbus_target = 1u;
@@ -654,10 +659,15 @@ static void init_panic_spmi_premap()
 
     // Verify Gen2 PON peripheral identity before publishing.
     uint8_t ptype = 0u, psub = 0u;
-    if (!spmi_obs_read8(obs_va, obs_off, ENUMA_PON_TYPE_REG, &ptype) ||
-        !spmi_obs_read8(obs_va, obs_off, ENUMA_PON_SUBTYPE_REG, &psub) ||
-        ptype != ENUMA_PON_PERIPH_TYPE ||
-        (psub != ENUMA_PON_GEN2_PRIMARY && psub != ENUMA_PON_GEN2_SECONDARY)) {
+    bool pon_id_ok = false;
+    {
+        EnumaSpmiLock bus_lk;
+        pon_id_ok = spmi_obs_read8(obs_va, obs_off, ENUMA_PON_TYPE_REG, &ptype) &&
+                    spmi_obs_read8(obs_va, obs_off, ENUMA_PON_SUBTYPE_REG, &psub) &&
+                    ptype == ENUMA_PON_PERIPH_TYPE &&
+                    (psub == ENUMA_PON_GEN2_PRIMARY || psub == ENUMA_PON_GEN2_SECONDARY);
+    }
+    if (!pon_id_ok) {
         chnlMap->release();
         chnlDesc->release();
         obsMap->release();
@@ -680,12 +690,16 @@ static void init_panic_spmi_premap()
 
     // Clear any stale BOOTLOADER reboot reason left in PM8150 PON_SOFT_RB_SPARE or QCOM IMEM
     // by a prior !!!FB / reboot-fastboot so subsequent normal reboots never bounce back to fastboot.
+    // Clear stale PON_SOFT_RB_SPARE reason under shared SPMI bus lock.
     uint8_t pon_cur = 0u;
-    if (spmi_obs_read8(obs_va, obs_off, ENUMA_PON_SOFT_RB_SPARE, &pon_cur) &&
-        (pon_cur & ENUMA_PON_REASON_MASK) != 0u) {
-        const uint8_t pon_clr = static_cast<uint8_t>(pon_cur & static_cast<uint8_t>(~ENUMA_PON_REASON_MASK));
-        (void)spmi_chnl_write8(chnl_va, ENUMA_PON_SOFT_RB_SPARE, pon_clr);
-        printf("enuma usb: cleared stale PON_SOFT_RB_SPARE 0x%02x -> 0x%02x\n", pon_cur, pon_clr);
+    {
+        EnumaSpmiLock bus_lk;
+        if (spmi_obs_read8(obs_va, obs_off, ENUMA_PON_SOFT_RB_SPARE, &pon_cur) &&
+            (pon_cur & ENUMA_PON_REASON_MASK) != 0u) {
+            const uint8_t pon_clr = static_cast<uint8_t>(pon_cur & static_cast<uint8_t>(~ENUMA_PON_REASON_MASK));
+            (void)spmi_chnl_write8(chnl_va, ENUMA_PON_SOFT_RB_SPARE, pon_clr);
+            printf("enuma usb: cleared stale PON_SOFT_RB_SPARE 0x%02x -> 0x%02x\n", pon_cur, pon_clr);
+        }
     }
     UsbMmio imem = {};
     if (imem.init(ENUMA_IMEM_PHYS, ENUMA_IMEM_SIZE)) {
@@ -1632,6 +1646,8 @@ static void handle_tap_cmd(UsbCdcContext *c, const char *args)
         tx_enqueue_str(c, "ERR_TOUCH_NOT_LINKED\r\n");
         return;
     }
+    if (&enuma_cpufreq_kick) enuma_cpufreq_kick();
+    if (&enuma_gpu_dcvs_kick) enuma_gpu_dcvs_kick();
     (void)enuma_touch_inject_point(static_cast<int>(tap.x), static_cast<int>(tap.y), 1);
     IOSleep(tap.duration_ms);
     (void)enuma_touch_inject_point(static_cast<int>(tap.x), static_cast<int>(tap.y), 0);
@@ -1670,6 +1686,8 @@ static void handle_swipe_cmd(UsbCdcContext *c, const char *args)
     if (steps < 1u) steps = 1u;
     uint32_t step_ms = sw.duration_ms / steps;
     if (step_ms < 1u) step_ms = 1u;
+    if (&enuma_cpufreq_kick) enuma_cpufreq_kick();
+    if (&enuma_gpu_dcvs_kick) enuma_gpu_dcvs_kick();
     for (uint32_t s = 0u; s <= steps; ++s) {
         uint16_t cx = 0u, cy = 0u;
         (void)enuma_autotest_swipe_step(&sw, s, steps, &cx, &cy);
@@ -1713,6 +1731,14 @@ static void handle_key_cmd(UsbCdcContext *c, const char *args)
         : (ms > static_cast<int64_t>(ENUMA_AUTOTEST_MAX_DURATION_MS)
                ? ENUMA_AUTOTEST_MAX_DURATION_MS
                : static_cast<uint32_t>(ms));
+    if (&enuma_last_touch_ns) {
+        uint64_t ticks = 0ULL, now_ns = 0ULL;
+        clock_get_uptime(&ticks);
+        absolutetime_to_nanoseconds(ticks, &now_ns);
+        __atomic_store_n(&enuma_last_touch_ns, now_ns, __ATOMIC_RELEASE);
+    }
+    if (&enuma_cpufreq_kick) enuma_cpufreq_kick();
+    if (&enuma_gpu_dcvs_kick) enuma_gpu_dcvs_kick();
     (void)enuma_buttons_inject_key(k, 1);
     IOSleep(dur);
     (void)enuma_buttons_inject_key(k, 0);
@@ -3156,8 +3182,8 @@ static void usb_cdc_worker(void *, wait_result_t)
     init_panic_spmi_premap();
     // Early-boot capture of previous DRAM ramoops last-hang snapshot (0xB03E0000) before any new logs.
     init_lasthang_ramoops();
-    // Let HID, GPU, Backlight, Battery, and CpuFreq finish early init first.
-    IOSleep(5000u);
+    // Brief yield before checking USB30_PRIM GDSC / clocks (no longer 5s dead sleep).
+    IOSleep(5u);
     enuma_usb_diag[0] = 1u;
 
     // Guard against SError if UEFI/boot left USB30_PRIM GDSC or master clock off.
@@ -3205,7 +3231,11 @@ static void usb_cdc_worker(void *, wait_result_t)
     };
 
     enuma_usb_diag[0] = 2u;
-    int rc = sm8250_dwc3_init(&g_ctx.dev, &kOps);
+    int rc;
+    {
+        AppsSmmuLock smmu_lk;
+        rc = sm8250_dwc3_init(&g_ctx.dev, &kOps);
+    }
     enuma_usb_diag[1] = g_ctx.dev.gsnpsid;
     if (rc != SM8250_DWC3_OK) {
         enuma_usb_diag[0] = 0xE2u;

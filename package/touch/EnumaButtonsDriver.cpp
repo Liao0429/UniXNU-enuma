@@ -8,6 +8,9 @@
 #include <mach/mach_time.h>
 #include <stdint.h>
 
+#include "EnumaButtonsCore.h"
+#include "EnumaSpmiLock.h"
+
 #define ENUMA_SPMI_CORE_PHYS    0x0C440000ULL
 #define ENUMA_SPMI_CORE_SIZE    0x00001100ULL
 #define ENUMA_SPMI_CNFG_PHYS    0x0C40A000ULL
@@ -35,15 +38,9 @@
 #define HID_BTN_VOL_UP          (1u << 2)
 #define HID_BTN_VOL_DOWN        (1u << 3)
 
-#define ENUMA_BTN_POLL_MS          4u
-#define ENUMA_BTN_PWR_DEBOUNCE     1u   // 1 sample = instant catch for crisp short power press
-#define ENUMA_BTN_VOL_DEBOUNCE     2u   // 2 samples (8ms) for active-low volume keys (prevents boot glitch)
-#define ENUMA_BTN_PWR_MIN_HOLD     30u  // 30 * 4ms = 120ms minimum HID hold so iOS SpringBoard never drops quick taps
-#define ENUMA_BTN_VOL_MIN_HOLD     15u  // 15 * 4ms = 60ms for snappy volume steps
-#define ENUMA_BTN_REL_DEBOUNCE     3u   // 3 consecutive released samples (12ms) before release
-
 // [0]=events, [1]=last_mask, [2]=last_uptime_ms, [3]=spmi_err
 extern "C" volatile uint32_t enuma_btn_diag[4] = {0u, 0u, 0u, 0u};
+extern "C" volatile uint32_t enuma_pwrctl_diag[8] __attribute__((weak_import));
 extern "C" void enuma_display_early_wake_vblank(void) __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));
 
@@ -122,9 +119,11 @@ static int spmi_find_apid(void *core, void *cnfg, uint32_t max_apids, uint32_t p
 
 static bool spmi_read_byte(void *obsrvr, uint32_t apid, uint8_t reg, uint8_t *out)
 {
+    EnumaSpmiLock lk;
     uint32_t base = apid * SPMI_OBSRVR_STRIDE;
     uint32_t cmd = (SPMI_OP_EXT_READL << 27) | (static_cast<uint32_t>(reg) << 4);
     spmi_wr32(obsrvr, base + 0x00u, cmd);
+    IODelay(5);
     for (unsigned i = 0; i < 200; ++i) {
         uint32_t st = spmi_rd32(obsrvr, base + 0x08u);
         if (st & 1u) {
@@ -179,82 +178,44 @@ static void buttons_worker(void *, wait_result_t)
         return;
     }
 
-    uint32_t reported_mask = 0u;
-    uint32_t last_raw_mask = 0u;
-    uint32_t press_ticks[4] = {0u, 0u, 0u, 0u};
-    uint32_t held_ticks[4] = {0u, 0u, 0u, 0u};
-    uint32_t rel_ticks[4] = {0u, 0u, 0u, 0u};
+    struct enuma_btn_state bst = {};
+    const uint32_t init_wake_cnt = (&enuma_pwrctl_diag != nullptr)
+        ? __atomic_load_n(&enuma_pwrctl_diag[7], __ATOMIC_RELAXED)
+        : 0u;
+    enuma_btn_init(&bst, init_wake_cnt);
+
     for (;;) {
-        uint32_t raw_mask = last_raw_mask;
         uint8_t pon_val = 0u;
         uint8_t volup_val = 0u;
+        bool pon_ok = false;
+        bool volup_ok = false;
         if (pon_apid >= 0) {
-            bool ok = false;
             for (unsigned retry = 0u; retry < 3u; ++retry) {
-                ok = spmi_read_byte(obs, static_cast<uint32_t>(pon_apid), PMIC_INT_RT_STS, &pon_val);
-                if (ok) break;
+                pon_ok = spmi_read_byte(obs, static_cast<uint32_t>(pon_apid), PMIC_INT_RT_STS, &pon_val);
+                if (pon_ok && pon_val != 0xFFu) break;
+                pon_ok = false;
                 IODelay(15);
             }
-            if (ok) {
-                raw_mask &= ~(HID_BTN_POWER | HID_BTN_VOL_DOWN);
-                if (pon_val & 0x01u) raw_mask |= HID_BTN_POWER;
-                if (pon_val & 0x02u) raw_mask |= HID_BTN_VOL_DOWN;
-            } else {
+            if (!pon_ok) {
                 __atomic_fetch_add(&enuma_btn_diag[3], 1u, __ATOMIC_RELAXED);
             }
         }
         if (volup_apid >= 0) {
-            if (spmi_read_byte(obs, static_cast<uint32_t>(volup_apid), PMIC_INT_RT_STS, &volup_val)) {
-                raw_mask &= ~HID_BTN_VOL_UP;
-                if ((volup_val & 0x01u) == 0u) raw_mask |= HID_BTN_VOL_UP; // GPIO_ACTIVE_LOW
-            } else {
+            volup_ok = spmi_read_byte(obs, static_cast<uint32_t>(volup_apid), PMIC_INT_RT_STS, &volup_val);
+            if (!volup_ok || volup_val == 0xFFu) {
+                volup_ok = false;
                 __atomic_fetch_add(&enuma_btn_diag[3], 1u, __ATOMIC_RELAXED);
             }
         }
-        last_raw_mask = raw_mask;
-        uint32_t next_mask = reported_mask;
-        for (unsigned bit = 1u; bit <= 3u; ++bit) {
-            const uint32_t flag = (1u << bit);
-            const uint32_t p_deb = (bit == 1u) ? ENUMA_BTN_PWR_DEBOUNCE : ENUMA_BTN_VOL_DEBOUNCE;
-            const uint32_t m_hold = (bit == 1u) ? ENUMA_BTN_PWR_MIN_HOLD : ENUMA_BTN_VOL_MIN_HOLD;
-            if (raw_mask & flag) {
-                if (reported_mask & flag) {
-                    next_mask |= flag;
-                    if (held_ticks[bit] < m_hold)
-                        ++held_ticks[bit];
-                    rel_ticks[bit] = 0u;
-                } else {
-                    if (press_ticks[bit] < p_deb)
-                        ++press_ticks[bit];
-                    if (press_ticks[bit] >= p_deb) {
-                        next_mask |= flag;
-                        held_ticks[bit] = 1u;
-                        rel_ticks[bit] = 0u;
-                    }
-                }
-            } else if (reported_mask & flag) {
-                press_ticks[bit] = 0u;
-                if (held_ticks[bit] < m_hold) {
-                    ++held_ticks[bit];
-                    rel_ticks[bit] = 0u;
-                } else {
-                    ++rel_ticks[bit];
-                    if (rel_ticks[bit] >= ENUMA_BTN_REL_DEBOUNCE) {
-                        next_mask &= ~flag;
-                        held_ticks[bit] = 0u;
-                        rel_ticks[bit] = 0u;
-                    }
-                }
-            } else {
-                press_ticks[bit] = 0u;
-                held_ticks[bit] = 0u;
-                rel_ticks[bit] = 0u;
-            }
-        }
-        if (next_mask != reported_mask) {
-            const bool pwr_rising = ((next_mask & HID_BTN_POWER) != 0u) &&
-                                    ((reported_mask & HID_BTN_POWER) == 0u);
-            reported_mask = next_mask;
+        const uint32_t wake_cnt = (&enuma_pwrctl_diag != nullptr)
+            ? __atomic_load_n(&enuma_pwrctl_diag[7], __ATOMIC_RELAXED)
+            : 0u;
+        uint32_t raw_mask = 0u;
+        int pwr_rising = 0;
+        if (enuma_btn_step(&bst, pon_ok ? 1 : 0, pon_val,
+                           volup_ok ? 1 : 0, volup_val,
+                           wake_cnt, &raw_mask, &pwr_rising)) {
+            const uint32_t reported_mask = bst.reported_mask;
             if (pwr_rising) {
                 if (&enuma_last_touch_ns) {
                     uint64_t ticks = 0ULL, now_ns = 0ULL;

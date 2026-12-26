@@ -29,6 +29,8 @@ typedef struct {
     uint16_t inode_size;
     uint16_t desc_size;
     uint8_t mounted;
+    uint64_t cached_leaf_blk;
+    uint8_t cached_leaf_valid;
     /* Scratch 4 KiB buffers inside volume struct (keeps kernel stack tiny!) */
     uint8_t blk_a[4096];
     uint8_t blk_b[4096];

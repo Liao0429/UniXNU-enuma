@@ -21,6 +21,7 @@
 extern "C" {
 #include "EnumaRtcCore.h"
 }
+#include "EnumaSpmiLock.h"
 
 namespace {
 
@@ -79,6 +80,7 @@ int spmi_obs_read_byte_locked(void *, uint16_t apid, uint8_t reg, uint8_t *out_v
 
     const uint32_t cmd = (ENUMA_RTC_SPMI_OP_EXT_READL << 27) | (static_cast<uint32_t>(reg) << 4);
     mmio_wr32(g_obs_base, g_obs_off + kSpmiCmdOff, cmd);
+    IODelay(5u);
 
     for (unsigned i = 0u; i < 200u; ++i) {
         const uint32_t st = obs_rd32(g_obs_base, g_obs_off + kSpmiStatusOff);
@@ -158,6 +160,7 @@ int read_counter_safe(uint32_t *out_raw, uint8_t *out_ctrl)
     uint32_t raw = 0u;
     uint8_t ctrl = 0u;
 
+    EnumaSpmiLock bus_lk;
     IOLockLock(g_spmi_lock);
     const int rc = enuma_rtc_read_counter(
         spmi_obs_read_byte_locked, nullptr,
