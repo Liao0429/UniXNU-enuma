@@ -13,6 +13,7 @@ REPLACEMENTS = {
     "osfmk/DEVELOPMENT/mach_msg.o": "mach_msg.o",
     "osfmk/DEVELOPMENT/debug.o": "debug.o",
     "osfmk/DEVELOPMENT/vm_fault.o": "vm_fault.o",
+    "osfmk/DEVELOPMENT/vm_apple_protect.o": "vm_apple_protect.o",
     "bsd/DEVELOPMENT/bsd_init.o": "bsd_init.o",
     "bsd/DEVELOPMENT/kdebug.o": "kdebug.o",
     "bsd/DEVELOPMENT/kern_exit.o": "kern_exit.o",

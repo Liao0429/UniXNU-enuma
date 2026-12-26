@@ -46,11 +46,13 @@ def install(library, output):
     output.chmod(0o755)
 
 
-def build(output, host=False):
+def build(output, host=False, tool_output=None, sdk_override=None):
     cache = ROOT / '.cache/appsync-signer'
     cache.mkdir(parents=True, exist_ok=True)
+    need_tool = host or tool_output is not None
     sdk_name = 'macosx' if host else 'iphoneos'
-    sdk = subprocess.check_output(['xcrun', '--sdk', sdk_name, '--show-sdk-path'], text=True).strip()
+    sdk = (str(sdk_override) if sdk_override is not None
+           else subprocess.check_output(['xcrun', '--sdk', sdk_name, '--show-sdk-path'], text=True).strip())
     target = 'x86_64-apple-macos12.0' if (host and os.uname().machine == 'x86_64') else ('arm64-apple-macos12.0' if host else 'arm64-apple-ios16.5')
     openssl_target = ('darwin64-x86_64-cc' if (host and os.uname().machine == 'x86_64') else ('darwin64-arm64-cc' if host else 'unixnu-ios'))
     identity = dict(sources=SOURCES, builder=sha(__file__), wrapper=sha(ROOT / 'ldid-library.cpp'), sdk=sdk,
@@ -61,8 +63,10 @@ def build(output, host=False):
     library, report = destination / LIBRARY, destination / 'build.json'
     tool = destination / 'ldid-tool'
     if (report.is_file() and library.is_file() and json.loads(report.read_text())['sha256'] == sha(library) and
-            (not host or tool.is_file())):
+            (not need_tool or tool.is_file())):
         install(library, output)
+        if tool_output is not None:
+            install(tool, tool_output)
         return json.loads(report.read_text())
     archives = cache / 'sources'
     archives.mkdir(exist_ok=True)
@@ -145,7 +149,7 @@ def build(output, host=False):
             raise ValueError('signer library exports mismatch (expected ' + ', '.join(EXPORTS) + '): ' + ' '.join(exported))
         shutil.copyfile(work / LIBRARY, library)
         library.chmod(0o755)
-        if host:
+        if need_tool:
             run('xcrun', 'clang++', *flags, '-std=c++11', '-DLDID_VERSION="UniXNU-af86971"',
                 '-I', ldid, '-I', crypto / 'include', '-I', plist / 'include',
                 '-c', ldid / 'ldid.cpp', '-o', work / 'ldid.o')
@@ -164,16 +168,24 @@ def build(output, host=False):
                 if source.is_file():
                     shutil.copyfile(source, licenses / (name + '-' + filename))
         record = dict(identity, sha256=sha(library), library=INSTALL_NAME, exports=list(EXPORTS), cache=str(destination))
-        if host:
+        if need_tool:
             record['tool'] = str(tool)
         report.write_text(json.dumps(record, indent=2) + '\n')
     install(library, output)
+    if tool_output is not None:
+        install(tool, tool_output)
     return record
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', action='store_true')
+    parser.add_argument('--sdk', type=Path, default=None,
+                        help='SDK path to pass to -isysroot (skip xcrun --show-sdk-path)')
+    parser.add_argument('--tool-output', type=Path, default=None,
+                        help='Also build the 4 KiB ldid command-line tool for the target')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    print(json.dumps(build(args.output.resolve(), args.host), indent=2))
+    print(json.dumps(build(args.output.resolve(), args.host,
+                           args.tool_output.resolve() if args.tool_output else None,
+                           args.sdk.resolve() if args.sdk else None), indent=2))

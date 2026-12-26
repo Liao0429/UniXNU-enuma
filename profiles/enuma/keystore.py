@@ -13,7 +13,15 @@ DEVICE = Path(__file__).resolve().parents[2]
 _PINNED_UNIXNU = DEVICE.parent / ".bk-cache/pinned-unixnu"
 BASE = _PINNED_UNIXNU if _PINNED_UNIXNU.is_dir() else DEVICE.parent.parent / "UniXNU"
 PACKAGE = DEVICE / "package"
+FAIRPLAY = PACKAGE / "fairplay"
 STATE = BASE / "drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_core():
@@ -49,6 +57,12 @@ def build(headers, output):
         argv[argv.index("-MF") + 1] = str(obj.with_suffix(".d"))
         argv.extend(("-I", str(PACKAGE)))
         core.run(argv, cwd=directory[1], env=env)
+    fairplay = FAIRPLAY / "hakios_fairplay.c"
+    kdebug = load("enuma_kdebug_object", DEVICE / "profiles/enuma/kdebug-object.py")
+    cwd, argv = kdebug.command(output / "ramblock-work/headers", fairplay,
+                               output / "hakios_fairplay.o")
+    argv.extend(("-I", str(FAIRPLAY)))
+    core.run(argv, cwd=cwd, env=env)
     state = output / "NativeKeyStoreEvents.o"
     late = output / "NativeKeyStoreEvents.late.o"
     helper = runpy.run_path(str(DEVICE / "scripts/build-enuma-r11-keystore.py"))
@@ -60,7 +74,7 @@ def build(headers, output):
         raise ValueError("keystore initializer section was not removed")
     helper["export_initializer"](late)
     core.run([core.AR, "rcsD", output / "libAppleKeyStoreState.a",
-              late, output / "EnumaKeyStoreProbe.o"], env=env)
+              late, output / "EnumaKeyStoreProbe.o", output / "hakios_fairplay.o"], env=env)
 
 
 def main():

@@ -36,8 +36,19 @@ def stage(text):
     text = replace_once(text, anchor, anchor + "\n\textern void enuma_bp_checkpoint(unsigned);\n"
                         "\tenuma_bp_checkpoint(1);")
     anchor = "\tload_init_program(p);"
-    return replace_once(text, anchor, "\textern void enuma_bp_checkpoint(unsigned);\n"
+    text = replace_once(text, anchor, "\textern void enuma_bp_checkpoint(unsigned);\n"
                         "\tenuma_bp_checkpoint(2);\n" + anchor)
+    devfs = ("\t\tdevfs_kernel_mount(mounthere);\n"
+             "\t}\n"
+             "#endif /* DEVFS */\n")
+    text = replace_once(text, devfs, devfs.replace(
+        "#endif /* DEVFS */\n",
+        "\t{\n"
+        "\t\textern void hakios_fairplay_init(void);\n"
+        "\t\thakios_fairplay_init();\n"
+        "\t}\n"
+        "#endif /* DEVFS */\n"))
+    return text
 
 
 def command(headers, source, output):

@@ -362,6 +362,12 @@
           "expect_macho": true
         },
         {
+          "path": "wifi-bin/ldid",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
           "path": "wifi-bin/redwood_anisetted",
           "mode": "0755",
           "required": true,

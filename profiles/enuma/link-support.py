@@ -18,6 +18,7 @@ GROUPS = {
     "mach-msg": ("mach_msg.o",),
     "debug": ("debug.o",),
     "vm-fault": ("vm_fault.o",),
+    "vm-apple-protect": ("vm_apple_protect.o",),
     "bsd-init": ("bsd_init.o",),
     "kdebug": ("kdebug.o",),
     "kern-exit": ("kern_exit.o",),

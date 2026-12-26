@@ -167,7 +167,7 @@ def transform_display_sources(native_src, enuma_src):
         'uint32_t enuma_dpu_get_linear_flip_seq(void) { return __atomic_load_n(&gEnumaLinearFlipSeq, __ATOMIC_ACQUIRE); }\n'
         'int enuma_dpu_snapshot_get_linear_pages(uint64_t *out_pas, uint32_t max_pages, uint32_t *out_count) {\n'
         '    if (!out_pas || !max_pages || !out_count) return -1;\n'
-        '    const uint32_t s = __atomic_load_n(&gEnumaLinearShownSlot, __ATOMIC_ACQUIRE) & 3u;\n'
+        '    const uint32_t s = __atomic_load_n(&gEnumaLinearShownSlot, __ATOMIC_ACQUIRE) & 7u;\n'
         '    IOMemoryDescriptor *mem = __atomic_load_n(&gEnumaLinearMem[s], __ATOMIC_ACQUIRE);\n'
         '    if (!mem) return -1;\n'
         '    const IOByteCount len = mem->getLength();\n'

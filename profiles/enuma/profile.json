@@ -630,7 +630,15 @@
         },
         {
           "path": "profiles/enuma/keystore.py",
-          "sha256": "6242e6581228235688b1bc89423b561870c6f37fef61220ad46a32bc5cb58507",
+          "sha256": "3c1f878179cf6ab5de8f5b21e03efa50f8146faae15494cb4ff424facf299c87",
+          "kind": "source"
+        },
+        {
+          "path": "profiles/enuma/kdebug-object.py",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/rebuild-kernel-objects-20261202.py",
           "kind": "source"
         },
         {
@@ -669,6 +677,16 @@
         {
           "path": "package/EnumaAksReport.h",
           "sha256": "ebee20a5b57bad111d97146ccb3af2a065880190332948541fae9c454a4c414c",
+          "kind": "source"
+        },
+        {
+          "path": "package/fairplay/hakios_fairplay.c",
+          "sha256": "254d8b4f6592921bce0503697c314446049797f7fdd13d61352ec85d7e1648df",
+          "kind": "source"
+        },
+        {
+          "path": "package/fairplay/HakiosFairPlayCore.h",
+          "sha256": "12fe28c62d17021300b52d1513e10a98b99888c65539be01e37f5ea49ddf601b",
           "kind": "source"
         },
         {
@@ -1772,6 +1790,54 @@
       "relocatable": true,
       "object_cache": true
     },
+    "vm-apple-protect-object": {
+      "command": [
+        "python3",
+        "-B",
+        "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/profiles/enuma/vm-apple-protect-object.py",
+        "--headers",
+        "{node:headers}",
+        "--output",
+        "{out}/result"
+      ],
+      "inputs": [
+        {
+          "node": "headers",
+          "kind": "generated"
+        },
+        {
+          "path": "profiles/enuma/vm-apple-protect-object.py",
+          "kind": "source"
+        },
+        {
+          "path": "profiles/enuma/ipc-object.py",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/enuma_core_common.py",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/rebuild-kernel-objects-20261202.py",
+          "sha256": "75a5e94ea78628edeebc2132267d48ee71df75c65aeed4e60f80d5957b3cff37",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/rebuild-sheng-ufs-generated-20261202.py",
+          "sha256": "18a68eddcf5454937e4a56cb627f9d644de1892c97752244a6b7cd1748d2fc75",
+          "kind": "source"
+        },
+        {
+          "tree": "xnu",
+          "path": "osfmk/vm/vm_apple_protect.c"
+        }
+      ],
+      "outputs": [
+        "{out}/result/vm_apple_protect.o"
+      ],
+      "relocatable": true,
+      "object_cache": true
+    },
     "ubc-object": {
       "command": [
         "python3",
@@ -2171,7 +2237,7 @@
         {
           "path": "profiles/enuma/bsd-init-object.py",
           "kind": "source",
-          "sha256": "e5470e293652396ae3d2ceb1b4cd1b9d76c270bbc0868276fd16a7916db19140"
+          "sha256": "fae9e4281ce02dfce527f4c06a9f4bb4f24c83bd9d8b766c58552306b427846e"
         },
         {
           "path": "profiles/enuma/kdebug-object.py",
@@ -2294,6 +2360,8 @@
         "{node:debug-object}",
         "--vm-fault",
         "{node:vm-fault-object}",
+        "--vm-apple-protect",
+        "{node:vm-apple-protect-object}",
         "--bsd-init",
         "{node:bsd-init-object}",
         "--kdebug",
@@ -2367,6 +2435,10 @@
           "kind": "generated"
         },
         {
+          "node": "vm-apple-protect-object",
+          "kind": "generated"
+        },
+        {
           "node": "bsd-init-object",
           "kind": "generated"
         },
@@ -2436,7 +2508,7 @@
         },
         {
           "path": "profiles/enuma/link-support.py",
-          "sha256": "e9da8fc2c02eccd420e326c4f6dff28693c992cb6146adceff297c608fd011fb",
+          "sha256": "b026c1be9b4981a36e94644e6b2619a718ae2331f6db85ef5fd2fa47e1e6e40b",
           "kind": "source"
         },
         {
@@ -2466,6 +2538,7 @@
         "{out}/result/mach_msg.o",
         "{out}/result/debug.o",
         "{out}/result/vm_fault.o",
+        "{out}/result/vm_apple_protect.o",
         "{out}/result/bsd_init.o",
         "{out}/result/kdebug.o",
         "{out}/result/kern_exit.o",
@@ -2612,7 +2685,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         }
       ],
       "outputs": [
@@ -3204,7 +3277,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "profiles/enuma/cc-kext.py",
@@ -3289,7 +3362,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "profiles/enuma/cc-kext.py",
@@ -3541,7 +3614,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         }
       ],
       "outputs": [
@@ -3632,7 +3705,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "fae1535ac77b8e6943dc1e24d3da57205311c66858e81532251339daf131a4a6"
+          "sha256": "1c5dee958cd394a9c0596f5cd343d6632913c51effa5a1f50fdeb90b817c6e8b"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -3645,7 +3718,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -3786,7 +3859,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -3931,7 +4004,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -4110,7 +4183,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "node": "gpu-binding"
@@ -4435,7 +4508,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -4703,7 +4776,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "585fb1c3f3118fcfe905b1c366e83f431d6cbfb9f23165f46fe7466edd89b7b6"
+          "sha256": "57fa3fcc056331eae51a86cd4239c76b00843285701278f9f75bb1f2da4edf81"
         },
         {
           "path": "scripts/enuma_core_common.py",
