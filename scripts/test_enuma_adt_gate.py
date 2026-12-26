@@ -232,7 +232,7 @@ class EnumaAdtGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"count=0"):
             gate.validate_gpu_addon(zero_cnt)
 
-        real_addon = DEVICE / ".cache/firmware/adreno/gpuaddon.bin"
+        real_addon = DEVICE / ".cache/firmware/adreno/gpuaddon-nativemetal.bin"
         if real_addon.is_file():
             gate.validate_gpu_addon(real_addon.read_bytes())
 
@@ -259,7 +259,7 @@ class EnumaAdtGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"hash_type=0"):
             gate.validate_trust_caches(bad_ht)
 
-        real_tc = DEVICE / ".cache/firmware/adreno/owner-trust.bundle"
+        real_tc = DEVICE / ".cache/firmware/adreno/owner-trust-nativemetal.bundle"
         if real_tc.is_file():
             gate.validate_trust_caches(real_tc.read_bytes())
 

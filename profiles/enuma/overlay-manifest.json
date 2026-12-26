@@ -1,0 +1,432 @@
+{
+  "schema_version": 1,
+  "overlay_root": ".cache/overlays",
+  "base_trust_bundle": "out/apple-inputs/original-static-system.bundle",
+  "output_addon": ".cache/firmware/adreno/gpuaddon-nativemetal.bin",
+  "output_trust_bundle": ".cache/firmware/adreno/owner-trust-nativemetal.bundle",
+  "trust_module_uuid_seed": "enuma-rootfs-overlay-v2-tc:",
+  "forbidden_entries": [
+    "daemons/com.apple.bluetoothd.plist",
+    "addons/NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib",
+    "firmware/adsp/adsp.mbn",
+    "wifi-bin/locationd"
+  ],
+  "extra_rootfs_cdhashes": [
+    {
+      "name": "rootfs-base-0",
+      "cdhash": "1c1de3fb88bb92910d3c015b38244141c1cd0cab",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-1",
+      "cdhash": "1d97bad6533fe6c5473284b763872cd09ecff5f3",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-2",
+      "cdhash": "1f067427271be075459f1230b601cde2cdb66607",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-3",
+      "cdhash": "29141c1ab4ec17fc6ba21a520b14511daca3d885",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-4",
+      "cdhash": "3157a44fb93ff7d8bcf75237b4e9500cd811462f",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-5",
+      "cdhash": "406d5c44f5014236df0bf16ddd12ba9079505591",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-6",
+      "cdhash": "54c172bc3efe03d5e4b587cd6269a3a3292f900b",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-7",
+      "cdhash": "6ce13266c6f09833900da4bd2a103e5b1e3782bc",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-8",
+      "cdhash": "758e09dd9efc9042a889b19d951ceaa207b61989",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-9",
+      "cdhash": "9eb5a44bde6bcfd5a6b95cc83bda2f68158ca208",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-10",
+      "cdhash": "b65b11752a33f1e7296b8d51fa71f6cd4390fe03",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-11",
+      "cdhash": "b81b6bc894623e553d7499c8b69b8ca6286a1e9e",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-12",
+      "cdhash": "e0507089b74c720bc532483dbefa0f70c814a433",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-13",
+      "cdhash": "e1be311ea09cacd56c1cabc4fc2e44c48ac11f9b",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-14",
+      "cdhash": "e6720480480295d896066706b5103be90403476f",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-15",
+      "cdhash": "f7bfc75ae176031e55401138ddf3e7ab719f657d",
+      "required": true
+    },
+    {
+      "name": "rootfs-base-16",
+      "cdhash": "fc0e9493cb393f3dace9cc3c166181e3e78a02db",
+      "required": true
+    }
+  ],
+  "subsystems": {
+    "gpu-nativemetal": {
+      "enabled": true,
+      "entries": [
+        {
+          "path": "addons/NativeAdrenoMetal.bundle/gpu-build.json",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.publish",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "bin/adrenoprobed",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "daemons/com.apple.iomfb_fdr_loader.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "daemons/org.blu-sharky.adrenoprobed.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.primelist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.bundle/air-cache.nmpack",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.bundle/Info.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "addons/NativeAdrenoMetal.bundle/_CodeSignature/CodeResources",
+          "mode": "0644",
+          "required": true
+        }
+      ]
+    },
+    "audio": {
+      "enabled": true,
+      "entries": [
+        {
+          "path": "audio/EnumaAudio.driver/EnumaAudio",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "audio/EnumaAudio.driver/Info.plist",
+          "mode": "0644",
+          "required": true
+        }
+      ]
+    },
+    "wireless": {
+      "enabled": true,
+      "entries": [
+        {
+          "path": "wifi-bin/unixnu-wpa_supplicant",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "etc/wifi/wpa_supplicant.conf",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "appsync-lib/enuma_locationd_shim.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "bt-sbin/bluetoothd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "bt-sbin/BlueTool",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-lib/QcaBTType0.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "daemons/com.apple.BlueTool.plist",
+          "mode": "0644",
+          "required": true
+        }
+      ]
+    },
+    "system": {
+      "enabled": true,
+      "entries": [
+        {
+          "path": "wallpaper/J120-Dark.png",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "wallpaper/J120.png",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "wallpaper/assetManifest.caml",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "wallpaper/index.xml",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "wallpaper/main.caml",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "appsync-lib/UniXNUAppSync.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-helper/com.apple.MobileInstallationHelperService",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-coreservices/SpringBoard.app/SpringBoard",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-helper/Info.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "appsync-helper/_CodeSignature/CodeResources",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "appsync-coreservices/SpringBoard.app/_CodeSignature/CodeResources",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "appsync-lib/libredwood_store.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "daemons/com.redwood.anisetted.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "icloud-pfw/ApplePushService.framework/apsd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/AuthKit.framework/akd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/CoreCDP.framework/cdpd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/CloudKitDaemon.framework/Support/cloudd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/iCloudNotification.framework/ind",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/FamilyCircle.framework/familycircled",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/CloudServices.framework/Helpers/com.apple.sbd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-accounts/accountsd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-apps/Preferences.app/Preferences",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-lib/libunixnu-ldid.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-lib/libredwood_fp.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "wifi-bin/redwood_fpdec",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "wifi-bin/redwood_anisetted",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "wifi-bin/installd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/AppStoreDaemon.framework/Support/appstored",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/AppleMediaServices.framework/amsaccountsd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/AppleMediaServicesUI.framework/amsengagementd",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-pfw/iTunesStore.framework/Support/itunesstored",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "icloud-apps/AppStore.app/AppStore",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "wifi-bin/enuma-ls-sync",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true,
+          "check_ls_entitlements": true
+        },
+        {
+          "path": "daemons/org.unixnu.enuma-ls-sync.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "xpc/launchd.plist",
+          "mode": "0644",
+          "required": true
+        },
+        {
+          "path": "xpc/launchd.plist.sig",
+          "mode": "0644",
+          "required": true,
+          "expect_detached_cs": true
+        }
+      ]
+    }
+  }
+}

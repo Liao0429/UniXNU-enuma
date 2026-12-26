@@ -12,10 +12,9 @@ import unittest
 
 DEVICE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEVICE / "scripts"))
-sys.path.insert(0, str(DEVICE / "scripts/icloud"))
 
 import validate_enuma_adt_gate as gate  # noqa: E402
-import repack_icloud_addon as repack  # noqa: E402
+import assemble_rootfs_overlay as repack  # noqa: E402
 
 
 EXPECTED_ICLOUD_MACHOS = [
@@ -70,8 +69,8 @@ def _collect_bundle_cdhashes(bundle_path: Path) -> set[bytes]:
 class EnumaIcloudStage1Tests(unittest.TestCase):
     def test_gpuaddon_and_trustcache_contain_stage1a(self) -> None:
         fw = DEVICE / ".cache/firmware/adreno"
-        addon = fw / "gpuaddon.bin"
-        trust = fw / "owner-trust.bundle"
+        addon = fw / "gpuaddon-nativemetal.bin"
+        trust = fw / "owner-trust-nativemetal.bundle"
         self.assertTrue(addon.is_file(), f"Missing {addon}")
         self.assertTrue(trust.is_file(), f"Missing {trust}")
 
