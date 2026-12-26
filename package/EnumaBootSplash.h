@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* Ultra-low-overhead post-XNU boot progress bar for enuma (pure C, -mgeneral-regs-only).
+ * - Preserves the existing UEFI black background + centered Apple logo untouched (no full-screen redraw).
+ * - Draws a sleek Apple-style 320x6 rounded thin progress bar once, then ONLY incremental dirty columns.
+ * - Cleans cache lines (dc cvac) strictly on the modified 6 rows (<= ~8 KiB total).
+ * - Permanently stops with zero overhead the moment WindowServer presents its first frame (enuma_frame_last_ns != 0).
+ */
+#ifndef ENUMA_BOOT_SPLASH_H
+#define ENUMA_BOOT_SPLASH_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern volatile uint64_t enuma_frame_last_ns __attribute__((weak_import));
+
+static inline void enuma_splash_clean_row(volatile uint32_t *row_ptr, uint32_t bytes)
+{
+    uintptr_t start = (uintptr_t)row_ptr & ~(uintptr_t)63u;
+    uintptr_t end = ((uintptr_t)row_ptr + (uintptr_t)bytes + 63u) & ~(uintptr_t)63u;
+    for (uintptr_t p = start; p < end; p += 64u) {
+        __asm__ volatile("dc cvac, %0" : : "r"(p) : "memory");
+    }
+}
+
+static inline void enuma_splash_advance(volatile uint8_t *fb_base,
+                                        uint32_t stride_bytes,
+                                        uint32_t width,
+                                        uint32_t height,
+                                        uint32_t depth_bits,
+                                        uint32_t pct)
+{
+    static uint32_t s_track_drawn = 0u;
+    static uint32_t s_prev_fill_w = 0u;
+    static uint32_t s_done = 0u;
+
+    if (s_done != 0u) {
+        return;
+    }
+    if ((&enuma_frame_last_ns != 0) &&
+        __atomic_load_n(&enuma_frame_last_ns, __ATOMIC_ACQUIRE) != 0ULL) {
+        s_done = 1u;
+        return;
+    }
+    if (fb_base == 0 || depth_bits != 32u || width < 400u || height < 400u || stride_bytes < width * 4u) {
+        return;
+    }
+    if (pct > 100u) {
+        pct = 100u;
+    }
+
+    const uint32_t bar_w = 320u;
+    const uint32_t bar_h = 6u;
+    const uint32_t x0 = (width - bar_w) / 2u;
+    const uint32_t y0 = (height * 62u) / 100u;
+    const uint32_t track_color = 0xFF2C2C2Eu;
+    const uint32_t fill_color  = 0xFFFFFFFFu;
+
+    uint32_t new_fill_w = (bar_w * pct) / 100u;
+    if (new_fill_w < s_prev_fill_w && s_track_drawn != 0u) {
+        return;
+    }
+
+    if (s_track_drawn == 0u) {
+        s_track_drawn = 1u;
+        for (uint32_t r = 0u; r < bar_h; ++r) {
+            volatile uint32_t *row = (volatile uint32_t *)(fb_base + (uint64_t)(y0 + r) * stride_bytes) + x0;
+            uint32_t inset = (r == 0u || r == bar_h - 1u) ? 2u : 0u;
+            for (uint32_t c = inset; c < bar_w - inset; ++c) {
+                row[c] = (c < new_fill_w) ? fill_color : track_color;
+            }
+            enuma_splash_clean_row(row, bar_w * 4u);
+        }
+        __asm__ volatile("dsb sy" : : : "memory");
+        s_prev_fill_w = new_fill_w;
+        return;
+    }
+
+    if (new_fill_w <= s_prev_fill_w) {
+        return;
+    }
+    const uint32_t dx0 = s_prev_fill_w;
+    const uint32_t dw = new_fill_w - s_prev_fill_w;
+    for (uint32_t r = 0u; r < bar_h; ++r) {
+        volatile uint32_t *row = (volatile uint32_t *)(fb_base + (uint64_t)(y0 + r) * stride_bytes) + x0;
+        uint32_t inset = (r == 0u || r == bar_h - 1u) ? 2u : 0u;
+        for (uint32_t c = dx0; c < new_fill_w; ++c) {
+            if (c >= inset && c < bar_w - inset) {
+                row[c] = fill_color;
+            }
+        }
+        enuma_splash_clean_row(row + dx0, dw * 4u);
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
+    s_prev_fill_w = new_fill_w;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ENUMA_BOOT_SPLASH_H */
