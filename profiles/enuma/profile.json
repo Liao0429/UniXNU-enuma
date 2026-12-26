@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "be75c77a6dd49203455fd688576326a413fac11eb2c876a164585824242db5d1"
+          "sha256": "fae1535ac77b8e6943dc1e24d3da57205311c66858e81532251339daf131a4a6"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4748,7 +4748,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "dad74cd82c43dd120f93c2cd703789dac2adb23c65e3fc3738e64fac0ea86436"
+          "sha256": "b5db170cd9fcd835b9b4be5e54926b7ab9f2dd0cb4b3a8eeb475b10a38c7fe36"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

@@ -154,6 +154,12 @@ struct enuma_batt_full_diag {
     uint32_t pps_valid;
     uint32_t aicl_cfg;
     uint32_t pc_icl_override_ma;
+    int32_t  pd_apid;
+    uint32_t pd_chnl_ok;
+    int32_t  pd_disc_rc;
+    uint32_t pd_tx_cnt;
+    uint32_t pd_rx_cnt;
+    uint32_t pd_irq_sts;
 };
 
 static struct enuma_batt_full_diag g_enuma_batt_full_diag = {};
@@ -232,8 +238,14 @@ static uint32_t batt_uptime_ms()
 #define ENUMA_PPID_PDPHY            0x217u
 #define ENUMA_PPID_RTC_RW           0x060u
 #define ENUMA_PPID_FLASH            0x5D3u
+#define PMIC_PDPHY_INT_SET_TYPE        0x11u
+#define PMIC_PDPHY_INT_POLARITY_HIGH   0x12u
+#define PMIC_PDPHY_INT_POLARITY_LOW    0x13u
 #define PMIC_PDPHY_INT_LATCHED_CLR     0x14u
+#define PMIC_PDPHY_INT_EN_SET          0x15u
+#define PMIC_PDPHY_INT_EN_CLR          0x16u
 #define PMIC_PDPHY_INT_LATCHED_STS     0x18u
+#define PMIC_PDPHY_INT_MASK_ALL        0x1Fu
 #define PMIC_PDPHY_INT_MSG_TX_BIT      (1u << 0)
 #define PMIC_PDPHY_INT_MSG_TX_DISCARD  (1u << 1)
 #define PMIC_PDPHY_INT_MSG_TX_FAIL     (1u << 2)
@@ -450,6 +462,9 @@ private:
     bool m_ppsPmReady = false;
     bool m_pdphyEnabled = false;
     bool m_ppsActive = false;
+    int32_t m_pdLastDiscRc = 0;
+    uint32_t m_pdLastIrqSts = 0u;
+    uint8_t m_pdTxSpecRev = 2u;
     const OSSymbol *m_symAdapterDetails = nullptr;
     const OSSymbol *m_symFullyCharged = nullptr;
     const OSSymbol *m_symRawCurrentCap = nullptr;
@@ -673,13 +688,20 @@ bool EnumaBattery::enablePdphyHw()
         return false;
     if (m_pdphyEnabled)
         return true;
-    // PM8150B PDPHY hardware init sequence (4 verified register fixes):
+    // PM8150B PDPHY hardware init sequence (aligned to qcom_pmic_typec_pdphy.c):
     // 1) MSG_CONFIG (0x40) = 0x02 (SPEC_REV_3_0 | SINK | UFP)
     // 2) FRAME_FILTER (0x4C) = 0x21 (FRAME_FILTER_EN_SOP | FRAME_FILTER_EN_HARD_RESET) BEFORE EN_CONTROL
-    // 3) Clear latched interrupts, then EN_CONTROL (0x46) = 0x01
-    bool ok = spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_MSG_CONFIG_REG, PMIC_PDPHY_MSG_CONFIG_SNK_3_0);
+    // 3) Configure edge-triggered rising-polarity SPMI interrupts and unmask INT_EN_SET (0x15) = 0x1F
+    //    (without INT_EN_SET, INT_LATCHED_STS (0x18) stays 0 and RX/TX/GoodCRC are never observed)
+    // 4) Clear latched interrupts, then EN_CONTROL (0x46) = 0x01
+    bool ok = spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_MSG_CONFIG_REG,
+                            static_cast<uint8_t>((m_pdTxSpecRev & 0x03u) & PMIC_PDPHY_MSG_CONFIG_SNK_3_0));
     ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_FRAME_FILTER_REG, PMIC_PDPHY_FRAME_FILTER_SOP_HR);
+    ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_SET_TYPE, PMIC_PDPHY_INT_MASK_ALL);
+    ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_POLARITY_HIGH, PMIC_PDPHY_INT_MASK_ALL);
+    ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_POLARITY_LOW, 0x00u);
     ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_LATCHED_CLR, 0xFFu);
+    ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_EN_SET, PMIC_PDPHY_INT_MASK_ALL);
     ok = ok && spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_EN_CONTROL_REG, 0x01u);
     if (ok)
         m_pdphyEnabled = true;
@@ -690,6 +712,7 @@ void EnumaBattery::disablePdphyHw()
 {
     if (m_pdphyChnl.va) {
         (void)spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_EN_CONTROL_REG, 0x00u);
+        (void)spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_EN_CLR, 0xFFu);
         (void)spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_INT_LATCHED_CLR, 0xFFu);
     }
     m_pdphyEnabled = false;
@@ -702,9 +725,12 @@ int EnumaBattery::pdphyTxMsgCb(void *ctx, uint8_t msg_type, const uint32_t *objs
     if (!self || !self->m_pdphyEnabled || !self->m_pdphyChnl.va || self->m_pdphyApid < 0 || num_objs > 7u)
         return USBPD_ERR_PARAM;
 
+    const uint8_t eff_rev = (self->m_pdPe.spec_rev == 1u || self->m_pdPe.spec_rev == 2u)
+                                ? self->m_pdPe.spec_rev
+                                : self->m_pdTxSpecRev;
     const uint16_t hdr = static_cast<uint16_t>((static_cast<uint16_t>(num_objs & 0x07u) << 12) |
                                                (static_cast<uint16_t>(msg_id & 0x07u) << 9) |
-                                               (2u << 6) |
+                                               (static_cast<uint16_t>(eff_rev & 0x03u) << 6) |
                                                static_cast<uint16_t>(msg_type & 0x1Fu));
     bool ok = self->spmiWriteByte(self->m_pdphyChnl.va, PMIC_PDPHY_TX_BUF_HDR_REG, static_cast<uint8_t>(hdr & 0xFFu));
     ok = ok && self->spmiWriteByte(self->m_pdphyChnl.va, static_cast<uint8_t>(PMIC_PDPHY_TX_BUF_HDR_REG + 1u),
@@ -763,6 +789,8 @@ int EnumaBattery::pdphyRxPollCb(void *ctx, struct usbpd_rx_msg *out)
     uint8_t irq_sts = 0u;
     if (!self->spmiReadByte(self->m_pdphyApid, PMIC_PDPHY_INT_LATCHED_STS, &irq_sts))
         return USBPD_ERR_IO;
+    if (irq_sts != 0u)
+        self->m_pdLastIrqSts = irq_sts;
 
     if ((irq_sts & PMIC_PDPHY_INT_SIG_RX_BIT) != 0u) {
         (void)self->spmiWriteByte(self->m_pdphyChnl.va, PMIC_PDPHY_INT_LATCHED_CLR, PMIC_PDPHY_INT_SIG_RX_BIT);
@@ -931,6 +959,8 @@ void EnumaBattery::stopFastchgThread()
 void EnumaBattery::fastchgThreadLoop()
 {
     bool discover_done = false;
+    uint32_t discover_retries = 0u;
+    uint64_t next_discover_ms = 0u;
     bool fault_latched = false;
     bool prev_raw_usbin_valid = false;
     bool prev_raw_usbin = false;
@@ -967,6 +997,8 @@ void EnumaBattery::fastchgThreadLoop()
                         __atomic_fetch_add(&m_hotplugPlugCnt, 1u, __ATOMIC_RELAXED);
                         __atomic_store_n(&m_needApsdRerun, 1u, __ATOMIC_RELEASE);
                         discover_done = false;
+                        discover_retries = 0u;
+                        next_discover_ms = 0u;
                         fault_latched = false;
                         if (&enuma_usb_cdc_set_vbus != nullptr) {
                             enuma_usb_cdc_set_vbus(1u);
@@ -987,6 +1019,8 @@ void EnumaBattery::fastchgThreadLoop()
                         __atomic_fetch_add(&m_hotplugUnplugCnt, 1u, __ATOMIC_RELAXED);
                         __atomic_store_n(&m_needUnplugReset, 1u, __ATOMIC_RELEASE);
                         discover_done = false;
+                        discover_retries = 0u;
+                        next_discover_ms = 0u;
                         fault_latched = false;
                         if (&enuma_usb_cdc_set_vbus != nullptr) {
                             enuma_usb_cdc_set_vbus(0u);
@@ -1020,6 +1054,8 @@ void EnumaBattery::fastchgThreadLoop()
         if (!snap.valid || !snap.ext_connected || live_pc_usb ||
             !snap.fastchg_enabled || !snap.pps_enabled) {
             discover_done = false;
+            discover_retries = 0u;
+            next_discover_ms = 0u;
             fault_latched = false;
             const bool need_shutdown =
                 snap.pps_active || snap.pps_pumps_switching ||
@@ -1036,28 +1072,45 @@ void EnumaBattery::fastchgThreadLoop()
 
         // Phase A: USB-PD Explicit Contract negotiation on wall adapters runs independently of
         // m_ppsPmReady (pump=0/0), latched_full, and SOC <= 85%, so Xiaomi/PD chargers enter
-        // USB-PD mode instead of falling back to Apple 2.4A.
+        // USB-PD mode instead of falling back to Apple 2.4A. Retry up to 3 times with PD 2.0
+        // fallback if PD 3.0 Get_Source_Cap times out.
         if (!discover_done && !fault_latched) {
-            if (enablePdphyHw()) {
-                int disc_rc = usbpd_pe_discover_caps(&m_pdPe);
-                discover_done = true;
-                if (disc_rc == USBPD_OK && (m_pdPe.has_src_caps || m_pdPe.pps_cap.valid)) {
-                    const int allow_9v = (!snap.latched_full && snap.soc_pct < 90u &&
-                                          m_pdPe.pps_cap.fixed_9v_obj_pos != 0u) ? 1 : 0;
-                    uint32_t init_rdo = usbpd_pe_select_initial_rdo(&m_pdPe.pps_cap, allow_9v);
-                    if (init_rdo == 0u) {
-                        init_rdo = usbpd_build_fixed_rdo(1u, ENUMA_PPS_SAFE_IBUS_MA, ENUMA_PPS_SAFE_IBUS_MA);
+            const uint64_t now_disc_ms = batt_uptime_ms64();
+            if (now_disc_ms >= next_discover_ms) {
+                m_pdTxSpecRev = (discover_retries == 1u) ? 1u : 2u;
+                if (enablePdphyHw()) {
+                    int disc_rc = usbpd_pe_discover_caps(&m_pdPe);
+                    m_pdLastDiscRc = disc_rc;
+                    if (disc_rc == USBPD_OK && (m_pdPe.has_src_caps || m_pdPe.pps_cap.valid)) {
+                        discover_done = true;
+                        discover_retries = 0u;
+                        const int allow_9v = (!snap.latched_full && snap.soc_pct < 90u &&
+                                              m_pdPe.pps_cap.fixed_9v_obj_pos != 0u) ? 1 : 0;
+                        uint32_t init_rdo = usbpd_pe_select_initial_rdo(&m_pdPe.pps_cap, allow_9v);
+                        if (init_rdo == 0u) {
+                            init_rdo = usbpd_build_fixed_rdo(1u, ENUMA_PPS_SAFE_IBUS_MA, ENUMA_PPS_SAFE_IBUS_MA);
+                        }
+                        if (init_rdo != 0u) {
+                            (void)usbpd_pe_request_rdo(&m_pdPe, init_rdo);
+                        }
+                        printf("enuma battery: USB-PD contract rev=%u has_caps=%u pps=%u %u-%umV %umA (%umW) 9v_pos=%u allow9v=%d\n",
+                               m_pdTxSpecRev, m_pdPe.has_src_caps, m_pdPe.pps_cap.valid,
+                               m_pdPe.pps_cap.min_mv, m_pdPe.pps_cap.max_mv,
+                               m_pdPe.pps_cap.max_ma, m_pdPe.pps_cap.max_power_mw,
+                               m_pdPe.pps_cap.fixed_9v_obj_pos, allow_9v);
+                    } else {
+                        disablePdphyHw();
+                        ++discover_retries;
+                        if (discover_retries >= 3u) {
+                            discover_done = true;
+                            m_pdTxSpecRev = 2u;
+                        } else {
+                            next_discover_ms = now_disc_ms + 500u;
+                        }
                     }
-                    if (init_rdo != 0u) {
-                        (void)usbpd_pe_request_rdo(&m_pdPe, init_rdo);
-                    }
-                    printf("enuma battery: USB-PD contract has_caps=%u pps=%u %u-%umV %umA (%umW) 9v_pos=%u allow9v=%d\n",
-                           m_pdPe.has_src_caps, m_pdPe.pps_cap.valid,
-                           m_pdPe.pps_cap.min_mv, m_pdPe.pps_cap.max_mv,
-                           m_pdPe.pps_cap.max_ma, m_pdPe.pps_cap.max_power_mw,
-                           m_pdPe.pps_cap.fixed_9v_obj_pos, allow_9v);
                 } else {
-                    disablePdphyHw();
+                    m_pdLastDiscRc = -100;
+                    discover_done = true;
                 }
             }
         }
@@ -1664,18 +1717,21 @@ void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &
         return;
     }
 
-    // On cable replug, clear stale ICL_OVERRIDE and trigger APSD_RERUN so PM8150B re-detects
-    // DCP/HVDCP/Type-C adapter type cleanly after swapping from a PC USB host.
-    // NEVER fire APSD_RERUN while DWC3 is actively enumerated on a PC USB host, because
-    // BC1.2 D+/D- detection briefly hijacks the USB2 data lines and drops COM4.
+    // On cable replug, only trigger APSD_RERUN if hardware hasn't completed APSD and the port
+    // is NOT a Type-C Rp 3.0A PD charger (avoids disturbing D+/D- and dropping charger protocol).
     const uint32_t usb_st_pre = (&enuma_usb_diag != nullptr)
         ? __atomic_load_n(&enuma_usb_diag[0], __ATOMIC_RELAXED)
         : 0u;
+    uint8_t pre_apsd_sts = 0u;
+    const bool pre_apsd_done = (m_usbinApid >= 0) &&
+                               spmiReadByte(m_usbinApid, PMIC_USBIN_APSD_STATUS, &pre_apsd_sts) &&
+                               ((pre_apsd_sts & PMIC_APSD_DONE_BIT) != 0u);
+    const bool pre_rp_3p0a = spmi.snk_ok && ((spmi.snk & PMIC_TYPEC_SNK_RP_3P0A_BIT) != 0u);
     if (__atomic_exchange_n(&m_needApsdRerun, 0u, __ATOMIC_ACQ_REL) != 0u) {
         m_hvdcpConfigured = false;
         m_hasAppliedFastchg = false;
         m_appliedApsdRes = 0u;
-        if (m_usbinChnl.va && usb_st_pre < 4u) {
+        if (m_usbinChnl.va && usb_st_pre < 4u && !pre_apsd_done && !pre_rp_3p0a) {
             (void)spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_CMD_ICL_OVERRIDE,
                               PMIC_USBIN_ICL_OVERRIDE_BIT, 0u);
             (void)spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_CMD_APSD, 0x01u, 0x01u);
@@ -1766,7 +1822,8 @@ void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &
         bool ok = true;
         ok = ok && spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_ADAPTER_ALLOW,
                                0x0Fu, PMIC_USBIN_ALLOW_5V_TO_9V);
-        const uint8_t hvdcp_val = pc_usb_host
+        const bool pd_contract_active = m_pdphyEnabled && m_pdPe.has_src_caps;
+        const uint8_t hvdcp_val = (pc_usb_host || pd_contract_active)
             ? PMIC_USBIN_AUTO_SRC_DET_BIT
             : static_cast<uint8_t>(PMIC_USBIN_HVDCP_EN_BIT | PMIC_USBIN_AUTO_SRC_DET_BIT | PMIC_USBIN_HVDCP_AUTO_BIT);
         ok = ok && spmiRmwByte(m_usbinApid, m_usbinChnl.va, PMIC_USBIN_OPTIONS_1_CFG,
@@ -2032,6 +2089,12 @@ void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &
         g_enuma_batt_full_diag.pps_valid = m_pdPe.pps_cap.valid ? 1u : 0u;
         g_enuma_batt_full_diag.aicl_cfg = aicl_cfg_rb;
         g_enuma_batt_full_diag.pc_icl_override_ma = m_hasPcIclOverride ? m_pcIclOverrideMa : 0u;
+        g_enuma_batt_full_diag.pd_apid = m_pdphyApid;
+        g_enuma_batt_full_diag.pd_chnl_ok = m_pdphyChnl.va ? 1u : 0u;
+        g_enuma_batt_full_diag.pd_disc_rc = m_pdLastDiscRc;
+        g_enuma_batt_full_diag.pd_tx_cnt = m_pdPe.tx_count;
+        g_enuma_batt_full_diag.pd_rx_cnt = m_pdPe.rx_count;
+        g_enuma_batt_full_diag.pd_irq_sts = m_pdLastIrqSts;
     }
     if (out_icl_ma) *out_icl_ma = adapter_icl_ma;
     if (out_volt_mv) *out_volt_mv = adapter_volt_mv;

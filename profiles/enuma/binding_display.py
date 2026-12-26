@@ -77,7 +77,7 @@ def transform_display_sources(native_src, enuma_src):
         '    const uint64_t _prev=enuma_frame_last_ns;enuma_frame_last_ns=_fns;\n'
         '    if(_prev==0ULL || (_fns>_prev && (_fns-_prev)>100000000ULL)){'
         'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
-        '    if(_prev && _fns>_prev && (_fns-_prev)<50000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
+        '    if(_prev && _fns>_prev && (_fns-_prev)<100000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
         '    if(_prev && _fns>_prev){const uint64_t _du=(_fns-_prev)/1000ULL;\n'
         '        if(_du>50000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
         '        else if(_du>0ULL){\n'
