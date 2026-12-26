@@ -283,6 +283,7 @@ static void unmap_ext_slot(ExtSlot &slot)
         slot.mapped = false;
     }
     if (slot.memory) {
+        slot.memory->complete(kIODirectionInOut);
         slot.memory->release();
         slot.memory = nullptr;
     }
@@ -1012,7 +1013,8 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
             vb->plane.length = kOutputBytes;
         } else if (vb->type == TypeCaptureMplane) {
             update_capture_geom(s);
-            vb->plane.length = s->cap_sizeimage;
+            const uint32_t opb_min = align_up(s->opb_req_size, 4096u);
+            vb->plane.length = (opb_min > s->cap_sizeimage) ? opb_min : s->cap_sizeimage;
         } else {
             rc = 22;
         }
@@ -1077,7 +1079,12 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
     case IocStreamoff: {
         uint32_t qtype = payload ? *static_cast<uint32_t *>(payload) : 0u;
         if (qtype == TypeOutputMplane) s->out_streaming = false;
-        else if (qtype == TypeCaptureMplane) s->cap_streaming = false;
+        else if (qtype == TypeCaptureMplane) {
+            s->cap_streaming = false;
+            for (unsigned i = 0; i < kMaxCaptures; ++i) {
+                unmap_ext_slot(s->cap[i]);
+            }
+        }
         break;
     }
     case IocDecoderCmd: {
@@ -1148,8 +1155,13 @@ int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer,
         ExtSlot &slot = s->in[vb->index];
         if (slot.memory != memory || !slot.mapped || slot.length != len) {
             unmap_ext_slot(slot);
+            if (memory->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+                IOLockUnlock(g_media_lock);
+                return 14;
+            }
             uint32_t iova = 0u;
             if (enuma_venus_smmu_map_desc(memory, align_up(len, 4096u), &iova) != 0) {
+                memory->complete(kIODirectionInOut);
                 IOLockUnlock(g_media_lock);
                 return 14;
             }
@@ -1180,8 +1192,13 @@ int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer,
         ExtSlot &slot = s->cap[vb->index];
         if (slot.memory != memory || !slot.mapped || slot.length != len) {
             unmap_ext_slot(slot);
+            if (memory->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+                IOLockUnlock(g_media_lock);
+                return 14;
+            }
             uint32_t iova = 0u;
             if (enuma_venus_smmu_map_desc(memory, align_up(len, 4096u), &iova) != 0) {
+                memory->complete(kIODirectionInOut);
                 IOLockUnlock(g_media_lock);
                 return 14;
             }

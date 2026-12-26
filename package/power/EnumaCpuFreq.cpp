@@ -41,6 +41,8 @@ extern "C" volatile uint64_t enuma_last_touch_ns;
 extern "C" volatile uint64_t enuma_last_frame_miss_ns __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_wifi_last_io_ns __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_ufs_gate_diag[6] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_venus_media_diag[14] __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern "C" struct NativeAdrenoMetalDiag {
     uint32_t opens, busy, bad, closes, reports, property_reads, foreign_opens, foreign_type;
@@ -312,6 +314,9 @@ static void cpufreq_worker(void *, wait_result_t)
     uint32_t gpu_win_idx = 0u;
     uint64_t frame_floor_until_ns = 0ULL;
 
+    // Optional screen-off / backlight & Venus active playback awareness.
+    uint32_t prev_venus_etb = 0u, prev_venus_ftb = 0u;
+    uint64_t venus_active_until_ns = 0ULL;
     // 8-sample (~64ms) + 2-sample (~16ms) per-CPU busy/idle ring for fast per-cluster ramp-up (WALT-lite).
     static constexpr uint32_t kCpuRingLen = 8u;
     static constexpr uint32_t kCpuFastWin = 2u;
@@ -403,9 +408,23 @@ static void cpufreq_worker(void *, wait_result_t)
         uint32_t gpu_active_wins = 0u;
         for (uint32_t w = 0u; w < 8u; ++w)
             gpu_active_wins += gpu_win[w];
-        if (gpu_active_wins >= 1u)
-            frame_floor_until_ns = now_ns + 350ULL * 1000000ULL;
+        if (gpu_active_wins >= 3u)
+            frame_floor_until_ns = now_ns + 250ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
+        // Detect active Venus video decode (ETB/FTB advancing) so steady video does not force peak CPU OPPs.
+        const uint32_t cur_venus_etb = (&enuma_venus_media_diag)
+            ? __atomic_load_n(&enuma_venus_media_diag[10], __ATOMIC_RELAXED) : 0u;
+        const uint32_t cur_venus_ftb = (&enuma_venus_media_diag)
+            ? __atomic_load_n(&enuma_venus_media_diag[11], __ATOMIC_RELAXED) : 0u;
+        if (cur_venus_etb != prev_venus_etb || cur_venus_ftb != prev_venus_ftb) {
+            prev_venus_etb = cur_venus_etb;
+            prev_venus_ftb = cur_venus_ftb;
+            venus_active_until_ns = now_ns + 1000ULL * 1000000ULL;
+        }
+        const bool venus_playing = (now_ns < venus_active_until_ns) && !burst_touch && !launch_boost;
+        const bool screen_off = ui_ready && (&enuma_bl_diag) &&
+                                (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+                                (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
         const uint64_t last_wifi_io_ns = (&enuma_wifi_last_io_ns)
             ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0ULL;
@@ -536,21 +555,37 @@ static void cpufreq_worker(void *, wait_result_t)
         for (unsigned int c = 0u; c < ncpu; ++c) {
             if (cpu_util_pm[c] > max_util_pm) max_util_pm = cpu_util_pm[c];
         }
-        if (bright_idle_drop && max_util_pm < 200u) {
-            // Bright-screen idle drop (no touch/continuous-frame >2500ms): keep gentle wakeup
-            // floor while armcpu-psci-idle=1 handles true deep power gating, so typing and
-            // app-launch zoom animations never stall ramping from 300/940/844 MHz + L3 518 MHz.
-            uint32_t idle_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 35u);
-            uint32_t idle_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   30u);
-            uint32_t idle_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  30u);
+        if (screen_off && max_util_pm < 300u) {
+            // Screen-off deep standby: drop all clusters + L3 immediately to OPP 0 and slow poll.
+            epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, 0u);
+            epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   0u);
+            epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  0u);
+            if (doms[EPSS_DOM_L3].base && doms[EPSS_DOM_L3].rows > 0u) {
+                epss_set_perf_idx(&doms[EPSS_DOM_L3], EPSS_DOM_L3, 0u);
+            }
+        } else if (bright_idle_drop && max_util_pm < 200u) {
+            // Bright-screen idle drop (no touch/continuous-frame >2500ms): drop to low idle floor
+            // while armcpu-psci-idle=1 handles true deep power gating.
+            uint32_t idle_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 15u);
+            uint32_t idle_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   10u);
+            uint32_t idle_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  0u);
             epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, idle_s);
             epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   idle_g);
             epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  idle_p);
             if (doms[EPSS_DOM_L3].base && doms[EPSS_DOM_L3].rows > 0u) {
-                uint32_t idle_l3 = apply_pct_floor(0u, doms[EPSS_DOM_L3].rows, 35u);
+                uint32_t idle_l3 = apply_pct_floor(0u, doms[EPSS_DOM_L3].rows, 15u);
                 epss_apply_damped(&doms[EPSS_DOM_L3], EPSS_DOM_L3, idle_l3);
             }
         } else {
+            if (venus_playing) {
+                // During steady hardware video playback (no touch/launch boost), relax OPP caps.
+                uint32_t cap_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 50u);
+                uint32_t cap_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   35u);
+                uint32_t cap_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  15u);
+                if (want0 > cap_s) want0 = cap_s;
+                if (want1 > cap_g) want1 = cap_g;
+                if (want2 > cap_p) want2 = cap_p;
+            }
             epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, want0);
             epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   want1);
             epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  want2);
@@ -567,7 +602,7 @@ static void cpufreq_worker(void *, wait_result_t)
                 uint32_t want_l3 = (doms[EPSS_DOM_L3].rows > 1u)
                     ? (((doms[EPSS_DOM_L3].rows - 1u) * max_norm + 500u) / 1000u)
                     : 0u;
-                if (frame_floor && thermal_boost_ok)
+                if (!venus_playing && frame_floor && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 85u);
                 if (touch_boost && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 100u);
@@ -575,7 +610,7 @@ static void cpufreq_worker(void *, wait_result_t)
             }
         }
 
-        const uint32_t poll_ms = bright_idle_drop ? 32u : EPSS_POLL_MS;
+        const uint32_t poll_ms = screen_off ? 250u : (bright_idle_drop ? 64u : EPSS_POLL_MS);
         assert_wait_timeout((event_t)&g_cpufreq_wait_evt, THREAD_UNINT, poll_ms, kMillisecondScale);
         thread_block(THREAD_CONTINUE_NULL);
     }

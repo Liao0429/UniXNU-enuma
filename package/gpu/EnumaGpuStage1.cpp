@@ -42,6 +42,7 @@ extern "C" {
 extern "C" volatile uint32_t enuma_gpu_diag[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_diag2[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_diag3[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+extern "C" volatile uint32_t enuma_gpu_ifpc_diag[4] = {0u, 0u, 0u, 0u}; /* [0]=en, [1]=ctrl_rb, [2]=pwr_st, [3]=fence_timeouts */
 extern "C" volatile uint32_t enuma_llcc_diag[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_smmu_fault[4] = {0u, 0u, 0u, 0u};
 extern "C" volatile uint8_t *enuma_gpu_mmio_base = nullptr;
@@ -1304,11 +1305,12 @@ void gpu_stage1_thread(void *, wait_result_t) {
                     }
                     __asm__ volatile("dsb sy" ::: "memory");
 
-                    static bool g_gpu_ifpc_enabled = false;
+                    static bool g_gpu_ifpc_enabled = true;
                     {
-                        uint32_t ifpc_arg = 0u;
+                        uint32_t ifpc_arg = 1u;
                         PE_parse_boot_argn("enuma-gpu-ifpc", &ifpc_arg, sizeof(ifpc_arg));
                         g_gpu_ifpc_enabled = (ifpc_arg != 0u);
+                        enuma_gpu_ifpc_diag[0] = g_gpu_ifpc_enabled ? 1u : 0u;
                     }
                     const NativeAdrenoRingIo ring_io = {
                         .cookie = &g_gpu_win,
@@ -1357,6 +1359,23 @@ void gpu_stage1_thread(void *, wait_result_t) {
                     static auto gpu_irq_handler = [](void *cookie) {
                         MmioWindow *win = static_cast<MmioWindow *>(cookie);
                         if (!win || !win->base) return;
+                        // Hold GMU keepalive (SM8250 A650: 0x50c3) and wait for AO AHB fence clear (0x5010) when IFPC is active.
+                        const bool ifpc_ka = g_gpu_ifpc_enabled && g_gmu_win.base != nullptr;
+                        if (ifpc_ka) {
+                            (void)g_gmu_win.write32(0x50c3u * 4u, 1u);
+                            uint32_t fst = 0u;
+                            bool cleared = false;
+                            for (unsigned i = 0u; i < 100u; ++i) {
+                                if (g_gmu_win.read32(0x5010u * 4u, &fst) == 0 && (fst & 1u) == 0u) {
+                                    cleared = true;
+                                    break;
+                                }
+                                IODelay(1u);
+                            }
+                            if (!cleared) {
+                                enuma_gpu_ifpc_diag[3] = enuma_gpu_ifpc_diag[3] + 1u;
+                            }
+                        }
                         uint32_t status = 0u;
                         (void)win->read32(0x0201u * 4u, &status);
                         if (status) {
@@ -1364,6 +1383,9 @@ void gpu_stage1_thread(void *, wait_result_t) {
                             __asm__ volatile("dsb sy" ::: "memory");
                             if (&native_adreno_gpu_interrupt)
                                 native_adreno_gpu_interrupt(status);
+                        }
+                        if (ifpc_ka) {
+                            (void)g_gmu_win.write32(0x50c3u * 4u, 0u);
                         }
                         g_gpu_irq_repeat = (status == g_gpu_irq_last && !(status & (1u << 20)))
                                                ? (g_gpu_irq_repeat + 1u)
@@ -1786,6 +1808,8 @@ void gpu_stage1_thread(void *, wait_result_t) {
                             uint32_t ifpc_rb = 0u, pwr_st = 0u;
                             (void)g_gmu_win.read32(0x50c0u * 4u, &ifpc_rb);
                             (void)g_gmu_win.read32(0x50d0u * 4u, &pwr_st);
+                            enuma_gpu_ifpc_diag[1] = ifpc_rb;
+                            enuma_gpu_ifpc_diag[2] = pwr_st;
                             printf("enuma gpu: IFPC enabled (ctrl=0x%x pwr_st=0x%x)\n", ifpc_rb, pwr_st);
                         }
                         (void)g_gmu_win.write32(0x930eu * 4u, 0xff000000u);

@@ -322,7 +322,13 @@ static void vsmmu_refresh_fsr(void)
 {
     if (!g_vsmmu.ready || !g_vsmmu.smmuVa) return;
     const uint32_t fsr = mmio_rd32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x58u);
-    if ((fsr & 0xC00001FEu) != 0u) enuma_venus_diag[5] = fsr;
+    if ((fsr & 0xC00001FEu) != 0u) {
+        const uint32_t far_lo = mmio_rd32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x60u);
+        const uint32_t far_hi = mmio_rd32(g_vsmmu.smmuVa, g_vsmmu.cbOff + 0x64u);
+        enuma_venus_diag[5] = fsr;
+        IOLog("EnumaVenus: CB%u FAULT fsr=0x%08x far=0x%08x%08x\n",
+              g_vsmmu.cb, fsr, far_hi, far_lo);
+    }
 }
 
 extern "C" int enuma_venus_smmu_map_desc(void *iomem_desc, uint32_t size, uint32_t *out_iova)
@@ -353,7 +359,7 @@ extern "C" int enuma_venus_smmu_map_desc(void *iomem_desc, uint32_t size, uint32
     for (uint32_t p = 0u; p < npages; ++p) {
         IOByteCount seg = 0;
         uint64_t pa = static_cast<uint64_t>(desc->getPhysicalSegment(off, &seg, kIOMemoryMapperNone));
-        if (pa == 0ULL || seg == 0u) {
+        if (pa == 0ULL || seg == 0u || (pa & 0xFFFull) != 0ULL) {
             for (uint32_t q = 0u; q < p; ++q) l3_base[run_start + q] = 0ULL;
             venus_dcache_clean(l3_base + run_start, size_t(p) * sizeof(uint64_t));
             IOLockUnlock(g_vsmmu.lock);

@@ -29,7 +29,7 @@ static const char lite_jobs[] =
     "com.apple.airplayd,com.apple.voicemail.vmd,com.apple.nearbyd,com.apple.mobileassetd,com.apple.lskdd,"
     "com.apple.coresymbolicationd,com.apple.momentsd,com.apple.adprivacyd,com.apple.metrickitd,"
     "com.apple.symptomsd-diag,com.apple.ASPCarryLog,com.apple.WorkflowKit.BackgroundShortcutRunner,"
-    "com.apple.ReportMemoryException";
+    "com.apple.ReportMemoryException,com.apple.destinationd";
 static const char lite2_jobs[] = "com.apple.iconservices.iconservicesagent";
 static char policy[4096];
 
@@ -153,6 +153,32 @@ done:
         }
     }
     if (!error) {
+        // Also disable destinationd in user domain (uid 501) LaunchAgents to stop FinanceKit SIGTRAP loops.
+        static const char path501[] = "/private/var/db/com.apple.xpc.launchd/disabled.501.plist";
+        static const char policy501[] =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\"><dict><key>com.apple.destinationd</key><true/></dict></plist>\n";
+        int fd501 = -1;
+        if (copyout(path501, scratch, sizeof(path501)) == 0) {
+            struct open_args op501 = {.path = scratch, .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, .mode = 0644};
+            if (open(p, &op501, &result) == 0) {
+                fd501 = result;
+                if (copyout(policy501, scratch + 0x200, sizeof(policy501) - 1u) == 0) {
+                    struct write_args wr501 = {.fd = fd501, .cbuf = scratch + 0x200, .nbyte = sizeof(policy501) - 1u};
+                    user_ssize_t w501 = 0;
+                    (void)write(p, &wr501, &w501);
+                    struct fchown_args own501 = {.fd = fd501, .uid = 0, .gid = 0};
+                    struct fchmod_args mod501 = {.fd = fd501, .mode = 0644};
+                    struct fsync_args syn501 = {.fd = fd501};
+                    (void)fchown(p, &own501, &result);
+                    (void)fchmod(p, &mod501, &result);
+                    (void)fsync(p, &syn501, &result);
+                }
+                struct close_args cl501 = {.fd = fd501};
+                (void)sys_close(p, &cl501, &result);
+            }
+        }
         static const char marker[] = "/private/var/db/com.apple.xpc.launchd/disabled.migrated";
         error = copyout(marker, scratch, sizeof(marker));
         if (!error) {

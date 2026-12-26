@@ -36,7 +36,7 @@ extern "C" {
 #define ENUMA_SPI_SCLK_HZ           19200000u
 #define ENUMA_TOUCH_POLL_ACTIVE_MS  4u    // 250Hz while finger down or within release tail
 #define ENUMA_TOUCH_POLL_IDLE_MS    8u    // 125Hz while screen on & idle
-#define ENUMA_TOUCH_POLL_OFF_MS     25u   // 40Hz while screen off
+#define ENUMA_TOUCH_POLL_OFF_MS     200u  // 5Hz while screen off (wakes immediately on goal > 0)
 #define ENUMA_TOUCH_ACTIVE_TAIL_NS  (250ULL * 1000000ULL)
 
 static constexpr int kHidMaxX = NVT36523_HID_X_MAX - 1;

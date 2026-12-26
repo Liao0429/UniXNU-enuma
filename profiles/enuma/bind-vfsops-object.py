@@ -52,6 +52,78 @@ def stage(text):
         "\t}\n",
     )
 
+    # 0b. Deterministic RFC 4122 v5 ATTR_VOL_UUID derivation (from Kerfand-UniXNU-fuxi@82b4f98)
+    # so LaunchServices' persisted .csstore resolves bindfs-backed mounts identically across reboots.
+    text = replace_once(
+        text,
+        "\tVFSATTR_WANTED(vfap, f_capabilities);\n",
+        "\tVFSATTR_WANTED(vfap, f_capabilities);\n"
+        "\tVFSATTR_WANTED(vfap, f_uuid);\n",
+    )
+    uuid_helper = (
+        "\nstatic uint64_t\n"
+        "enuma_bindfs_fnv1a64(uint64_t h, const void *data, size_t len)\n"
+        "{\n"
+        "\tconst uint8_t *p = (const uint8_t *)data;\n"
+        "\tfor (size_t i = 0; i < len; ++i) {\n"
+        "\t\th ^= p[i];\n"
+        "\t\th *= 1099511628211ULL;\n"
+        "\t}\n"
+        "\treturn h;\n"
+        "}\n\n"
+        "static void\n"
+        "enuma_bindfs_derive_uuid(const uuid_t lower_uuid, const char *mnton,\n"
+        "    const char *mntfrom, uint32_t fsid0, uuid_t out)\n"
+        "{\n"
+        "\tstatic const char preboot_dom[] = \"enuma.bindfs.preboot.v1\";\n"
+        "\tstatic const char mount_dom[] = \"enuma.bindfs.mount.v1\";\n"
+        "\tconst uint8_t sep = 0;\n"
+        "\tconst uint8_t fsid_le[4] = {\n"
+        "\t\t(uint8_t)(fsid0 & 0xffU), (uint8_t)((fsid0 >> 8) & 0xffU),\n"
+        "\t\t(uint8_t)((fsid0 >> 16) & 0xffU), (uint8_t)((fsid0 >> 24) & 0xffU),\n"
+        "\t};\n"
+        "\tuint64_t lo = 14695981039346656037ULL;\n"
+        "\tuint64_t hi = 0x9e3779b97f4a7c15ULL ^ 14695981039346656037ULL;\n"
+        "\tif (strcmp(mnton, \"/private/preboot\") == 0 ||\n"
+        "\t    strncmp(mnton, \"/private/preboot/Cryptexes/\", 27) == 0) {\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, preboot_dom, sizeof(preboot_dom));\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, \"/private/preboot\", 16);\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, \"/private/preboot\", 16);\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, preboot_dom, sizeof(preboot_dom));\n"
+        "\t} else {\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, mount_dom, sizeof(mount_dom));\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, lower_uuid, sizeof(uuid_t));\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, mnton, strlen(mnton));\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, &sep, 1);\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, mntfrom, strlen(mntfrom));\n"
+        "\t\tlo = enuma_bindfs_fnv1a64(lo, fsid_le, sizeof(fsid_le));\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, lower_uuid, sizeof(uuid_t));\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, mntfrom, strlen(mntfrom));\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, &sep, 1);\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, mnton, strlen(mnton));\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, fsid_le, sizeof(fsid_le));\n"
+        "\t\thi = enuma_bindfs_fnv1a64(hi, mount_dom, sizeof(mount_dom));\n"
+        "\t}\n"
+        "\tlo ^= lo >> 30; lo *= 0xbf58476d1ce4e5b9ULL;\n"
+        "\tlo ^= lo >> 27; lo *= 0x94d049bb133111ebULL;\n"
+        "\tlo ^= lo >> 31;\n"
+        "\thi ^= hi >> 30; hi *= 0xbf58476d1ce4e5b9ULL;\n"
+        "\thi ^= hi >> 27; hi *= 0x94d049bb133111ebULL;\n"
+        "\thi ^= hi >> 31;\n"
+        "\tfor (int i = 0; i < 8; ++i) {\n"
+        "\t\tout[i] = (uint8_t)(lo >> (56 - i * 8));\n"
+        "\t\tout[8 + i] = (uint8_t)(hi >> (56 - i * 8));\n"
+        "\t}\n"
+        "\tout[6] = (uint8_t)((out[6] & 0x0fU) | 0x50U);\n"
+        "\tout[8] = (uint8_t)((out[8] & 0x3fU) | 0x80U);\n"
+        "}\n\n"
+    )
+    text = replace_once(
+        text,
+        "#define BINDFS_ENTITLEMENT \"com.apple.private.bindfs-allow\"\n",
+        "#define BINDFS_ENTITLEMENT \"com.apple.private.bindfs-allow\"\n" + uuid_helper,
+    )
+
     # 1. Enable MNTK_PATH_FROM_ID and deterministic, collision-free f_fsid in bindfs_mount()
     text = replace_once(
         text,
@@ -134,6 +206,16 @@ def stage(text):
         "\t}\n\n"
         "\tif (VFSATTR_IS_ACTIVE(vfap, f_fsid)) {\n"
         "\t\tVFSATTR_RETURN(vfap, f_fsid, sp->f_fsid);\n"
+        "\t}\n\n"
+        "\tif (VFSATTR_IS_ACTIVE(vfap, f_uuid)) {\n"
+        "\t\tuuid_t low_u = {0}, out_u = {0};\n"
+        "\t\tif (VFSATTR_IS_SUPPORTED(&vfa, f_uuid)) {\n"
+        "\t\t\tmemcpy(low_u, vfa.f_uuid, sizeof(low_u));\n"
+        "\t\t}\n"
+        "\t\tenuma_bindfs_derive_uuid(low_u, sp->f_mntonname, sp->f_mntfromname,\n"
+        "\t\t    (uint32_t)sp->f_fsid.val[0], out_u);\n"
+        "\t\tmemcpy(vfap->f_uuid, out_u, sizeof(vfap->f_uuid));\n"
+        "\t\tVFSATTR_SET_SUPPORTED(vfap, f_uuid);\n"
         "\t}\n\n"
         "\tif (VFSATTR_IS_ACTIVE(vfap, f_fssubtype)) {\n",
     )

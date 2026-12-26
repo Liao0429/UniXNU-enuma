@@ -84,12 +84,12 @@
     },
     {
       "path": "package/gpu/EnumaGpuStage1.cpp",
-      "sha256": "46e765274c0df65a59d4d48dbfe0941b04db50e3d9b4a0d39943b14cd9db112b",
+      "sha256": "b86f1de1b6772ca5ee50e06b5bc88d369a99d1d8bc30abf7c5142491a203984c",
       "bytes": 109757
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "2195e3b389128aae9d33d0cde1e8915f06a44fbf035e521a72505ef534778b0a",
+      "sha256": "68e7d1d0c58010ed10759351333d839512dbe01ff138e2cb5dc0112526325047",
       "bytes": 148670
     },
     {
@@ -382,7 +382,7 @@
         },
         {
           "path": "profiles/enuma/store-ufs.py",
-          "sha256": "849c1f59f6d8eae40b292b3d3933b18282a6d2806ac617bf73e10b4e99113fbb",
+          "sha256": "244ca1ccdf2ba563de0448bd91620b8e555a24294e136144d8a1e5264d2e0481",
           "kind": "source"
         },
         {
@@ -2739,7 +2739,7 @@
         },
         {
           "path": "package/BootWatchdogPolicy.c",
-          "sha256": "99585e655f77614bd884e83788c37864a3b0adda7e4756bc4201c1e198fa84ca",
+          "sha256": "67aed754463c8d3e10a9a034b5a6420db5009f7f6309f39d09738afa5ca4eec5",
           "kind": "source"
         },
         {
@@ -3705,7 +3705,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "1c5dee958cd394a9c0596f5cd343d6632913c51effa5a1f50fdeb90b817c6e8b"
+          "sha256": "273a33ec9e9eaafbef68c1c346eacaed07b79a56092865e1ecc9fd6c30ad111f"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4821,7 +4821,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "b5db170cd9fcd835b9b4be5e54926b7ab9f2dd0cb4b3a8eeb475b10a38c7fe36"
+          "sha256": "3c385eb0742f330abc881bf6c63c10407af9edee111ad3ba24bc09b0db236de9"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

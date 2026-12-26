@@ -35,6 +35,7 @@ extern "C" volatile uint32_t enuma_gpu_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_diag2[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_diag3[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_llcc_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_gpu_ifpc_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_smmu_fault[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cpufreq_mhz[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
@@ -728,6 +729,42 @@ static struct enuma_lasthang_record g_cap_hang = {};
 static struct enuma_cpu_trace_slot g_prev_cpu_trace[ENUMA_CPU_TRACE_SLOTS] = {};
 static uint32_t g_prev_cpu_trace_valid = 0u;
 
+// Disjoint 64 KiB UEFI previous-boot console tail snapshot (0xB03F0000, written by RamoopsLogLib RamLogReset()).
+#define ENUMA_PREV_UEFI_PHYS  UINT64_C(0xB03F0000)
+#define ENUMA_PREV_UEFI_SIZE  0x10000u
+#define ENUMA_PREV_UEFI_HDR   16u
+#define ENUMA_PREV_UEFI_CAP   (ENUMA_PREV_UEFI_SIZE - ENUMA_PREV_UEFI_HDR)
+#define ENUMA_PREV_UEFI_MAGIC UINT32_C(0x474F4C55) /* "ULOG" */
+#define ENUMA_PREV_UEFI_VER   1u
+static uint8_t g_prev_uefi_buf[ENUMA_PREV_UEFI_CAP];
+static uint32_t g_prev_uefi_len = 0u;
+static uint32_t g_prev_uefi_crc = 0u;
+static bool g_prev_uefi_valid = false;
+
+static void init_prev_uefi_log(void)
+{
+    UsbMmio m = {};
+    if (!m.init(ENUMA_PREV_UEFI_PHYS, ENUMA_PREV_UEFI_SIZE))
+        return;
+    const uint32_t magic = *reinterpret_cast<const volatile uint32_t *>(m.base + 0);
+    const uint32_t ver   = *reinterpret_cast<const volatile uint32_t *>(m.base + 4);
+    const uint32_t len   = *reinterpret_cast<const volatile uint32_t *>(m.base + 8);
+    const uint32_t crc   = *reinterpret_cast<const volatile uint32_t *>(m.base + 12);
+    if (magic == ENUMA_PREV_UEFI_MAGIC && ver == ENUMA_PREV_UEFI_VER &&
+        len > 0u && len <= ENUMA_PREV_UEFI_CAP) {
+        const volatile uint8_t *src = m.base + ENUMA_PREV_UEFI_HDR;
+        for (uint32_t i = 0u; i < len; ++i)
+            g_prev_uefi_buf[i] = src[i];
+        const uint32_t got = enuma_lasthang_crc32_bytes(g_prev_uefi_buf, len);
+        if (got == crc) {
+            g_prev_uefi_len = len;
+            g_prev_uefi_crc = crc;
+            g_prev_uefi_valid = true;
+        }
+    }
+    m.release();
+}
+
 extern "C" uint8_t armcpu_prev_cpu_trace[1024];
 extern "C" volatile uint32_t armcpu_prev_cpu_trace_ready;
 extern "C" char enuma_panic_str[512];
@@ -902,6 +939,28 @@ static void handle_lasthang_cpu_trace(UsbCdcContext *c)
                  static_cast<unsigned long long>(s->cntvct));
         (void)tx_write_str(c, line);
     }
+}
+
+static void handle_uefi_log_cmd(UsbCdcContext *c)
+{
+    if (!g_prev_uefi_valid || g_prev_uefi_len == 0u) {
+        (void)tx_write_str(c, "UEFI_LOG none\r\n");
+        (void)tx_write_str(c, "=== END UEFI_LOG ===\r\n");
+        return;
+    }
+    char hdr[96];
+    snprintf(hdr, sizeof(hdr), "UEFI_LOG magic=ULOG ver=1 len=%u crc=0x%08x\r\n",
+             g_prev_uefi_len, g_prev_uefi_crc);
+    (void)tx_write_str(c, hdr);
+    const uint32_t chunk = 512u;
+    for (uint32_t off = 0u; off < g_prev_uefi_len; off += chunk) {
+        const uint32_t n = (g_prev_uefi_len - off < chunk) ? (g_prev_uefi_len - off) : chunk;
+        char seg[513];
+        memcpy(seg, g_prev_uefi_buf + off, n);
+        seg[n] = '\0';
+        (void)tx_write_str(c, seg);
+    }
+    (void)tx_write_str(c, "\r\n=== END UEFI_LOG ===\r\n");
 }
 
 static void handle_lasthang_cmd(UsbCdcContext *c, bool with_klog)
@@ -2804,6 +2863,13 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      enuma_llcc_diag[6], enuma_llcc_diag[7]);
             tx_enqueue_str(c, line);
         }
+        if (&enuma_gpu_ifpc_diag) {
+            snprintf(line, sizeof(line),
+                     "GPU_IFPC en=%u ctrl=0x%x pwr_st=0x%x fto=%u\r\n",
+                     enuma_gpu_ifpc_diag[0], enuma_gpu_ifpc_diag[1],
+                     enuma_gpu_ifpc_diag[2], enuma_gpu_ifpc_diag[3]);
+            tx_enqueue_str(c, line);
+        }
         if (&native_adreno_table_switches) {
             snprintf(line, sizeof(line),
                      "GPU_TBL cp=%u cpu=%u mk=%u rm=%u live=%u peak=%u err=%u step=%u\r\n",
@@ -2938,6 +3004,8 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         handle_lasthang_cmd(c, false);
     } else if (strcmp(cmd, "last-hang klog") == 0) {
         handle_lasthang_cmd(c, true);
+    } else if (strcmp(cmd, "uefi-log") == 0) {
+        handle_uefi_log_cmd(c);
     } else if (strcmp(cmd, "trace-start") == 0) {
         mach_timebase_info_data_t tb = {1u, 1u};
         clock_timebase_info(&tb);
@@ -3202,6 +3270,7 @@ static void usb_cdc_worker(void *, wait_result_t)
     init_panic_spmi_premap();
     // Early-boot capture of previous DRAM ramoops last-hang snapshot (0xB03E0000) before any new logs.
     init_lasthang_ramoops();
+    init_prev_uefi_log();
     // Brief yield before checking USB30_PRIM GDSC / clocks (no longer 5s dead sleep).
     IOSleep(5u);
     enuma_usb_diag[0] = 1u;

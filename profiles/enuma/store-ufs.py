@@ -159,11 +159,11 @@ extern "C" volatile uint32_t native_ufs_readv_ops = 0;
 extern "C" volatile uint32_t native_ufs_readv_batches = 0;
 
 enum : uint32_t {
-  kReadvSlots = 4,
-  kReadvUcdBytes = 1024,          // 4 x 1024B inside gHost.virt + kUcdOffset (4096..8191)
-  kReadvRspOff = 64,              // 512B response at 64..575
-  kReadvPrdtOff = 576,            // 16B PRDT at 576..591
-  kReadvSlotDataBytes = 131072,   // 4 x 128 KiB == kDataMax (512 KiB) inside gHost.virt + kDataOffset
+  kReadvSlots = 8,
+  kReadvUcdBytes = 512,           // 8 x 512B inside gHost.virt + kUcdOffset (4096..8191)
+  kReadvRspOff = 64,              // 400B response window at 64..463 (CMD RSP UPIU <= 512B; keep 448B fits 32B+sense)
+  kReadvPrdtOff = 464,            // 16B PRDT at 464..479 (< 512B per slot)
+  kReadvSlotDataBytes = 65536,    // 8 x 64 KiB == kDataMax (512 KiB) inside gHost.virt + kDataOffset
 };
 
 static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32_t *blocks,
@@ -195,7 +195,7 @@ static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32
     uint8_t *ucd = gHost.virt + kUcdOffset + i * kReadvUcdBytes;
     const uint64_t ucdPhys = gHost.phys + kUcdOffset + i * kReadvUcdBytes;
     const uint64_t dataPhys = gHost.phys + kDataOffset + i * kReadvSlotDataBytes;
-    bzero (ucd, 640);
+    bzero (ucd, 512);
 
     ucd[0] = 0x01;   // COMMAND UPIU
     ucd[1] = 0x40;   // R: data in
@@ -222,13 +222,13 @@ static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32
     utrd[2] = 0x0fU;
     utrd[4] = static_cast<uint32_t> (ucdPhys);
     utrd[5] = static_cast<uint32_t> (ucdPhys >> 32);
-    utrd[6] = (512U >> 2) | ((kReadvRspOff >> 2) << 16);
+    utrd[6] = (400U >> 2) | ((kReadvRspOff >> 2) << 16);
     utrd[7] = 1U | ((kReadvPrdtOff >> 2) << 16);
 
-    cacheCivac (ucd, 640);
+    cacheCivac (ucd, 512);
     mask |= (1u << slot);
   }
-  cacheCivac (gHost.virt, 256); // UTRD slots 0..7
+  cacheCivac (gHost.virt, 512); // UTRD slots 0..15
   hostWrite (0x20, 1);          // ack completion only
   uint64_t deadline = 0, spinUntil = 0;
   clock_interval_to_deadline (1000000, kMicrosecondScale, &deadline);
@@ -255,14 +255,14 @@ static IOReturn hostRead4kBatch (uint8_t lun, const uint64_t *lbas, const uint32
     }
   }
 
-  cacheInvalidate (gHost.virt, 256);
+  cacheInvalidate (gHost.virt, 512);
   IOReturn rc = kIOReturnSuccess;
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t slot = i + 1u;
     const uint32_t ocs = *reinterpret_cast<volatile uint32_t *> (gHost.virt + slot * 32u + 8u) & 0xffu;
     uint8_t *ucd = gHost.virt + kUcdOffset + i * kReadvUcdBytes;
     const uint8_t *rsp = ucd + kReadvRspOff;
-    cacheInvalidate (rsp, 512);
+    cacheInvalidate (rsp, 400);
     if (ocs != 0 || rsp[0] != 0x21 || rsp[2] != lun || rsp[3] != static_cast<uint8_t> (slot)) {
       gRootDiagnostic.ocs = ocs;
       rc = kIOReturnIOError;
