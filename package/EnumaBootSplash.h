@@ -2,7 +2,9 @@
 /* Ultra-low-overhead post-XNU boot progress bar for enuma (pure C, -mgeneral-regs-only).
  * - Preserves the existing UEFI black background + centered Apple logo untouched (no full-screen redraw).
  * - Draws a sleek Apple-style 320x6 rounded thin progress bar once, then ONLY incremental dirty columns.
- * - Cleans cache lines (dc cvac) strictly on the modified 6 rows (<= ~8 KiB total).
+ * - Early boot v_baseaddr is mapped Write-Combining / Device (VM_WIMG_WCOMB / VM_WIMG_IO in
+ *   osfmk/console/video_console.c; kIOMapInhibitCache in NativeLegacyDisplay.cpp), never Write-Back,
+ *   so modified rows drain via `dsb st` without `dc cvac`. Currently standalone/unwired pending safe integration.
  * - Permanently stops with zero overhead the moment WindowServer presents its first frame (enuma_frame_last_ns != 0).
  */
 #ifndef ENUMA_BOOT_SPLASH_H
@@ -14,15 +16,18 @@
 extern "C" {
 #endif
 
+#ifndef ENUMA_SPLASH_NO_WEAK_FRAME_NS
 extern volatile uint64_t enuma_frame_last_ns __attribute__((weak_import));
+#endif
 
 static inline void enuma_splash_clean_row(volatile uint32_t *row_ptr, uint32_t bytes)
 {
-    uintptr_t start = (uintptr_t)row_ptr & ~(uintptr_t)63u;
-    uintptr_t end = ((uintptr_t)row_ptr + (uintptr_t)bytes + 63u) & ~(uintptr_t)63u;
-    for (uintptr_t p = start; p < end; p += 64u) {
-        __asm__ volatile("dc cvac, %0" : : "r"(p) : "memory");
-    }
+    /* XNU maps v_baseaddr as VM_WIMG_WCOMB/VM_WIMG_IO (video_console.c) and
+     * NativeLegacyDisplay maps bootMapping with kIOMapInhibitCache (never Write-Back).
+     * Drain store / write-combining buffers with `dsb st`; no `dc cvac` is needed. */
+    (void)row_ptr;
+    (void)bytes;
+    __asm__ volatile("dsb st" : : : "memory");
 }
 
 static inline void enuma_splash_advance(volatile uint8_t *fb_base,
@@ -39,11 +44,13 @@ static inline void enuma_splash_advance(volatile uint8_t *fb_base,
     if (s_done != 0u) {
         return;
     }
+#ifndef ENUMA_SPLASH_NO_WEAK_FRAME_NS
     if ((&enuma_frame_last_ns != 0) &&
         __atomic_load_n(&enuma_frame_last_ns, __ATOMIC_ACQUIRE) != 0ULL) {
         s_done = 1u;
         return;
     }
+#endif
     if (fb_base == 0 || depth_bits != 32u || width < 400u || height < 400u || stride_bytes < width * 4u) {
         return;
     }
