@@ -187,12 +187,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
+          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
+          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
           "kind": "source"
         },
         {
@@ -2567,12 +2567,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
+          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
+          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
           "kind": "source"
         },
         {
@@ -2671,7 +2671,7 @@
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "a9ebb409f71dd6ec3b7bb745940b025ede4f9147a166cfc0a789cd5ea0da2577",
+          "sha256": "8086ee4f4e7692ec6949233bc6ebd64bde110af8e725e6097287bc6f0b21be0c",
           "kind": "source"
         }
       ],
@@ -2946,12 +2946,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "8f0459868cdd22c10b95caf90c27c0e5e0a59d77d360a6573586ab5a92743866",
+          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "21a2620f614c050967968ff95a70a1d5121a5c657a36e7c06681737e83e12d31",
+          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
           "kind": "source"
         },
         {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "b9f82c82c28a219039b03914a3cf9e943ec7beaa28e032b354e20d627d90a3ad"
+          "sha256": "3f8ee1d9b3c34a8517dfd4fdb120399ae7e3ba3a9841fd3cd0694a36ade881d6"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4748,7 +4748,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "7a942dbd2953d358e0e93719475cea0ffb46990a72176e0653578f14b4b807bd"
+          "sha256": "1ab72dbec1ecd85ea79133c0c3221de08eca951654e7994ea9c29ff7cba02acc"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

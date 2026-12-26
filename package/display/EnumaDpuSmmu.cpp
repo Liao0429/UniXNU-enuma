@@ -324,13 +324,17 @@ extern "C" uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, uns
     const uint32_t seq = __atomic_load_n(&g_last_seq, __ATOMIC_RELAXED);
     __atomic_store_n(&g_last_seq, seq + 1u, __ATOMIC_RELEASE);
 
+    static uint32_t s_slot_prev_pages[kNumSlots] = {};
     uint64_t *l3Slot = g_dpu.ptVa + (2u + slot * kL3PerSlot) * 512u;
     for (unsigned i = 0; i < count; ++i)
         l3Slot[i] = (pages[i] & kPaMask) | kDescAf | kDescShOut | kDescAttr0 | kDescPage;
-    if (count < kPagesPerSlot)
-        memset(l3Slot + count, 0, (kPagesPerSlot - count) * sizeof(uint64_t));
+    const uint32_t prev = s_slot_prev_pages[slot];
+    if (count < prev)
+        memset(l3Slot + count, 0, (prev - count) * sizeof(uint64_t));
+    const uint32_t dirty_pages = (count > prev) ? count : prev;
+    s_slot_prev_pages[slot] = count;
 
-    cleanRange(l3Slot, kPagesPerSlot * sizeof(uint64_t));
+    cleanRange(l3Slot, dirty_pages * sizeof(uint64_t));
     tlbiSync();
 
     __atomic_store_n(&g_last_slot, slot, __ATOMIC_RELAXED);

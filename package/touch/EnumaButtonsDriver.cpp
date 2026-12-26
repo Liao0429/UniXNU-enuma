@@ -42,6 +42,8 @@
 extern "C" volatile uint32_t enuma_btn_diag[4] = {0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_pwrctl_diag[8] __attribute__((weak_import));
 extern "C" void enuma_display_early_wake_vblank(void) __attribute__((weak_import));
+extern "C" void enuma_cpufreq_kick(void) __attribute__((weak_import));
+extern "C" void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));
 
 static uint32_t btn_uptime_ms()
@@ -226,6 +228,8 @@ static void buttons_worker(void *, wait_result_t)
                 if (&enuma_display_early_wake_vblank) {
                     enuma_display_early_wake_vblank();
                 }
+                if (&enuma_cpufreq_kick) enuma_cpufreq_kick();
+                if (&enuma_gpu_dcvs_kick) enuma_gpu_dcvs_kick();
             }
             __atomic_store_n(&g_hw_btn_mask, reported_mask, __ATOMIC_RELEASE);
             const uint32_t out_mask = reported_mask |

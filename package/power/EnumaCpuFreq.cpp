@@ -226,6 +226,8 @@ static void epss_apply_damped(struct epss_domain *dom, uint32_t idx, uint32_t wa
             uint32_t diff = dom->cur_idx - want_idx;
             uint32_t step = (diff > EPSS_RAMPDOWN_MAX_STEP) ? EPSS_RAMPDOWN_MAX_STEP : diff;
             epss_set_perf_idx(dom, idx, dom->cur_idx - step);
+            // Pace subsequent drops to 1 step per 24ms (3 ticks) to prevent 8ms stair-step drops mid-transition.
+            dom->low_ticks = (EPSS_RAMPDOWN_TICKS > 3u) ? (EPSS_RAMPDOWN_TICKS - 3u) : 0u;
         }
     } else {
         dom->low_ticks = 0u;
@@ -376,12 +378,12 @@ static void cpufreq_worker(void *, wait_result_t)
         prev_ufs_io = cur_ufs_io;
         const bool recent_touch_3s = (last_touch_ns != 0ULL) &&
                                      (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 3000ULL * 1000000ULL);
-        if (thermal_boost_ok && ui_ready && recent_touch_3s && ufs_io_delta >= 4u) {
+        if (thermal_boost_ok && ui_ready && recent_touch_3s && ufs_io_delta >= 2u) {
             launch_boost_until_ns = now_ns + 1500ULL * 1000000ULL;
         }
         const bool launch_boost = thermal_boost_ok && ui_ready && (now_ns < launch_boost_until_ns);
         const bool burst_touch = thermal_boost_ok && ui_ready && (last_touch_ns != 0ULL) &&
-                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 180ULL * 1000000ULL);
+                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 320ULL * 1000000ULL);
         const bool full_boost = boot_boost || miss_boost || launch_boost || burst_touch;
         const bool touch_only = thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns);
@@ -401,7 +403,7 @@ static void cpufreq_worker(void *, wait_result_t)
         uint32_t gpu_active_wins = 0u;
         for (uint32_t w = 0u; w < 8u; ++w)
             gpu_active_wins += gpu_win[w];
-        if (gpu_active_wins >= 2u)
+        if (gpu_active_wins >= 1u)
             frame_floor_until_ns = now_ns + 350ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
@@ -486,8 +488,8 @@ static void cpufreq_worker(void *, wait_result_t)
         } else if (touch_only && thermal_boost_ok) {
             // Responsive 120Hz touch/transition floor across Silver/Gold/Prime.
             want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 85u);
-            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   85u);
-            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  85u);
+            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   92u);
+            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  92u);
         }
 
         // Apply closed-loop TSENS thermal ceiling per cluster (if active).

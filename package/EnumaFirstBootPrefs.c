@@ -751,7 +751,6 @@ enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch)
     unsigned removed = 0;
     removed += enuma_unlink_ls_csstores_in_parent(p, scratch, "/private/var/mobile/Containers/Data/InternalDaemon", drop_user, drop_sys);
     removed += enuma_unlink_ls_csstores_in_parent(p, scratch, "/private/var/containers/Data/InternalDaemon", drop_user, drop_sys);
-    removed += enuma_unlink_ls_csstores_in_parent(p, scratch, "/private/var/containers/Data/System", drop_user, drop_sys);
 
     printf("enuma ls-store-drop: removed=%u\n", removed);
 }

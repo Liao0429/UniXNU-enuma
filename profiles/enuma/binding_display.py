@@ -77,9 +77,9 @@ def transform_display_sources(native_src, enuma_src):
         '    const uint64_t _prev=enuma_frame_last_ns;enuma_frame_last_ns=_fns;\n'
         '    if(_prev==0ULL || (_fns>_prev && (_fns-_prev)>100000000ULL)){'
         'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
-        '    if(_prev && _fns>_prev && (_fns-_prev)<50000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
+        '    if(_prev && _fns>_prev){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
         '    if(_prev && _fns>_prev){const uint64_t _du=(_fns-_prev)/1000ULL;\n'
-        '        if(_du>100000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
+        '        if(_du>50000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
         '        else if(_du>0ULL){\n'
         '            if(_du>9000ULL){__atomic_store_n(&enuma_last_frame_miss_ns,_fns,__ATOMIC_RELEASE);'
         'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
@@ -243,8 +243,7 @@ def transform_display_sources(native_src, enuma_src):
         '        const uint64_t enumaIdleNs=(vsyncHz>=120u && enumaLastActNs!=0ULL && enumaNowNs>enumaLastActNs)?(enumaNowNs-enumaLastActNs):0ULL;\n'
         '        uint32_t enumaTargetDiv=1u;\n'
         '        uint32_t enumaTargetHz=vsyncHz;\n'
-        '        if(enumaIdleNs>=8000000000ULL){enumaTargetDiv=4u;enumaTargetHz=30u;}\n'
-        '        else if(enumaIdleNs>=4000000000ULL){enumaTargetDiv=2u;enumaTargetHz=60u;}\n'
+        '        if(enumaIdleNs>=4000000000ULL){enumaTargetDiv=2u;enumaTargetHz=60u;}\n'
         '        if(enumaTargetDiv>1u) {\n'
         '            if(gEnumaVsyncIdleDiv!=enumaTargetDiv){gEnumaVsyncIdleDiv=enumaTargetDiv;gEnumaIdleTickToggle=0u;}\n'
         '            __atomic_store_n(&enuma_vsync_idle_diag[0],enumaTargetHz,__ATOMIC_RELAXED);\n'
@@ -316,7 +315,7 @@ def transform_display_sources(native_src, enuma_src):
         "            latchCoarseWake=false;\n"
         "            if(initial && gopHwVblank && &sheng_dpu_vblank_arm) {\n"
         "                sheng_dpu_vblank_arm(true);\n"
-        "                latchTimer->setTimeoutUS(10000);\n"
+        "                latchTimer->setTimeoutUS(2000);\n"
         "            } else {\n"
         "                latchTimer->setTimeoutUS(initial?500:150);\n"
         "            }\n"
