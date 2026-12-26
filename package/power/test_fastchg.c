@@ -328,14 +328,14 @@ static void drive_to_dual_pump(struct mock_i2c_bus *bus,
     assert(out->state == PPS_PM_SINGLE_PUMP);
     assert(out->master_en == 1u && out->slave_en == 0u);
 
-    // SINGLE_PUMP ramps +20 mV while IBUS < 2500 mA
+    // SINGLE_PUMP ramps adaptively (+60 mV on large IBAT error) while IBUS < 2500 mA
     mock_set_adc(bus->regs_master, 2000u, 8000u, 8000u, 3950u, 3900u, 4000u, 70u, 0u);
     assert(enuma_pps_pm_step(pm, in, out) == USBPD_OK);
     assert(out->state == PPS_PM_SINGLE_PUMP);
-    assert(out->req_vbus_mv == 8020u);
+    assert(out->req_vbus_mv == 8060u);
 
     // SINGLE_PUMP -> DUAL_PUMP once master IBUS >= 2500 mA
-    mock_set_adc(bus->regs_master, 2800u, 8020u, 8020u, 3980u, 3900u, 5600u, 76u, 0u);
+    mock_set_adc(bus->regs_master, 2800u, 8060u, 8060u, 3980u, 3900u, 5600u, 76u, 0u);
     assert(enuma_pps_pm_step(pm, in, out) == USBPD_OK);
     assert(out->state == PPS_PM_DUAL_PUMP);
     assert(out->master_en == 1u && out->slave_en == 1u);
@@ -353,13 +353,13 @@ static void test_pps_pm_full_lifecycle(void)
     setup_dual_pump_env(&bus, &ops, &master, &slave, &pm, &in);
     drive_to_dual_pump(&bus, &pm, &in, &out);
 
-    // Dual-pump 60W regulation: step +20 mV when below target, -20 mV when above
-    mock_set_adc(bus.regs_master, 2800u, 8020u, 8020u, 4000u, 3950u, 5500u, 90u, 0u);
-    mock_set_adc(bus.regs_slave,  2700u, 8020u, 8020u, 4000u, 3950u, 5300u, 88u, 0u);
+    // Dual-pump 60W regulation: adaptive +40 mV when 500 < err <= 1500 mA
+    mock_set_adc(bus.regs_master, 2800u, 8060u, 8060u, 4000u, 3950u, 5500u, 90u, 0u);
+    mock_set_adc(bus.regs_slave,  2700u, 8060u, 8060u, 4000u, 3950u, 5300u, 88u, 0u);
     in.vbat_mv = 3950u;
     assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
     assert(out.state == PPS_PM_DUAL_PUMP);
-    assert(out.req_vbus_mv == 8040u); // 10800 < 12000 -> +20 mV
+    assert(out.req_vbus_mv == 8100u); // 10800 < 12000 (err=1200) -> +40 mV
     assert(out.rdo != 0u);
 
     // Reach taper voltage (4410 mV) -> slave turns off, enters PPS_PM_TAPER
@@ -1190,6 +1190,248 @@ static void test_continuous_ac_100_to_99_hysteresis_no_oscillation(void)
     printf("PASS: test_continuous_ac_100_to_99_hysteresis_no_oscillation\n");
 }
 
+static void test_bq25970_flt_stat_and_new_sw_limits(void)
+{
+    struct bq25970_adc adc;
+    memset(&adc, 0, sizeof(adc));
+    adc.vbus_mv = 9000u;
+    adc.vac_mv = 9200u;
+    adc.vbat_mv = 4100u;
+    adc.ibat_ma = 4000;
+    adc.ibus_ma = 2000u;
+    adc.tdie_dc = 400;
+    assert(bq25970_check_sw_faults(&adc, 1) == BQ25970_SW_FLT_NONE);
+
+    adc.flt_stat = 0x04u;
+    assert((bq25970_check_sw_faults(&adc, 1) & BQ25970_SW_FLT_HW_FLAG) != 0u);
+    adc.flt_stat = 0u;
+
+    adc.ac_ovp_stat = 1u;
+    assert((bq25970_check_sw_faults(&adc, 1) & BQ25970_SW_FLT_AC_OVP) != 0u);
+    adc.ac_ovp_stat = 0u;
+    adc.vac_mv = 12001u;
+    assert((bq25970_check_sw_faults(&adc, 1) & BQ25970_SW_FLT_AC_OVP) != 0u);
+    adc.vac_mv = 9200u;
+
+    adc.vbat_mv = 4501u;
+    assert((bq25970_check_sw_faults(&adc, 1) & BQ25970_SW_FLT_VBAT_OVP) != 0u);
+    adc.vbat_mv = 4100u;
+
+    adc.ibat_ma = 7501;
+    assert((bq25970_check_sw_faults(&adc, 1) & BQ25970_SW_FLT_IBAT_OCP) != 0u);
+    printf("PASS: test_bq25970_flt_stat_and_new_sw_limits\n");
+}
+
+static void test_pps_apdo_9600mv_floor_and_9v_fixed(void)
+{
+    uint32_t pdos[3];
+    /* PDO1: Fixed 5V/3A */
+    pdos[0] = (0u << 30) | ((5000u / 50u) << 10) | (3000u / 10u);
+    /* PDO2: Fixed 9V/3A */
+    pdos[1] = (0u << 30) | ((9000u / 50u) << 10) | (3000u / 10u);
+    /* PDO3: PPS APDO 3.3V-9.8V / 3.0A */
+    pdos[2] = (3u << 30) | (0u << 28) | ((9800u / 100u) << 17) | ((3300u / 100u) << 8) | (3000u / 50u);
+
+    struct usbpd_pps_cap cap;
+    assert(usbpd_parse_source_caps(pdos, 3u, &cap) == USBPD_OK);
+    assert(cap.valid == 1u && cap.obj_pos == 3u && cap.max_mv == 9800u);
+    assert(cap.fixed_9v_obj_pos == 2u && cap.fixed_9v_ma == 3000u);
+
+    uint32_t rdo5 = usbpd_pe_select_initial_rdo(&cap, 0);
+    assert(((rdo5 >> USBPD_RDO_OBJ_POS_SHIFT) & 0x07u) == 1u);
+    uint32_t rdo9 = usbpd_pe_select_initial_rdo(&cap, 1);
+    assert(((rdo9 >> USBPD_RDO_OBJ_POS_SHIFT) & 0x07u) == 2u);
+    printf("PASS: test_pps_apdo_9600mv_floor_and_9v_fixed\n");
+}
+
+static void test_qc3_slope_classification(void)
+{
+    assert(enuma_qc3_classify_slope(160) == ENUMA_QC_CLASS_QC3_PLUS);
+    assert(enuma_qc3_classify_slope(-160) == ENUMA_QC_CLASS_QC3_PLUS);
+    assert(enuma_qc3_classify_slope(1600) == ENUMA_QC_CLASS_QC3_0);
+    assert(enuma_qc3_classify_slope(500) == ENUMA_QC_CLASS_UNKNOWN);
+    printf("PASS: test_qc3_slope_classification\n");
+}
+
+static void test_pps_adaptive_step_sizes(void)
+{
+    assert(enuma_pps_adaptive_step_mv(2000u) == 60u);
+    assert(enuma_pps_adaptive_step_mv(800u) == 40u);
+    assert(enuma_pps_adaptive_step_mv(300u) == 20u);
+    printf("PASS: test_pps_adaptive_step_sizes\n");
+}
+
+struct mock_rx_seq {
+    struct usbpd_rx_msg msgs[4];
+    int count;
+    int idx;
+    uint8_t last_tx_type;
+    int tx_calls;
+};
+
+static int mock_rx_seq_tx(void *ctx, uint8_t msg_type, const uint32_t *objs, uint8_t num_objs, uint8_t msg_id)
+{
+    (void)objs;
+    (void)num_objs;
+    (void)msg_id;
+    struct mock_rx_seq *s = (struct mock_rx_seq *)ctx;
+    s->last_tx_type = msg_type;
+    s->tx_calls++;
+    return USBPD_OK;
+}
+
+static int mock_rx_seq_poll(void *ctx, struct usbpd_rx_msg *out)
+{
+    struct mock_rx_seq *s = (struct mock_rx_seq *)ctx;
+    if (s->idx >= s->count) {
+        return 0;
+    }
+    *out = s->msgs[s->idx++];
+    return 1;
+}
+
+static uint64_t mock_rx_seq_time(void *ctx) { (void)ctx; return 100u; }
+static void mock_rx_seq_sleep(void *ctx, uint32_t ms) { (void)ctx; (void)ms; }
+
+static void test_pe_service_rx_xiaomi_uvdm_and_otp(void)
+{
+    struct mock_rx_seq seq;
+    memset(&seq, 0, sizeof(seq));
+    seq.count = 3;
+    /* Get_Sink_Cap */
+    seq.msgs[0].msg_type = USBPD_CTRL_GET_SINK_CAP;
+    seq.msgs[0].num_objs = 0u;
+    /* Xiaomi UVDM VERSION */
+    seq.msgs[1].msg_type = USBPD_DATA_VENDOR_DEFINED;
+    seq.msgs[1].num_objs = 2u;
+    seq.msgs[1].objs[0] = (XIAOMI_USBPD_VID << 16) | XIAOMI_UVDM_CMD_VERSION;
+    seq.msgs[1].objs[1] = 0x0001u;
+    /* Xiaomi UVDM TEMP = 85 C (>= 80 C OTP) */
+    seq.msgs[2].msg_type = USBPD_DATA_VENDOR_DEFINED;
+    seq.msgs[2].num_objs = 2u;
+    seq.msgs[2].objs[0] = (XIAOMI_USBPD_VID << 16) | XIAOMI_UVDM_CMD_TEMP;
+    seq.msgs[2].objs[1] = 85u;
+
+    struct usbpd_phy_ops ops = { &seq, mock_rx_seq_tx, mock_rx_seq_poll, mock_rx_seq_time, mock_rx_seq_sleep };
+    struct usbpd_pe pe;
+    assert(usbpd_pe_init(&pe, &ops) == USBPD_OK);
+    pe.state = PD_PE_READY;
+
+    assert(usbpd_pe_service_rx(&pe) == USBPD_OK);
+    assert(seq.tx_calls == 1 && seq.last_tx_type == USBPD_DATA_SINK_CAPS);
+    assert(pe.xiaomi_uvdm_ok == 1u);
+    assert(pe.adapter_temp_c == 85 && pe.adapter_otp == 1u);
+    printf("PASS: test_pe_service_rx_xiaomi_uvdm_and_otp\n");
+}
+
+static void test_pe_service_rx_soft_reset(void)
+{
+    struct mock_rx_seq seq;
+    memset(&seq, 0, sizeof(seq));
+    seq.count = 1;
+    seq.msgs[0].msg_type = USBPD_CTRL_SOFT_RESET;
+    seq.msgs[0].num_objs = 0u;
+    seq.msgs[0].header = (1u << 6); /* PD 2.0 */
+
+    struct usbpd_phy_ops ops = { &seq, mock_rx_seq_tx, mock_rx_seq_poll, mock_rx_seq_time, mock_rx_seq_sleep };
+    struct usbpd_pe pe;
+    assert(usbpd_pe_init(&pe, &ops) == USBPD_OK);
+    pe.state = PD_PE_READY;
+    pe.in_pps_contract = 1u;
+
+    assert(usbpd_pe_service_rx(&pe) == USBPD_OK);
+    assert(seq.last_tx_type == USBPD_CTRL_ACCEPT);
+    assert(pe.state == PD_PE_DISABLED && pe.in_pps_contract == 0u && pe.spec_rev == 1u);
+    printf("PASS: test_pe_service_rx_soft_reset\n");
+}
+
+static void test_pps_entry_timeout_and_low_vbat(void)
+{
+    struct mock_i2c_bus bus;
+    memset(&bus, 0, sizeof(bus));
+    struct bq25970_bus_ops ops = { &bus, mock_i2c_read, mock_i2c_write, mock_delay_ms };
+    struct bq25970_dev master;
+    assert(bq25970_init(&master, &ops, BQ25970_ADDR_MASTER, 1) == BQ25970_OK);
+
+    struct enuma_pps_pm pm;
+    assert(enuma_pps_pm_init(&pm, &master, NULL) == USBPD_OK);
+    struct enuma_pps_pm_input in;
+    memset(&in, 0, sizeof(in));
+    in.pd_connected = 1u;
+    in.vbat_mv = 3400u; /* below 3550 mV entry floor */
+    in.batt_temp_dc = 280;
+    in.pps_cap.valid = 1u;
+    in.pps_cap.obj_pos = 5u;
+    in.pps_cap.min_mv = 3300u;
+    in.pps_cap.max_mv = 11000u;
+    in.pps_cap.max_ma = 5000u;
+
+    mock_set_adc(bus.regs_master, 0u, 5000u, 5000u, 3400u, 3400u, 0u, 60u, 0u);
+    struct enuma_pps_pm_output out;
+    assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
+    assert(out.state == PPS_PM_IDLE);
+
+    /* Now valid VBAT (3900mV) but stuck VBUS=5000mV -> timeout after 16 ticks */
+    in.vbat_mv = 3900u;
+    mock_set_adc(bus.regs_master, 0u, 5000u, 5000u, 3900u, 3900u, 0u, 60u, 0u);
+    assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
+    assert(out.state == PPS_PM_ENTRY);
+    for (int t = 0; t < 16; ++t) {
+        assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
+    }
+    assert(out.state == PPS_PM_FAULT_EXIT && (out.fault_reason & PPS_FAULT_ENTRY_TIMEOUT) != 0u);
+    printf("PASS: test_pps_entry_timeout_and_low_vbat\n");
+}
+
+static void test_dual_pump_imbalance_and_light_load(void)
+{
+    struct mock_i2c_bus bus;
+    memset(&bus, 0, sizeof(bus));
+    struct bq25970_bus_ops ops = { &bus, mock_i2c_read, mock_i2c_write, mock_delay_ms };
+    struct bq25970_dev master, slave;
+    assert(bq25970_init(&master, &ops, BQ25970_ADDR_MASTER, 1) == BQ25970_OK);
+    assert(bq25970_init(&slave, &ops, BQ25970_ADDR_SLAVE, 0) == BQ25970_OK);
+
+    struct enuma_pps_pm pm;
+    assert(enuma_pps_pm_init(&pm, &master, &slave) == USBPD_OK);
+    struct enuma_pps_pm_input in;
+    memset(&in, 0, sizeof(in));
+    in.pd_connected = 1u;
+    in.vbat_mv = 3900u;
+    in.batt_temp_dc = 280;
+    in.pps_cap.valid = 1u;
+    in.pps_cap.obj_pos = 5u;
+    in.pps_cap.min_mv = 3300u;
+    in.pps_cap.max_mv = 11000u;
+    in.pps_cap.max_ma = 5000u;
+
+    /* Force dual-pump active state and test 3-tick >1000mA imbalance fault */
+    pm.state = PPS_PM_DUAL_PUMP;
+    master.enabled = 1u;
+    slave.enabled = 1u;
+    mock_set_adc(bus.regs_master, 3200u, 8100u, 8100u, 3900u, 3900u, 6400u, 70u, 0u);
+    mock_set_adc(bus.regs_slave, 1500u, 8100u, 8100u, 3900u, 3900u, 3000u, 70u, 0u);
+    struct enuma_pps_pm_output out;
+    for (int t = 0; t < 3; ++t) {
+        assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
+    }
+    assert(out.state == PPS_PM_FAULT_EXIT && (out.fault_reason & PPS_FAULT_PUMP_IMBALANCE) != 0u);
+    assert(out.master_en == 0u && out.slave_en == 0u);
+
+    /* Light load < 1800 mA for 4 ticks -> graceful fallback to SINGLE_PUMP */
+    enuma_pps_pm_reset(&pm);
+    pm.state = PPS_PM_DUAL_PUMP;
+    master.enabled = 1u;
+    slave.enabled = 1u;
+    mock_set_adc(bus.regs_master, 800u, 8100u, 8100u, 3900u, 3900u, 1600u, 70u, 0u);
+    mock_set_adc(bus.regs_slave, 800u, 8100u, 8100u, 3900u, 3900u, 1600u, 70u, 0u);
+    for (int t = 0; t < 4; ++t) {
+        assert(enuma_pps_pm_step(&pm, &in, &out) == USBPD_OK);
+    }
+    assert(out.state == PPS_PM_SINGLE_PUMP && out.master_en == 1u && out.slave_en == 0u);
+    printf("PASS: test_dual_pump_imbalance_and_light_load\n");
+}
+
 int main(void)
 {
     test_bq25970_init_adc_and_faults();
@@ -1212,6 +1454,14 @@ int main(void)
     test_unplug_clears_full_latch_and_replug_at_99pct();
     test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct();
     test_continuous_ac_100_to_99_hysteresis_no_oscillation();
-    printf("ALL 20 FASTCHG TIER3 UNIT TESTS PASSED\n");
+    test_bq25970_flt_stat_and_new_sw_limits();
+    test_pps_apdo_9600mv_floor_and_9v_fixed();
+    test_qc3_slope_classification();
+    test_pps_adaptive_step_sizes();
+    test_pe_service_rx_xiaomi_uvdm_and_otp();
+    test_pe_service_rx_soft_reset();
+    test_pps_entry_timeout_and_low_vbat();
+    test_dual_pump_imbalance_and_light_load();
+    printf("ALL 28 FASTCHG TIER3 UNIT TESTS PASSED\n");
     return 0;
 }

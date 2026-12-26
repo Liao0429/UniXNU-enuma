@@ -56,10 +56,26 @@ extern "C" {
 #define USBPD_CTRL_REJECT           0x04u
 #define USBPD_CTRL_PS_RDY           0x06u
 #define USBPD_CTRL_GET_SRC_CAP      0x07u
+#define USBPD_CTRL_GET_SINK_CAP     0x08u
 #define USBPD_CTRL_WAIT             0x0Cu
 #define USBPD_CTRL_SOFT_RESET       0x0Du
 #define USBPD_DATA_SRC_CAPS         0x01u
 #define USBPD_DATA_REQUEST          0x02u
+#define USBPD_DATA_SINK_CAPS        0x04u
+#define USBPD_DATA_VENDOR_DEFINED   0x0Fu
+
+// Xiaomi proprietary UVDM (VID=0x2717) & QC3+ slope classification
+#define XIAOMI_USBPD_VID            0x2717u
+#define XIAOMI_UVDM_CMD_VERSION     0x01u
+#define XIAOMI_UVDM_CMD_TEMP        0x02u
+#define XIAOMI_ADAPTER_TEMP_MAX_C   80
+#define PMIC_CMD_HVDCP_2_REG        0x43u
+
+enum enuma_qc_class {
+    ENUMA_QC_CLASS_UNKNOWN = 0,
+    ENUMA_QC_CLASS_QC3_0   = 1,
+    ENUMA_QC_CLASS_QC3_PLUS = 2
+};
 
 // USB-PD 3.0 Policy Engine timing budgets (ms)
 #define USBPD_T_SENDER_RESPONSE_MS  26u     // spec max 30 ms
@@ -68,11 +84,14 @@ extern "C" {
 #define USBPD_PE_POLL_INTERVAL_MS   1u
 #define USBPD_PE_DISCOVER_RETRIES   3u
 
-// Required 2:1 charge-pump PPS voltage window for enuma (8.0V .. 10.5V)
+// Required 2:1 charge-pump PPS voltage window for enuma (8.0V .. 9.6V..10.5V)
 #define ENUMA_PPS_REQ_MIN_MV        8000u
 #define ENUMA_PPS_REQ_MAX_MV        10500u
+#define ENUMA_PPS_ADAPTER_MAX_MV_FLOOR 9600u
 
 // Safety hard-guard thresholds
+#define ENUMA_PPS_ENTRY_VBAT_MIN_MV 3550u
+#define ENUMA_PPS_ENTRY_TIMEOUT_TICKS 16u
 #define ENUMA_PPS_ENTRY_SOC_MAX_PCT 85u
 #define ENUMA_PPS_VBAT_CUTOFF_MV    4450u
 #define ENUMA_PPS_VBAT_TAPER_MV     4400u
@@ -82,6 +101,10 @@ extern "C" {
 #define ENUMA_PPS_SOC_THERM_MAX_LVL 2u
 #define ENUMA_PPS_TDIE_MAX_DC       850   // 85.0 degC
 #define ENUMA_PPS_TAPER_IBUS_MIN_MA 300u
+#define ENUMA_PPS_DUAL_IMBALANCE_MA 1000u
+#define ENUMA_PPS_DUAL_IMBALANCE_TICKS 3u
+#define ENUMA_PPS_DUAL_LIGHT_IBUS_MA 1800u
+#define ENUMA_PPS_DUAL_LIGHT_TICKS  4u
 
 // Closed-loop step & handoff constants
 #define ENUMA_PPS_INIT_HEADROOM_MV  200u
@@ -109,6 +132,8 @@ struct usbpd_pps_cap {
     uint32_t max_power_mw;  // derived (max_mv * max_ma) / 1000
     uint32_t max_fixed_mv;  // highest Fixed PDO voltage observed (informational)
     uint32_t max_fixed_ma;  // max Fixed PDO current observed (informational)
+    uint8_t  fixed_9v_obj_pos; // 1-based position of 9V Fixed PDO for Buck fallback (0 if absent)
+    uint32_t fixed_9v_ma;
 };
 
 enum enuma_pps_pm_state {
@@ -130,7 +155,10 @@ enum enuma_pps_fault_reason {
     PPS_FAULT_DIE_TEMP       = (1u << 5),
     PPS_FAULT_IO             = (1u << 6),
     PPS_FAULT_SW_OVP_OCP     = (1u << 7),
-    PPS_FAULT_PD_KEEPALIVE   = (1u << 8)
+    PPS_FAULT_PD_KEEPALIVE   = (1u << 8),
+    PPS_FAULT_PUMP_IMBALANCE = (1u << 9),
+    PPS_FAULT_ADAPTER_OTP    = (1u << 10),
+    PPS_FAULT_ENTRY_TIMEOUT  = (1u << 11)
 };
 
 // ms-level USB-PD 3.0 Policy Engine (Gate 1 & Gate 2)
@@ -173,6 +201,11 @@ struct usbpd_pe {
     uint32_t             keepalive_count;
     uint32_t             tx_count;
     uint32_t             rx_count;
+    uint8_t              spec_rev;        // negotiated PD spec rev (1=2.0, 2=3.0)
+    uint8_t              xiaomi_uvdm_ok;
+    int32_t              adapter_temp_c;
+    uint8_t              adapter_otp;
+    uint8_t              src_caps_updated;
 };
 
 struct enuma_pps_pm_input {
@@ -206,6 +239,9 @@ struct enuma_pps_pm {
     uint32_t target_ibat_ma;
     uint32_t fault_reason;
     uint8_t  taper_pumps_off;
+    uint8_t  entry_ticks;
+    uint8_t  imbalance_ticks;
+    uint8_t  light_load_ticks;
 };
 
 // Parse USB-PD 3.0 Source_Capabilities PDO array and select the highest-power PPS APDO covering 8.0V..10.5V.
@@ -233,6 +269,19 @@ int usbpd_pe_request_rdo(struct usbpd_pe *pe, uint32_t rdo);
 // Service periodic <= 8s tPPSRequest keepalive while PD_PE_READY && in_pps_contract.
 // Re-sends active_rdo through full Request -> GoodCRC -> Accept -> PS_RDY even when RDO is unchanged.
 int usbpd_pe_service_keepalive(struct usbpd_pe *pe, uint64_t now_ms);
+
+// Non-blocking RX service while PD_PE_READY: answers Get_Sink_Cap, VDM Discover Identity,
+// tracks Soft_Reset/Wait/re-sent Source_Capabilities, and parses Xiaomi 0x2717 UVDM temp/version.
+int usbpd_pe_service_rx(struct usbpd_pe *pe);
+
+// Select initial safe 5V PDO1 Explicit Contract RDO (with 9V Fixed Buck fallback helper).
+uint32_t usbpd_pe_select_initial_rdo(const struct usbpd_pps_cap *cap, int allow_9v_buck);
+
+// Classify QC3.0 (200mV/pulse) vs QC3+ (20mV/pulse) from 8 HVDCP_2 pulse VBUS delta (mV).
+enum enuma_qc_class enuma_qc3_classify_slope(int32_t delta_mv_8pulses);
+
+// Compute adaptive closed-loop PPS voltage step (60/40/20 mV) based on IBAT tracking error.
+uint32_t enuma_pps_adaptive_step_mv(uint32_t abs_err_ma);
 
 // Compute enuma (qcom,k81) step-charge & thermal-capped target battery current (mA).
 uint32_t enuma_pps_calc_target_ibat_ma(uint32_t vbat_mv,

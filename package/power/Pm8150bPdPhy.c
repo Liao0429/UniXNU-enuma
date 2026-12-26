@@ -44,6 +44,10 @@ int usbpd_parse_source_caps(const uint32_t *pdos,
             if (fixed_ma > out_best_pps->max_fixed_ma) {
                 out_best_pps->max_fixed_ma = fixed_ma;
             }
+            if (fixed_mv == 9000u && fixed_ma >= 1000u && out_best_pps->fixed_9v_obj_pos == 0u) {
+                out_best_pps->fixed_9v_obj_pos = (uint8_t)(i + 1u);
+                out_best_pps->fixed_9v_ma = fixed_ma;
+            }
             continue;
         }
 
@@ -57,8 +61,8 @@ int usbpd_parse_source_caps(const uint32_t *pdos,
             uint32_t min_mv = ((pdo >> USBPD_PPS_MIN_MV_SHIFT) & USBPD_PPS_MIN_MV_MASK) * USBPD_PPS_VOLT_LSB_MV;
             uint32_t max_ma = (pdo & USBPD_PPS_MAX_MA_MASK) * USBPD_PPS_CURR_LSB_MA;
 
-            // Must cover enuma's 2:1 charge-pump operating window (8.0V .. 10.5V).
-            if (min_mv > ENUMA_PPS_REQ_MIN_MV || max_mv < ENUMA_PPS_REQ_MAX_MV || max_ma == 0u) {
+            // Must cover enuma's 2:1 charge-pump operating window (8.0V .. >=9.6V).
+            if (min_mv > ENUMA_PPS_REQ_MIN_MV || max_mv < ENUMA_PPS_ADAPTER_MAX_MV_FLOOR || max_ma == 0u) {
                 continue;
             }
 
@@ -147,6 +151,11 @@ void usbpd_pe_reset(struct usbpd_pe *pe)
     memset(&pe->pps_cap, 0, sizeof(pe->pps_cap));
     pe->active_rdo = 0u;
     pe->last_rdo_tx_ms = 0u;
+    pe->spec_rev = 2u;
+    pe->xiaomi_uvdm_ok = 0u;
+    pe->adapter_temp_c = 0;
+    pe->adapter_otp = 0u;
+    pe->src_caps_updated = 0u;
 }
 
 static int usbpd_pe_wait_rx(struct usbpd_pe *pe,
@@ -343,6 +352,118 @@ int usbpd_pe_service_keepalive(struct usbpd_pe *pe, uint64_t now_ms)
     return rc;
 }
 
+uint32_t usbpd_pe_select_initial_rdo(const struct usbpd_pps_cap *cap, int allow_9v_buck)
+{
+    if (allow_9v_buck && cap != NULL && cap->fixed_9v_obj_pos != 0u) {
+        uint32_t ma = clamp_u32(cap->fixed_9v_ma, 500u, 3000u);
+        return usbpd_build_fixed_rdo(cap->fixed_9v_obj_pos, ma, ma);
+    }
+    return usbpd_build_fixed_rdo(1u, ENUMA_PPS_SAFE_IBUS_MA, ENUMA_PPS_SAFE_IBUS_MA);
+}
+
+enum enuma_qc_class enuma_qc3_classify_slope(int32_t delta_mv_8pulses)
+{
+    int32_t mag = (delta_mv_8pulses < 0) ? -delta_mv_8pulses : delta_mv_8pulses;
+    if (mag >= 80 && mag <= 280) {
+        return ENUMA_QC_CLASS_QC3_PLUS;
+    }
+    if (mag >= 1000 && mag <= 2200) {
+        return ENUMA_QC_CLASS_QC3_0;
+    }
+    return ENUMA_QC_CLASS_UNKNOWN;
+}
+
+uint32_t enuma_pps_adaptive_step_mv(uint32_t abs_err_ma)
+{
+    if (abs_err_ma > 1500u) {
+        return 60u;
+    }
+    if (abs_err_ma > 500u) {
+        return 40u;
+    }
+    return ENUMA_PPS_STEP_MV;
+}
+
+int usbpd_pe_service_rx(struct usbpd_pe *pe)
+{
+    if (pe == NULL || pe->ops.rx_poll == NULL || pe->ops.tx_msg == NULL) {
+        return USBPD_ERR_PARAM;
+    }
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        struct usbpd_rx_msg msg;
+        memset(&msg, 0, sizeof(msg));
+        int rx_rc = pe->ops.rx_poll(pe->ops.ctx, &msg);
+        if (rx_rc < 0) {
+            return USBPD_ERR_IO;
+        }
+        if (rx_rc == 0) {
+            break;
+        }
+        pe->rx_count++;
+        if (msg.hard_reset) {
+            pe->state = PD_PE_HARD_RESET_RCVD;
+            pe->in_pps_contract = 0u;
+            pe->active_rdo = 0u;
+            return USBPD_ERR_HARD_RESET;
+        }
+        uint8_t rev = (uint8_t)((msg.header >> 6) & 0x03u);
+        if (rev == 1u || rev == 2u) {
+            pe->spec_rev = rev;
+        }
+        if (msg.num_objs == 0u && msg.msg_type == USBPD_CTRL_SOFT_RESET) {
+            uint8_t mid = pe->tx_msg_id;
+            pe->tx_msg_id = (uint8_t)((pe->tx_msg_id + 1u) & 0x07u);
+            pe->tx_count++;
+            (void)pe->ops.tx_msg(pe->ops.ctx, USBPD_CTRL_ACCEPT, NULL, 0u, mid);
+            pe->in_pps_contract = 0u;
+            pe->state = PD_PE_DISABLED;
+            return USBPD_OK;
+        }
+        if (msg.num_objs == 0u && msg.msg_type == USBPD_CTRL_GET_SINK_CAP) {
+            uint32_t sink_pdo = (0u << 30) | (1u << 26) | ((5000u / 50u) << 10) | (3000u / 10u);
+            uint8_t mid = pe->tx_msg_id;
+            pe->tx_msg_id = (uint8_t)((pe->tx_msg_id + 1u) & 0x07u);
+            pe->tx_count++;
+            (void)pe->ops.tx_msg(pe->ops.ctx, USBPD_DATA_SINK_CAPS, &sink_pdo, 1u, mid);
+            continue;
+        }
+        if (msg.num_objs == 0u && msg.msg_type == USBPD_CTRL_WAIT) {
+            continue;
+        }
+        if (msg.num_objs > 0u && msg.msg_type == USBPD_DATA_SRC_CAPS) {
+            pe->has_src_caps = 1u;
+            pe->src_caps_updated = 1u;
+            (void)usbpd_parse_source_caps(msg.objs, msg.num_objs, &pe->pps_cap);
+            continue;
+        }
+        if (msg.num_objs > 0u && msg.msg_type == USBPD_DATA_VENDOR_DEFINED) {
+            uint32_t vdm_hdr = msg.objs[0];
+            uint16_t vid = (uint16_t)((vdm_hdr >> 16) & 0xFFFFu);
+            uint8_t structured = (uint8_t)((vdm_hdr >> 15) & 0x01u);
+            if (structured && vid == 0xFF00u && (vdm_hdr & 0x1Fu) == 0x01u && ((vdm_hdr >> 6) & 0x03u) == 0u) {
+                // Standard VDM Discover Identity -> ACK with minimal UFP sink ID header.
+                uint32_t ack[2] = { 0xFF008041u, 0x00002717u };
+                uint8_t mid = pe->tx_msg_id;
+                pe->tx_msg_id = (uint8_t)((pe->tx_msg_id + 1u) & 0x07u);
+                pe->tx_count++;
+                (void)pe->ops.tx_msg(pe->ops.ctx, USBPD_DATA_VENDOR_DEFINED, ack, 2u, mid);
+            } else if (!structured && vid == XIAOMI_USBPD_VID && msg.num_objs >= 2u) {
+                uint8_t cmd = (uint8_t)(vdm_hdr & 0xFFu);
+                if (cmd == XIAOMI_UVDM_CMD_VERSION) {
+                    pe->xiaomi_uvdm_ok = 1u;
+                } else if (cmd == XIAOMI_UVDM_CMD_TEMP) {
+                    int32_t temp_c = (int32_t)(msg.objs[1] & 0xFFu);
+                    pe->adapter_temp_c = temp_c;
+                    if (temp_c >= XIAOMI_ADAPTER_TEMP_MAX_C) {
+                        pe->adapter_otp = 1u;
+                    }
+                }
+            }
+        }
+    }
+    return USBPD_OK;
+}
+
 uint32_t enuma_pps_calc_target_ibat_ma(uint32_t vbat_mv,
                                        uint32_t soc_thermal_level,
                                        const struct usbpd_pps_cap *cap)
@@ -425,6 +546,9 @@ void enuma_pps_pm_reset(struct enuma_pps_pm *pm)
     pm->target_ibat_ma = 0u;
     pm->fault_reason = PPS_FAULT_NONE;
     pm->taper_pumps_off = 0u;
+    pm->entry_ticks = 0u;
+    pm->imbalance_ticks = 0u;
+    pm->light_load_ticks = 0u;
 }
 
 static void pps_pm_fill_output(const struct enuma_pps_pm *pm,
@@ -630,7 +754,9 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
     if ((sw_flt & BQ25970_SW_FLT_HW_FLAG) != 0u) {
         hard_faults |= PPS_FAULT_HW_FLAG;
     }
-    if ((sw_flt & (BQ25970_SW_FLT_BUS_OVP | BQ25970_SW_FLT_BUS_OCP)) != 0u) {
+    if ((sw_flt & (BQ25970_SW_FLT_BUS_OVP | BQ25970_SW_FLT_BUS_OCP |
+                   BQ25970_SW_FLT_AC_OVP | BQ25970_SW_FLT_VBAT_OVP |
+                   BQ25970_SW_FLT_IBAT_OCP)) != 0u) {
         hard_faults |= PPS_FAULT_SW_OVP_OCP;
     }
     if ((sw_flt & BQ25970_SW_FLT_DIE_OTP) != 0u) {
@@ -695,12 +821,17 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
         pps_pm_disable_pumps(pm);
         pm->fault_reason = PPS_FAULT_NONE;
         pm->taper_pumps_off = 0u;
-        if (eff_vbat_mv < ENUMA_PPS_VBAT_TAPER_MV && pm->target_ibat_ma >= 2000u) {
+        if (eff_vbat_mv >= ENUMA_PPS_ENTRY_VBAT_MIN_MV &&
+            eff_vbat_mv < ENUMA_PPS_VBAT_TAPER_MV &&
+            pm->target_ibat_ma >= 2000u) {
             uint32_t init_vbus = round_down_step(eff_vbat_mv * 2u + ENUMA_PPS_INIT_HEADROOM_MV,
                                                  ENUMA_PPS_STEP_MV);
             pm->req_vbus_mv = clamp_u32(init_vbus, pps_min_mv, pps_max_mv);
             pm->req_ibus_ma = round_down_step(clamp_u32(in->pps_cap.max_ma, 1000u, 3000u),
                                               USBPD_RDO_PPS_CURR_LSB_MA);
+            pm->entry_ticks = 0u;
+            pm->imbalance_ticks = 0u;
+            pm->light_load_ticks = 0u;
             pm->state = PPS_PM_ENTRY;
         }
         break;
@@ -713,12 +844,22 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
         uint32_t diff = (m_adc.vbus_mv > pm->req_vbus_mv)
                             ? (m_adc.vbus_mv - pm->req_vbus_mv)
                             : (pm->req_vbus_mv - m_adc.vbus_mv);
-        if (diff <= 200u && m_adc.vbus_mv >= eff_vbat_mv * 2u + 100u) {
+        if (m_adc.vbus_mv <= eff_vbat_mv * 2u + 500u &&
+            diff <= 200u &&
+            m_adc.vbus_mv >= eff_vbat_mv * 2u + 100u) {
             if (bq25970_set_enable(pm->master, 1) == BQ25970_OK) {
+                pm->entry_ticks = 0u;
                 pm->state = PPS_PM_SINGLE_PUMP;
             } else {
                 pps_pm_disable_pumps(pm);
                 pm->fault_reason = PPS_FAULT_HW_FLAG;
+                pm->state = PPS_PM_FAULT_EXIT;
+            }
+        } else {
+            pm->entry_ticks++;
+            if (pm->entry_ticks >= ENUMA_PPS_ENTRY_TIMEOUT_TICKS) {
+                pps_pm_disable_pumps(pm);
+                pm->fault_reason = PPS_FAULT_ENTRY_TIMEOUT;
                 pm->state = PPS_PM_FAULT_EXIT;
             }
         }
@@ -755,12 +896,20 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
         pm->req_ibus_ma = round_down_step(clamp_u32(want_ibus, 1000u, in->pps_cap.max_ma),
                                           USBPD_RDO_PPS_CURR_LSB_MA);
 
-        if (total_ibat_ma + 200u < sp_target_ibat &&
-            pm->req_vbus_mv + ENUMA_PPS_STEP_MV <= pps_max_mv) {
-            pm->req_vbus_mv += ENUMA_PPS_STEP_MV;
-        } else if (total_ibat_ma > sp_target_ibat + 200u &&
-                   pm->req_vbus_mv >= pps_min_mv + ENUMA_PPS_STEP_MV) {
-            pm->req_vbus_mv -= ENUMA_PPS_STEP_MV;
+        if (total_ibat_ma + 200u < sp_target_ibat) {
+            uint32_t step = enuma_pps_adaptive_step_mv(sp_target_ibat - total_ibat_ma);
+            if (pm->req_vbus_mv + step <= pps_max_mv) {
+                pm->req_vbus_mv += step;
+            } else if (pm->req_vbus_mv + ENUMA_PPS_STEP_MV <= pps_max_mv) {
+                pm->req_vbus_mv += ENUMA_PPS_STEP_MV;
+            }
+        } else if (total_ibat_ma > sp_target_ibat + 200u) {
+            uint32_t step = enuma_pps_adaptive_step_mv(total_ibat_ma - sp_target_ibat);
+            if (pm->req_vbus_mv >= pps_min_mv + step) {
+                pm->req_vbus_mv -= step;
+            } else if (pm->req_vbus_mv >= pps_min_mv + ENUMA_PPS_STEP_MV) {
+                pm->req_vbus_mv -= ENUMA_PPS_STEP_MV;
+            }
         }
         break;
     }
@@ -770,6 +919,8 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
             if (has_slave) {
                 (void)bq25970_set_enable(pm->slave, 0);
             }
+            pm->imbalance_ticks = 0u;
+            pm->light_load_ticks = 0u;
             pm->state = PPS_PM_TAPER;
             pm->taper_pumps_off = 0u;
             break;
@@ -779,20 +930,62 @@ int enuma_pps_pm_step(struct enuma_pps_pm *pm,
             if (has_slave) {
                 (void)bq25970_set_enable(pm->slave, 0);
             }
+            pm->imbalance_ticks = 0u;
+            pm->light_load_ticks = 0u;
             pm->state = PPS_PM_SINGLE_PUMP;
             break;
+        }
+
+        // Dual-pump current imbalance protection (>1000 mA for 3 consecutive ticks).
+        uint32_t imb = (m_adc.ibus_ma > s_adc.ibus_ma)
+                           ? (m_adc.ibus_ma - s_adc.ibus_ma)
+                           : (s_adc.ibus_ma - m_adc.ibus_ma);
+        if (imb > ENUMA_PPS_DUAL_IMBALANCE_MA) {
+            pm->imbalance_ticks++;
+            if (pm->imbalance_ticks >= ENUMA_PPS_DUAL_IMBALANCE_TICKS) {
+                pps_pm_disable_pumps(pm);
+                pm->fault_reason = PPS_FAULT_PUMP_IMBALANCE;
+                pm->state = PPS_PM_FAULT_EXIT;
+                pm->req_vbus_mv = ENUMA_PPS_SAFE_VBUS_MV;
+                pm->req_ibus_ma = ENUMA_PPS_SAFE_IBUS_MA;
+                break;
+            }
+        } else {
+            pm->imbalance_ticks = 0u;
+        }
+
+        // Light-load hysteresis (<1800 mA total IBUS for 4 consecutive ticks -> single pump).
+        if (total_ibus_ma < ENUMA_PPS_DUAL_LIGHT_IBUS_MA) {
+            pm->light_load_ticks++;
+            if (pm->light_load_ticks >= ENUMA_PPS_DUAL_LIGHT_TICKS) {
+                (void)bq25970_set_enable(pm->slave, 0);
+                pm->light_load_ticks = 0u;
+                pm->imbalance_ticks = 0u;
+                pm->state = PPS_PM_SINGLE_PUMP;
+                break;
+            }
+        } else {
+            pm->light_load_ticks = 0u;
         }
 
         uint32_t want_ibus = (pm->target_ibat_ma / 2u) + 200u;
         pm->req_ibus_ma = round_down_step(clamp_u32(want_ibus, 3000u, in->pps_cap.max_ma),
                                           USBPD_RDO_PPS_CURR_LSB_MA);
 
-        if (total_ibat_ma + 200u < pm->target_ibat_ma &&
-            pm->req_vbus_mv + ENUMA_PPS_STEP_MV <= pps_max_mv) {
-            pm->req_vbus_mv += ENUMA_PPS_STEP_MV;
-        } else if (total_ibat_ma > pm->target_ibat_ma + 200u &&
-                   pm->req_vbus_mv >= pps_min_mv + ENUMA_PPS_STEP_MV) {
-            pm->req_vbus_mv -= ENUMA_PPS_STEP_MV;
+        if (total_ibat_ma + 200u < pm->target_ibat_ma) {
+            uint32_t step = enuma_pps_adaptive_step_mv(pm->target_ibat_ma - total_ibat_ma);
+            if (pm->req_vbus_mv + step <= pps_max_mv) {
+                pm->req_vbus_mv += step;
+            } else if (pm->req_vbus_mv + ENUMA_PPS_STEP_MV <= pps_max_mv) {
+                pm->req_vbus_mv += ENUMA_PPS_STEP_MV;
+            }
+        } else if (total_ibat_ma > pm->target_ibat_ma + 200u) {
+            uint32_t step = enuma_pps_adaptive_step_mv(total_ibat_ma - pm->target_ibat_ma);
+            if (pm->req_vbus_mv >= pps_min_mv + step) {
+                pm->req_vbus_mv -= step;
+            } else if (pm->req_vbus_mv >= pps_min_mv + ENUMA_PPS_STEP_MV) {
+                pm->req_vbus_mv -= ENUMA_PPS_STEP_MV;
+            }
         }
         break;
     }

@@ -26,6 +26,7 @@ extern "C" {
 #define BQ25970_REG_CHG_CTRL        0x0Bu
 #define BQ25970_REG_CHG_CTRL2       0x0Cu
 #define BQ25970_REG_CTRL_REG        0x0Eu
+#define BQ25970_REG_FLT_STAT        0x10u
 #define BQ25970_REG_FLT_FLAG        0x11u
 #define BQ25970_REG_ADC_CTRL        0x14u
 
@@ -59,6 +60,7 @@ extern "C" {
 
 #define BQ25970_AC_OVP_MASK         0x07u
 #define BQ25970_AC_OVP_14V          0x03u
+#define BQ25970_AC_OVP_STAT_BIT     (1u << 7)
 
 #define BQ25970_BUS_OVP_MASK        0x7Fu
 #define BQ25970_BUS_OVP_BASE_MV     6000u
@@ -116,6 +118,9 @@ extern "C" {
 
 // Software safety monitor thresholds (tighter than HW latches for early clean shutdown)
 #define ENUMA_K81_SW_BUS_OVP_MV         11500u
+#define ENUMA_K81_SW_VAC_OVP_MV         12000u
+#define ENUMA_K81_SW_VBAT_OVP_MV        4500u
+#define ENUMA_K81_SW_IBAT_OCP_MA        7500u
 #define ENUMA_K81_SW_BUS_OCP_MASTER_MA  3700u
 #define ENUMA_K81_SW_BUS_OCP_SLAVE_MA   3400u
 #define ENUMA_K81_SW_TDIE_OTP_DC        850     // 85.0 degC
@@ -126,6 +131,9 @@ extern "C" {
 #define BQ25970_SW_FLT_BUS_OVP      (1u << 1)
 #define BQ25970_SW_FLT_BUS_OCP      (1u << 2)
 #define BQ25970_SW_FLT_DIE_OTP      (1u << 3)
+#define BQ25970_SW_FLT_AC_OVP       (1u << 4)
+#define BQ25970_SW_FLT_VBAT_OVP     (1u << 5)
+#define BQ25970_SW_FLT_IBAT_OCP     (1u << 6)
 
 // Error codes
 #define BQ25970_OK                  0
@@ -150,6 +158,8 @@ struct bq25970_adc {
     int32_t  ibat_ma;
     int32_t  tdie_dc;   // 0.1 degC (deci-Celsius; hardware is 0.5 degC/LSB)
     uint8_t  flt_flag;
+    uint8_t  flt_stat;
+    uint8_t  ac_ovp_stat;
 };
 
 struct bq25970_dev {

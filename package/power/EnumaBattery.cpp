@@ -1066,10 +1066,13 @@ void EnumaBattery::fastchgThreadLoop()
                 int disc_rc = usbpd_pe_discover_caps(&m_pdPe);
                 discover_done = true;
                 if (disc_rc == USBPD_OK && m_pdPe.pps_cap.valid) {
-                    printf("enuma battery: USB-PD PPS APDO pos=%u %u-%umV %umA (%umW)\n",
+                    // Establish immediate safe 5V Explicit Contract before any pump ramp.
+                    uint32_t init_rdo = usbpd_pe_select_initial_rdo(&m_pdPe.pps_cap, 0);
+                    (void)usbpd_pe_request_rdo(&m_pdPe, init_rdo);
+                    printf("enuma battery: USB-PD PPS APDO pos=%u %u-%umV %umA (%umW) 9v_pos=%u\n",
                            m_pdPe.pps_cap.obj_pos, m_pdPe.pps_cap.min_mv,
                            m_pdPe.pps_cap.max_mv, m_pdPe.pps_cap.max_ma,
-                           m_pdPe.pps_cap.max_power_mw);
+                           m_pdPe.pps_cap.max_power_mw, m_pdPe.pps_cap.fixed_9v_obj_pos);
                 } else {
                     disablePdphyHw();
                 }
@@ -1091,7 +1094,20 @@ void EnumaBattery::fastchgThreadLoop()
             continue;
         }
 
-        // Gate 2: service <= 8s tPPSRequest keepalive while in PPS contract.
+        // Gate 2: service non-blocking RX (Get_Sink_Cap, VDM Discover Identity, Xiaomi UVDM temp/OTP)
+        // and <= 8s tPPSRequest keepalive while in PPS contract.
+        if (m_pdPe.state == PD_PE_READY) {
+            int rx_svc_rc = usbpd_pe_service_rx(&m_pdPe);
+            if (rx_svc_rc == USBPD_ERR_HARD_RESET || m_pdPe.adapter_otp) {
+                printf("enuma battery: PD RX exit (rc=%d otp=%u temp=%dC) -> immediate fault exit\n",
+                       rx_svc_rc, m_pdPe.adapter_otp, m_pdPe.adapter_temp_c);
+                fault_latched = true;
+                shutdownPpsOnThread(true, false,
+                                    m_pdPe.adapter_otp ? PPS_FAULT_ADAPTER_OTP : PPS_FAULT_PD_KEEPALIVE);
+                IOSleep(ENUMA_FASTCHG_IDLE_MS);
+                continue;
+            }
+        }
         const uint64_t now_ms = batt_uptime_ms64();
         int ka_rc = usbpd_pe_service_keepalive(&m_pdPe, now_ms);
         if (ka_rc != USBPD_OK) {

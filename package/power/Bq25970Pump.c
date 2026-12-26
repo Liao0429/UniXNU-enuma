@@ -175,13 +175,18 @@ int bq25970_set_enable(struct bq25970_dev *dev, int enable)
     }
 
     if (enable) {
-        // Never enable switching if a hardware fault flag is latched.
+        // Never enable switching if a hardware fault flag or live fault status is latched.
         uint8_t flt = 0u;
+        uint8_t flt_stat = 0u;
         int rc = bq25970_rd8(dev, BQ25970_REG_FLT_FLAG, &flt);
         if (rc != BQ25970_OK) {
             return rc;
         }
-        if (flt != 0u) {
+        rc = bq25970_rd8(dev, BQ25970_REG_FLT_STAT, &flt_stat);
+        if (rc != BQ25970_OK) {
+            return rc;
+        }
+        if (flt != 0u || flt_stat != 0u) {
             return BQ25970_ERR_FAULT;
         }
         uint8_t val = (uint8_t)(dev->cached_chg_ctrl2 | BQ25970_CHG_CTRL2_CHG_EN);
@@ -218,6 +223,8 @@ int bq25970_read_adc(struct bq25970_dev *dev, struct bq25970_adc *out)
     uint16_t raw_ibat = 0u;
     uint16_t raw_tdie = 0u;
     uint8_t flt = 0u;
+    uint8_t flt_stat = 0u;
+    uint8_t ac_ovp_reg = 0u;
     int rc;
 
     if ((rc = bq25970_rd16_be(dev, BQ25970_REG_IBUS_ADC_H, &raw_ibus)) != BQ25970_OK) {
@@ -244,6 +251,12 @@ int bq25970_read_adc(struct bq25970_dev *dev, struct bq25970_adc *out)
     if ((rc = bq25970_rd8(dev, BQ25970_REG_FLT_FLAG, &flt)) != BQ25970_OK) {
         return rc;
     }
+    if ((rc = bq25970_rd8(dev, BQ25970_REG_FLT_STAT, &flt_stat)) != BQ25970_OK) {
+        return rc;
+    }
+    if ((rc = bq25970_rd8(dev, BQ25970_REG_AC_OVP, &ac_ovp_reg)) != BQ25970_OK) {
+        return rc;
+    }
 
     out->ibus_ma = (uint32_t)raw_ibus;
     out->vbus_mv = (uint32_t)raw_vbus;
@@ -254,6 +267,8 @@ int bq25970_read_adc(struct bq25970_dev *dev, struct bq25970_adc *out)
     // TDIE ADC is 0.5 degC/LSB -> multiply by 5 for 0.1 degC (deci-Celsius).
     out->tdie_dc = (int32_t)(int16_t)raw_tdie * 5;
     out->flt_flag = flt;
+    out->flt_stat = flt_stat;
+    out->ac_ovp_stat = (ac_ovp_reg & BQ25970_AC_OVP_STAT_BIT) ? 1u : 0u;
     return BQ25970_OK;
 }
 
@@ -273,11 +288,20 @@ uint32_t bq25970_check_sw_faults(const struct bq25970_adc *adc, int is_master)
         return BQ25970_SW_FLT_HW_FLAG;
     }
     uint32_t faults = BQ25970_SW_FLT_NONE;
-    if (adc->flt_flag != 0u) {
+    if (adc->flt_flag != 0u || adc->flt_stat != 0u) {
         faults |= BQ25970_SW_FLT_HW_FLAG;
+    }
+    if (adc->ac_ovp_stat != 0u || adc->vac_mv > ENUMA_K81_SW_VAC_OVP_MV) {
+        faults |= BQ25970_SW_FLT_AC_OVP;
     }
     if (adc->vbus_mv > ENUMA_K81_SW_BUS_OVP_MV) {
         faults |= BQ25970_SW_FLT_BUS_OVP;
+    }
+    if (adc->vbat_mv > ENUMA_K81_SW_VBAT_OVP_MV) {
+        faults |= BQ25970_SW_FLT_VBAT_OVP;
+    }
+    if (adc->ibat_ma > (int32_t)ENUMA_K81_SW_IBAT_OCP_MA) {
+        faults |= BQ25970_SW_FLT_IBAT_OCP;
     }
     uint32_t ocp_limit_ma = is_master ? ENUMA_K81_SW_BUS_OCP_MASTER_MA
                                       : ENUMA_K81_SW_BUS_OCP_SLAVE_MA;
