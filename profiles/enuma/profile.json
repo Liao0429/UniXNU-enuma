@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "68e7d1d0c58010ed10759351333d839512dbe01ff138e2cb5dc0112526325047",
+      "sha256": "b19ec8c22f470e357a168d259247a52f8e71e7ededc6ae38a97c39d111d7891c",
       "bytes": 148670
     },
     {
@@ -2739,12 +2739,12 @@
         },
         {
           "path": "package/BootWatchdogPolicy.c",
-          "sha256": "67aed754463c8d3e10a9a034b5a6420db5009f7f6309f39d09738afa5ca4eec5",
+          "sha256": "a0b8360df338102b730cca63d182c3d58475f54eb848fab66d991145817fc9ac",
           "kind": "source"
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "8086ee4f4e7692ec6949233bc6ebd64bde110af8e725e6097287bc6f0b21be0c",
+          "sha256": "fcb5622c31bbc101851b7f64be6ed7746076fd8c7253502fdb61c14312acc6f2",
           "kind": "source"
         }
       ],

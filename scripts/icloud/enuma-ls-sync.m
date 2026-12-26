@@ -9,6 +9,8 @@
 
 @interface NSObject (EnumaLSSync)
 + (id)defaultWorkspace;
++ (id)containerWithIdentifier:(NSString *)identifier createIfNecessary:(BOOL)create existed:(BOOL *)existed error:(NSError **)error;
+- (NSURL *)url;
 - (BOOL)applicationIsInstalled:(NSString *)bundleIdentifier;
 - (BOOL)registerApplication:(NSURL *)url;
 @end
@@ -60,29 +62,160 @@ static void logLine(const char *fmt, ...) {
     fclose(f);
 }
 
-static NSDictionary<NSString *, NSString *> *buildDataContainerMap(NSFileManager *fm) {
+static NSDictionary<NSString *, NSString *> *buildDataContainerMap(NSFileManager *fm,
+                                                                   unsigned int *outDirs,
+                                                                   unsigned int *outMetaOk,
+                                                                   unsigned int *outMetaFail) {
     NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
-    NSArray<NSString *> *uuids = [fm contentsOfDirectoryAtPath:kDataRoot error:nil];
+    NSError *dirErr = nil;
+    NSArray<NSString *> *uuids = [fm contentsOfDirectoryAtPath:kDataRoot error:&dirErr];
+    unsigned int dirs = 0, metaOk = 0, metaFail = 0;
+    if (!uuids && dirErr) {
+        logLine("datacontainer list err: %s", dirErr.localizedDescription.UTF8String);
+    }
     for (NSString *uuid in uuids) {
         if ([uuid hasPrefix:@"."]) {
             continue;
         }
+        ++dirs;
         NSString *dataPath = [kDataRoot stringByAppendingPathComponent:uuid];
         NSString *metaPath = [dataPath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
-        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
+        NSError *rErr = nil;
+        NSData *raw = [NSData dataWithContentsOfFile:metaPath options:0 error:&rErr];
+        NSDictionary *meta = nil;
+        if (raw) {
+            meta = [NSPropertyListSerialization propertyListWithData:raw options:0 format:NULL error:&rErr];
+        }
         if (![meta isKindOfClass:[NSDictionary class]]) {
+            if (metaFail == 0 && rErr) {
+                logLine("datacontainer first meta err (%s): %s",
+                        uuid.UTF8String, rErr.localizedDescription.UTF8String);
+            }
+            ++metaFail;
             continue;
         }
+        ++metaOk;
         NSString *bid = meta[@"MCMMetadataIdentifier"];
         if ([bid isKindOfClass:[NSString class]] && bid.length > 0 && !map[bid]) {
             map[bid] = dataPath;
         }
     }
+    if (outDirs) *outDirs = dirs;
+    if (outMetaOk) *outMetaOk = metaOk;
+    if (outMetaFail) *outMetaFail = metaFail;
     return map;
+}
+
+static void migrateAutoLockPrefsIfNeeded(void) {
+    static NSString *const kMarkerPath = @"/private/var/mobile/Library/Preferences/.enuma-autolock-migrated-v1";
+    static NSString *const kSbPlistPath = @"/private/var/mobile/Library/Preferences/com.apple.springboard.plist";
+    static NSString *const kEffPath = @"/private/var/mobile/Library/ConfigurationProfiles/EffectiveUserSettings.plist";
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    // Log EffectiveUserSettings maxInactivity for diagnostics every boot.
+    NSDictionary *eff = [NSDictionary dictionaryWithContentsOfFile:kEffPath];
+    if ([eff isKindOfClass:[NSDictionary class]]) {
+        id restrictedVal = eff[@"restrictedValue"];
+        id maxInact = nil;
+        if ([restrictedVal isKindOfClass:[NSDictionary class]]) {
+            id mi = restrictedVal[@"maxInactivity"];
+            if ([mi isKindOfClass:[NSDictionary class]]) {
+                maxInact = mi[@"value"];
+            }
+        }
+        logLine("autolock: eff_maxInactivity=%s",
+                maxInact ? [[maxInact description] UTF8String] : "(none)");
+    } else {
+        logLine("autolock: eff_plist missing");
+    }
+
+    if ([fm fileExistsAtPath:kMarkerPath]) {
+        logLine("autolock: already migrated (marker present)");
+        return;
+    }
+
+    NSError *err = nil;
+    NSData *raw = [NSData dataWithContentsOfFile:kSbPlistPath options:0 error:&err];
+    NSMutableDictionary *dict = nil;
+    if (raw) {
+        id parsed = [NSPropertyListSerialization propertyListWithData:raw
+                                                              options:NSPropertyListMutableContainersAndLeaves
+                                                               format:NULL
+                                                                error:&err];
+        if ([parsed isKindOfClass:[NSMutableDictionary class]]) {
+            dict = parsed;
+        }
+    }
+    if (!dict) {
+        logLine("autolock: sb_plist read fail err=%s",
+                err ? err.localizedDescription.UTF8String : "none");
+        return;
+    }
+
+    static NSString *const kKeys[] = {
+        @"SBDisableAutoDim",
+        @"SBDontDimOrLockOnAC",
+        @"SBDisableIdleSleep",
+    };
+    int removed = 0;
+    for (size_t i = 0; i < sizeof(kKeys) / sizeof(kKeys[0]); ++i) {
+        id oldVal = dict[kKeys[i]];
+        if (oldVal != nil) {
+            logLine("autolock: removing %s (was=%s)",
+                    kKeys[i].UTF8String, [[oldVal description] UTF8String]);
+            [dict removeObjectForKey:kKeys[i]];
+            ++removed;
+        }
+    }
+    if (removed > 0) {
+        NSData *outData = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                                     format:NSPropertyListBinaryFormat_v1_0
+                                                                    options:0
+                                                                      error:&err];
+        if (outData && [outData writeToFile:kSbPlistPath options:NSDataWritingAtomic error:&err]) {
+            (void)chown(kSbPlistPath.UTF8String, 501, 501);
+            (void)chmod(kSbPlistPath.UTF8String, 0600);
+            logLine("autolock: wrote cleaned sb_plist removed=%d", removed);
+        } else {
+            logLine("autolock: write sb_plist FAIL removed=%d err=%s",
+                    removed, err ? err.localizedDescription.UTF8String : "none");
+            return;
+        }
+    } else {
+        logLine("autolock: no legacy keys present in sb_plist");
+    }
+
+    int mfd = open(kMarkerPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (mfd >= 0) {
+        (void)write(mfd, "v1\n", 3);
+        (void)fchown(mfd, 501, 501);
+        close(mfd);
+        logLine("autolock: marker written");
+    }
+}
+
+static NSString *resolveDataContainerViaMCM(NSString *bid) {
+    Class c = NSClassFromString(@"MCMAppDataContainer");
+    if (!c || !bid.length || ![c respondsToSelector:@selector(containerWithIdentifier:createIfNecessary:existed:error:)]) {
+        return nil;
+    }
+    NSError *err = nil;
+    BOOL existed = NO;
+    id ctr = [c containerWithIdentifier:bid createIfNecessary:NO existed:&existed error:&err];
+    if (ctr && [ctr respondsToSelector:@selector(url)]) {
+        return [ctr url].path;
+    }
+    if (err) {
+        logLine("mcm lookup err (%s): %s", bid.UTF8String, err.localizedDescription.UTF8String);
+    }
+    return nil;
 }
 
 int main(void) {
     @autoreleasepool {
+        migrateAutoLockPrefsIfNeeded();
+
+        void *mcm = dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
         void *cs = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
         Class wsCls = NSClassFromString(@"LSApplicationWorkspace");
         id ws = (wsCls && [wsCls respondsToSelector:@selector(defaultWorkspace)])
@@ -91,8 +224,8 @@ int main(void) {
         BOOL hasIsInstalled = ws ? [ws respondsToSelector:@selector(applicationIsInstalled:)] : NO;
         BOOL hasRegDict = ws ? [ws respondsToSelector:@selector(registerApplicationDictionary:)] : NO;
         BOOL hasRegister = ws ? [ws respondsToSelector:@selector(registerApplication:)] : NO;
-        logLine("startup: cs=%d ws=%d applicationIsInstalled=%d registerApplicationDictionary=%d registerApplication=%d",
-                cs != NULL ? 1 : 0, ws != nil ? 1 : 0,
+        logLine("startup: mcm=%d cs=%d ws=%d applicationIsInstalled=%d registerApplicationDictionary=%d registerApplication=%d",
+                mcm != NULL ? 1 : 0, cs != NULL ? 1 : 0, ws != nil ? 1 : 0,
                 hasIsInstalled ? 1 : 0, hasRegDict ? 1 : 0, hasRegister ? 1 : 0);
         if (!ws || (!hasRegDict && !hasRegister)) {
             return 1;
@@ -106,7 +239,12 @@ int main(void) {
             sleep(kWaits[pass]);
             @autoreleasepool {
                 unsigned int found = 0, installed = 0, registered = 0, pending = 0;
-                NSDictionary<NSString *, NSString *> *dataContainers = buildDataContainerMap(fm);
+                unsigned int dcDirs = 0, dcOk = 0, dcFail = 0;
+                NSDictionary<NSString *, NSString *> *dataContainers =
+                    buildDataContainerMap(fm, &dcDirs, &dcOk, &dcFail);
+                logLine("pass %zu/%zu: dataContainers dirs=%u meta_ok=%u meta_fail=%u map=%lu",
+                        pass + 1, nPasses, dcDirs, dcOk, dcFail,
+                        (unsigned long)dataContainers.count);
                 NSArray<NSString *> *uuids = [fm contentsOfDirectoryAtPath:kAppsRoot error:nil];
                 for (NSString *uuid in uuids) {
                     if ([uuid hasPrefix:@"."]) {
@@ -135,19 +273,32 @@ int main(void) {
                             continue;
                         }
                         NSString *containerPath = dataContainers[bid];
+                        if (containerPath.length == 0) {
+                            containerPath = resolveDataContainerViaMCM(bid);
+                        }
                         BOOL hasContainer = (containerPath.length > 0);
                         BOOL ok = NO;
                         if (hasRegDict) {
                             NSMutableDictionary *dict = [@{
                                 @"ApplicationType": @"User",
+                                @"BundleContainer": container,
                                 @"CFBundleIdentifier": bid,
                                 @"Path": appPath,
                                 @"IsDeletable": @YES,
+                                @"IsContainerized": @YES,
+                                @"CompatibilityState": @0,
+                                @"LSInstallType": @1,
                                 @"CodeInfoIdentifier": bid,
                                 @"SignerIdentity": @"Apple iPhone OS Application Signing",
+                                @"SignerOrganization": @"Apple Inc.",
                             } mutableCopy];
                             if (hasContainer) {
                                 dict[@"Container"] = containerPath;
+                                dict[@"EnvironmentVariables"] = @{
+                                    @"CFFIXED_USER_HOME": containerPath,
+                                    @"HOME": containerPath,
+                                    @"TMPDIR": [containerPath stringByAppendingPathComponent:@"tmp"],
+                                };
                             }
                             NSString *execName = info[@"CFBundleExecutable"];
                             if ([execName isKindOfClass:[NSString class]] && execName.length > 0) {
@@ -173,6 +324,9 @@ int main(void) {
                                     bid.UTF8String, item.UTF8String);
                         }
                         if (ok) {
+                            BOOL postInst = hasIsInstalled ? [ws applicationIsInstalled:bid] : NO;
+                            logLine("pass %zu/%zu: post_reg %s installed=%d",
+                                    pass + 1, nPasses, bid.UTF8String, postInst ? 1 : 0);
                             ++registered;
                         } else {
                             ++pending;

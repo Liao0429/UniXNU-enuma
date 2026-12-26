@@ -740,6 +740,9 @@ enuma_unlink_ls_csstores_in_parent(proc_t p, uint64_t scratch, const char *paren
 static void
 enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch)
 {
+    /* Keep ls_opt=1 by default: preserving .csstore across boots on 21H461 triggers
+     * SpringBoard NSInvalidArgumentException (-[__NSSetM removeObject:]: object cannot be nil)
+     * crash loop (verified twice on device, CRASH total=30). Pass ls-store=0 to test persistence. */
     uint32_t ls_opt = 1;
     (void)PE_parse_boot_argn("ls-store", &ls_opt, sizeof(ls_opt));
     if (ls_opt == 0) {

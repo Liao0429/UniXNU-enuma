@@ -29,7 +29,7 @@ static const char lite_jobs[] =
     "com.apple.airplayd,com.apple.voicemail.vmd,com.apple.nearbyd,com.apple.mobileassetd,com.apple.lskdd,"
     "com.apple.coresymbolicationd,com.apple.momentsd,com.apple.adprivacyd,com.apple.metrickitd,"
     "com.apple.symptomsd-diag,com.apple.ASPCarryLog,com.apple.WorkflowKit.BackgroundShortcutRunner,"
-    "com.apple.ReportMemoryException,com.apple.destinationd";
+    "com.apple.ReportMemoryException,com.apple.maps.destinationd,com.apple.destinationd";
 static const char lite2_jobs[] = "com.apple.iconservices.iconservicesagent";
 static char policy[4096];
 
@@ -158,7 +158,10 @@ done:
         static const char policy501[] =
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-            "<plist version=\"1.0\"><dict><key>com.apple.destinationd</key><true/></dict></plist>\n";
+            "<plist version=\"1.0\"><dict>"
+            "<key>com.apple.maps.destinationd</key><true/>"
+            "<key>com.apple.destinationd</key><true/>"
+            "</dict></plist>\n";
         int fd501 = -1;
         if (copyout(path501, scratch, sizeof(path501)) == 0) {
             struct open_args op501 = {.path = scratch, .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, .mode = 0644};

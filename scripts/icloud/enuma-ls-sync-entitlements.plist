@@ -21,11 +21,16 @@
 		<string>Install</string>
 		<string>InstallForLaunchServices</string>
 	</array>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>com.apple.private.security.storage.AppDataContainers</key>
+	<true/>
 	<key>com.apple.security.exception.mach-lookup.global-name</key>
 	<array>
 		<string>com.apple.lsd.mapdb</string>
 		<string>com.apple.lsd.modifydb</string>
 		<string>com.apple.mobile.installd</string>
+		<string>com.apple.containermanagerd</string>
 	</array>
 </dict>
 </plist>

@@ -1034,6 +1034,47 @@ static void handle_lasthang_cmd(UsbCdcContext *c, bool with_klog)
     (void)tx_write_str(c, "=== END LAST_HANG ===\r\n");
 }
 
+static void clear_reboot_bootloader_flags(uint8_t *out_pon_before, uint8_t *out_pon_after, bool *out_pon_ok,
+                                          uint32_t *out_imem_before, uint32_t *out_imem_after, bool *out_imem_ok)
+{
+    uint8_t pon_before = 0u, pon_after = 0u;
+    bool pon_ok = false;
+    if (&enuma_panic_spmi_premap &&
+        __atomic_load_n(&enuma_panic_spmi_premap.ready, __ATOMIC_ACQUIRE) == 1u) {
+        EnumaSpmiLock bus_lk;
+        if (spmi_obs_read8(enuma_panic_spmi_premap.obs_page,
+                           enuma_panic_spmi_premap.obs_off,
+                           enuma_panic_spmi_premap.reg_off, &pon_before)) {
+            const uint8_t next = static_cast<uint8_t>(
+                pon_before & static_cast<uint8_t>(~ENUMA_PON_REASON_MASK));
+            (void)spmi_chnl_write8(enuma_panic_spmi_premap.chnl_page,
+                                   enuma_panic_spmi_premap.reg_off, next);
+            (void)spmi_obs_read8(enuma_panic_spmi_premap.obs_page,
+                                 enuma_panic_spmi_premap.obs_off,
+                                 enuma_panic_spmi_premap.reg_off, &pon_after);
+            pon_ok = true;
+        }
+    }
+    uint32_t imem_before = 0u, imem_after = 0u;
+    bool imem_ok = false;
+    UsbMmio imem = {};
+    if (imem.init(ENUMA_IMEM_PHYS, ENUMA_IMEM_SIZE)) {
+        auto *rr = reinterpret_cast<volatile uint32_t *>(imem.base + ENUMA_IMEM_RESTART_REASON_OFF);
+        imem_before = *rr;
+        *rr = 0u;
+        __asm__ volatile("dsb sy" ::: "memory");
+        imem_after = *rr;
+        imem_ok = true;
+        imem.release();
+    }
+    if (out_pon_before) *out_pon_before = pon_before;
+    if (out_pon_after) *out_pon_after = pon_after;
+    if (out_pon_ok) *out_pon_ok = pon_ok;
+    if (out_imem_before) *out_imem_before = imem_before;
+    if (out_imem_after) *out_imem_after = imem_after;
+    if (out_imem_ok) *out_imem_ok = imem_ok;
+}
+
 static void trigger_psci_reboot(bool to_fastboot, uint32_t lh_reason = 0u)
 {
     if (to_fastboot) {
@@ -1056,8 +1097,22 @@ static void trigger_psci_reboot(bool to_fastboot, uint32_t lh_reason = 0u)
             __asm__ volatile("dsb sy" ::: "memory");
             imem.release();
         }
-    } else if (&enuma_wdog_disarm_for_reboot) {
-        enuma_wdog_disarm_for_reboot();
+    } else {
+        // Explicit normal reboot: clear any residual BOOTLOADER reason in PM8150
+        // PON_SOFT_RB_SPARE (set by uefi-enuma RamLogReset()) and QCOM IMEM so
+        // rebooting from COM4 does not unintentionally re-enter fastboot.
+        uint8_t pon_before = 0u, pon_after = 0u;
+        bool pon_ok = false;
+        uint32_t imem_before = 0u, imem_after = 0u;
+        bool imem_ok = false;
+        clear_reboot_bootloader_flags(&pon_before, &pon_after, &pon_ok,
+                                      &imem_before, &imem_after, &imem_ok);
+        printf("enuma usb: normal reboot pon_ok=%u 0x%02x->0x%02x imem_ok=%u 0x%08x->0x%08x\n",
+               pon_ok ? 1u : 0u, pon_before, pon_after,
+               imem_ok ? 1u : 0u, imem_before, imem_after);
+        if (&enuma_wdog_disarm_for_reboot) {
+            enuma_wdog_disarm_for_reboot();
+        }
     }
     enuma_lasthang_capture_lockless(
         lh_reason ? lh_reason
@@ -3023,7 +3078,16 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         tx_enqueue_str(c, "OK reboot-fastboot\r\n");
         c->reboot_action = 2u;
     } else if (strcmp(cmd, "reboot") == 0) {
-        tx_enqueue_str(c, "OK reboot\r\n");
+        uint8_t pon_b = 0u, pon_a = 0u;
+        bool pon_ok = false;
+        uint32_t imem_b = 0u, imem_a = 0u;
+        bool imem_ok = false;
+        clear_reboot_bootloader_flags(&pon_b, &pon_a, &pon_ok, &imem_b, &imem_a, &imem_ok);
+        char rbuf[128];
+        snprintf(rbuf, sizeof(rbuf),
+                 "OK reboot pon_ok=%u pon=0x%02x->0x%02x imem_ok=%u imem=0x%08x->0x%08x\r\n",
+                 pon_ok ? 1u : 0u, pon_b, pon_a, imem_ok ? 1u : 0u, imem_b, imem_a);
+        tx_enqueue_str(c, rbuf);
         c->reboot_action = 1u;
     } else if (strcmp(cmd, "batt") == 0) {
         char line[256];

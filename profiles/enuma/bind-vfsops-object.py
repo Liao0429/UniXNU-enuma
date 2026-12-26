@@ -220,6 +220,18 @@ def stage(text):
         "\tif (VFSATTR_IS_ACTIVE(vfap, f_fssubtype)) {\n",
     )
 
+    # 2b. Advertise ATTR_VOL_UUID in validattr/nativeattr so LaunchServices trusts the derived UUID
+    text = replace_once(
+        text,
+        "\t\tvolattr->validattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES;\n",
+        "\t\tvolattr->validattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES | ATTR_VOL_UUID;\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tvolattr->nativeattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES;\n",
+        "\t\tvolattr->nativeattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES | ATTR_VOL_UUID;\n",
+    )
+
     # 3. Implement bindfs_vget() and wire .vfs_vget = bindfs_vget
     vget_fn = (
         "static int\n"
