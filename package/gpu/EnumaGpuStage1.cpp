@@ -1809,21 +1809,21 @@ void gpu_stage1_thread(void *, wait_result_t) {
                             }
                             return (static_cast<uint64_t>(hi2) << 32) | static_cast<uint64_t>(lo);
                         };
-                        unsigned gpu_boost_ms = 1200u;
+                        unsigned gpu_boost_ms = 900u;
                         PE_parse_boot_argn("enuma-gpu-dcvs-boost-ms", &gpu_boost_ms, sizeof(gpu_boost_ms));
-                        unsigned gpu_idle_drop_ms = 3000u;
+                        unsigned gpu_idle_drop_ms = 1500u;
                         PE_parse_boot_argn("enuma-idle-drop-ms", &gpu_idle_drop_ms, sizeof(gpu_idle_drop_ms));
                         unsigned dcvs_min = 1u;
                         PE_parse_boot_argn("enuma-gpu-dcvs-min", &dcvs_min, sizeof(dcvs_min));
                         if (dcvs_min < 1u) dcvs_min = 1u;
                         if (dcvs_min > 7u) dcvs_min = 7u;
-                        unsigned dcvs_active_min = 6u;
+                        unsigned dcvs_active_min = 5u;
                         PE_parse_boot_argn("enuma-gpu-dcvs-active-min", &dcvs_active_min, sizeof(dcvs_active_min));
                         if (dcvs_active_min < 1u) dcvs_active_min = 1u;
                         if (dcvs_active_min > 7u) dcvs_active_min = 7u;
                         const uint64_t gpu_boost_ns = static_cast<uint64_t>(gpu_boost_ms) * 1000000ULL;
                         const uint64_t gpu_miss_boost_ns = 250ULL * 1000000ULL;
-                        const uint64_t down_dwell_ns = 220ULL * 1000000ULL;
+                        const uint64_t down_dwell_ns = 128ULL * 1000000ULL;
                         uint64_t wake_boost_until_ns = 0ULL;
                         uint64_t last_active_ns = 0ULL;
                         bool was_idle = true;
@@ -1928,9 +1928,9 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                 effective_min = (active_window && dcvs_active_min > dcvs_min)
                                     ? dcvs_active_min : dcvs_min;
 
-                                // Idle -> active immediate wake boost (200ms @ lvl 7) to avoid cold-start ramp.
+                                // Idle -> active immediate wake boost (120ms @ lvl 7) to avoid cold-start ramp.
                                 if (was_idle && (busy_permille >= 50u || inflight > 0u) && gpu_thermal_boost_ok) {
-                                    wake_boost_until_ns = cur_ns + 200ULL * 1000000ULL;
+                                    wake_boost_until_ns = cur_ns + 120ULL * 1000000ULL;
                                 }
                                 was_idle = (busy_permille < 20u && inflight == 0u);
                                 const bool wake_boost_active = gpu_thermal_boost_ok && (cur_ns < wake_boost_until_ns);
@@ -1946,7 +1946,7 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                     target_perf = dcvs_min;
                                     low_ns = 0ULL;
                                 } else if (boot_boost_active || touch_boost_active || miss_boost_active ||
-                                    wake_boost_active || busy_permille >= 450u || inflight > 0u) {
+                                    wake_boost_active || busy_permille >= 450u) {
                                     target_perf = 7u;
                                     low_ns = 0ULL;
                                 } else if (busy_permille >= 220u && cur_perf < 7u) {

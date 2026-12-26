@@ -90,18 +90,63 @@ static void bl_delay_us(void *, unsigned us)
     IODelay(us);
 }
 
+// CIE 1976 L* perceptual lightness curve mapped to 2..420 nits (fixed 16.16):
+// L*<=8: Y/Yn = L*/903.296, L*>8: Y/Yn = ((L*+16)/116)^3 (50% ~79.3 nits, 70% ~172 nits).
+// Verified KTZ8866 cfg1=0x33 linear mode on v140.
+static const int32_t kCieLstarNitsFx16[20] = {
+    0x00020000, 0x00046f7f, 0x0006ff99, 0x000a9a61, 0x000f9f62,
+    0x00164a92, 0x001ed7eb, 0x00298364, 0x003688f6, 0x00462499,
+    0x00589245, 0x006e0df3, 0x0086d39b, 0x00a31f36, 0x00c32cba,
+    0x00e73822, 0x010f7d64, 0x013c387a, 0x016da55b, 0x01a40000,
+};
+
 static uint32_t levelForNits(int32_t fixed)
 {
     if (fixed <= 0)
         return 0u;
-    const uint64_t scale = static_cast<uint64_t>(ENUMA_BL_MAX_NITS) << 16;
-    const uint64_t scaled =
-        (static_cast<uint64_t>(fixed) * ENUMA_BL_MAX_LEVEL + scale / 2ULL) / scale;
-    if (scaled < 1ULL)
-        return 1u;
-    if (scaled > ENUMA_BL_MAX_LEVEL)
+    if (fixed <= kCieLstarNitsFx16[0])
+        return ENUMA_BL_MIN_LEVEL;
+    if (fixed >= kCieLstarNitsFx16[19])
         return ENUMA_BL_MAX_LEVEL;
-    return static_cast<uint32_t>(scaled);
+    for (uint32_t i = 0u; i < 19u; ++i) {
+        const int32_t lo = kCieLstarNitsFx16[i];
+        const int32_t hi = kCieLstarNitsFx16[i + 1u];
+        if (fixed <= hi) {
+            const uint64_t span = static_cast<uint64_t>(hi - lo);
+            const uint64_t frac_q16 = span ? ((static_cast<uint64_t>(fixed - lo) << 16) / span) : 0ULL;
+            const uint64_t pos_q16 = (static_cast<uint64_t>(i) << 16) + frac_q16;
+            uint32_t level = static_cast<uint32_t>(
+                (pos_q16 * ENUMA_BL_MAX_LEVEL + (19ULL << 15)) / (19ULL << 16));
+            if (level < ENUMA_BL_MIN_LEVEL)
+                level = ENUMA_BL_MIN_LEVEL;
+            if (level > ENUMA_BL_MAX_LEVEL)
+                level = ENUMA_BL_MAX_LEVEL;
+            return level;
+        }
+    }
+    return ENUMA_BL_MAX_LEVEL;
+}
+
+static uint32_t milliNitsForLevel(uint32_t value)
+{
+    if (value == 0u)
+        return 0u;
+    if (value >= ENUMA_BL_MAX_LEVEL)
+        return ENUMA_BL_MAX_NITS * 1000u;
+    const uint64_t pos_q16 = (static_cast<uint64_t>(value) * (19ULL << 16)) / ENUMA_BL_MAX_LEVEL;
+    uint32_t idx = static_cast<uint32_t>(pos_q16 >> 16);
+    if (idx >= 19u)
+        idx = 18u;
+    const uint64_t frac_q16 = pos_q16 - (static_cast<uint64_t>(idx) << 16);
+    const int64_t lo = kCieLstarNitsFx16[idx];
+    const int64_t hi = kCieLstarNitsFx16[idx + 1u];
+    const uint64_t fx16 = static_cast<uint64_t>(lo + (((hi - lo) * static_cast<int64_t>(frac_q16)) >> 16));
+    uint32_t milli = static_cast<uint32_t>((fx16 * 1000ULL + 32768ULL) >> 16);
+    if (milli < ENUMA_BL_MIN_NITS * 1000u)
+        milli = ENUMA_BL_MIN_NITS * 1000u;
+    if (milli > ENUMA_BL_MAX_NITS * 1000u)
+        milli = ENUMA_BL_MAX_NITS * 1000u;
+    return milli;
 }
 
 static OSDictionary *makeParamEntry(uint32_t minVal, uint32_t maxVal, uint32_t curVal)
@@ -187,15 +232,6 @@ bool EnumaBacklight::impersonate()
 
 void EnumaBacklight::publishCalibration()
 {
-    // CIE 1976 L* perceptual lightness curve mapped to 2..420 nits (fixed 16.16):
-    // L*<=8: Y/Yn = L*/903.296, L*>8: Y/Yn = ((L*+16)/116)^3 (50% ~79.3 nits, 70% ~172 nits).
-    // Verified KTZ8866 cfg1=0x33 linear mode on v140.
-    static const int32_t kCieLstarNitsFx16[20] = {
-        0x00020000, 0x00046f7f, 0x0006ff99, 0x000a9a61, 0x000f9f62,
-        0x00164a92, 0x001ed7eb, 0x00298364, 0x003688f6, 0x00462499,
-        0x00589245, 0x006e0df3, 0x0086d39b, 0x00a31f36, 0x00c32cba,
-        0x00e73822, 0x010f7d64, 0x013c387a, 0x016da55b, 0x01a40000,
-    };
     if (OSData *marketing = OSData::withBytes(kCieLstarNitsFx16, sizeof(kCieLstarNitsFx16))) {
         setProperty("backlight-marketing-table", marketing);
         marketing->release();
@@ -253,10 +289,7 @@ void EnumaBacklight::publishDisplayParameters(uint32_t value)
     m_publishedLevel = value;
     OSDictionary *params = OSDictionary::withCapacity(2);
     OSDictionary *brt = makeParamEntry(0u, ENUMA_BL_MAX_LEVEL, value);
-    uint32_t curMilli = static_cast<uint32_t>(
-        (static_cast<uint64_t>(value) * ENUMA_BL_MAX_NITS * 1000ULL) / ENUMA_BL_MAX_LEVEL);
-    if (value > 0u && curMilli < ENUMA_BL_MIN_NITS * 1000u)
-        curMilli = ENUMA_BL_MIN_NITS * 1000u;
+    uint32_t curMilli = milliNitsForLevel(value);
     OSDictionary *milli = makeParamEntry(
         ENUMA_BL_MIN_NITS * 1000u, ENUMA_BL_MAX_NITS * 1000u, curMilli);
     if (params && brt && milli) {

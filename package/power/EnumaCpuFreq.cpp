@@ -240,7 +240,7 @@ static void cpufreq_worker(void *, wait_result_t)
     PE_parse_boot_argn("enuma-cpufreq", &mode, sizeof(mode));
     uint32_t boost_ms = 600u;
     PE_parse_boot_argn("enuma-cpufreq-boost-ms", &boost_ms, sizeof(boost_ms));
-    uint32_t idle_drop_ms = 3000u;
+    uint32_t idle_drop_ms = 1500u;
     PE_parse_boot_argn("enuma-idle-drop-ms", &idle_drop_ms, sizeof(idle_drop_ms));
     int32_t boot_boost_ms = -1;
     PE_parse_boot_argn("enuma-cpufreq-boot-ms", &boot_boost_ms, sizeof(boot_boost_ms));
@@ -403,7 +403,7 @@ static void cpufreq_worker(void *, wait_result_t)
         uint32_t gpu_active_wins = 0u;
         for (uint32_t w = 0u; w < 8u; ++w)
             gpu_active_wins += gpu_win[w];
-        if (gpu_active_wins >= 1u)
+        if (gpu_active_wins >= 2u)
             frame_floor_until_ns = now_ns + 350ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
@@ -537,17 +537,13 @@ static void cpufreq_worker(void *, wait_result_t)
             if (cpu_util_pm[c] > max_util_pm) max_util_pm = cpu_util_pm[c];
         }
         if (bright_idle_drop && max_util_pm < 200u) {
-            // Bright-screen idle floor (no touch/frame >3000ms): keep responsive floor instead of min OPP
-            // so the very first touch after long idle never stalls on 300/940/1075 MHz + L3 518 MHz.
-            uint32_t idle_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 50u);
-            uint32_t idle_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   40u);
-            uint32_t idle_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  40u);
-            epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, idle_s);
-            epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   idle_g);
-            epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  idle_p);
+            // Bright-screen idle drop (no touch/continuous-frame >1500ms): drop to min OPP
+            // to save idle power; touch wakes immediately via enuma_cpufreq_kick() + burst_touch.
+            epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, 0u);
+            epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   0u);
+            epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  0u);
             if (doms[EPSS_DOM_L3].base && doms[EPSS_DOM_L3].rows > 0u) {
-                uint32_t idle_l3 = apply_pct_floor(0u, doms[EPSS_DOM_L3].rows, 50u);
-                epss_apply_damped(&doms[EPSS_DOM_L3], EPSS_DOM_L3, idle_l3);
+                epss_apply_damped(&doms[EPSS_DOM_L3], EPSS_DOM_L3, 0u);
             }
         } else {
             epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, want0);

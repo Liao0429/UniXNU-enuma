@@ -84,7 +84,7 @@
     },
     {
       "path": "package/gpu/EnumaGpuStage1.cpp",
-      "sha256": "c8ba3ae26da3b98a676e9260bcfffcfe85d456cda99eb53a16f5f2dd081f1718",
+      "sha256": "46e765274c0df65a59d4d48dbfe0941b04db50e3d9b4a0d39943b14cd9db112b",
       "bytes": 109757
     },
     {
@@ -3632,7 +3632,7 @@
         {
           "path": "profiles/enuma/binding_display.py",
           "kind": "source",
-          "sha256": "3f8ee1d9b3c34a8517dfd4fdb120399ae7e3ba3a9841fd3cd0694a36ade881d6"
+          "sha256": "be75c77a6dd49203455fd688576326a413fac11eb2c876a164585824242db5d1"
         },
         {
           "path": "profiles/enuma/direct-board.py",
@@ -4191,7 +4191,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
+          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4293,7 +4293,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
+          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
         }
       ],
       "outputs": [
@@ -4320,7 +4320,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "94fe3111639ba34662d12f38aedaece7bd73beec271cf24949e312822ec7d1f3"
+          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",
@@ -4748,7 +4748,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "1ab72dbec1ecd85ea79133c0c3221de08eca951654e7994ea9c29ff7cba02acc"
+          "sha256": "dad74cd82c43dd120f93c2cd703789dac2adb23c65e3fc3738e64fac0ea86436"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",
