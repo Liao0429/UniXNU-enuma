@@ -1100,12 +1100,16 @@ void enuma_chg_resolve_status(uint8_t ext,
         full = 1u;
         raw_chg = 0u;
     } else if (chgr_ok && usbin_healthy &&
+               stage == ENUMA_PMIC_CHGR_STAGE_TERMINATE &&
+               soc_pct >= 98u && (volt_mv == 0u || volt_mv >= 4430u)) {
+        /* PM8150B hardware charge termination at full voltage cleanly transitions to 100% / FullyCharged. */
+        full = 1u;
+        raw_chg = 0u;
+    } else if (chgr_ok && usbin_healthy &&
                (stage == ENUMA_PMIC_CHGR_STAGE_TERMINATE ||
                 stage == ENUMA_PMIC_CHGR_STAGE_INHIBIT) &&
                soc_pct >= 98u) {
-        /* Avoid 98-99% UI charging flicker between TERMINATE/INHIBIT auto-kick cycles:
-         * keep full=1 latched via full_in only at >=100% (or charge limit), and
-         * when still below 100% report topping-off (raw_chg=1) until full_in sets. */
+        /* Still below 4430mV (or INHIBIT): report topping-off without flickering until full voltage/100%. */
         if (soc_pct >= 100u) {
             full = 1u;
             raw_chg = 0u;
@@ -1145,9 +1149,9 @@ int enuma_buck_should_kick_terminate(uint8_t ext,
     if (soc_pct >= 100u) {
         return 0;
     }
-    if (soc_pct >= 99u) {
-        /* At 99% SOC near full, skip periodic TERMINATE/INHIBIT re-kick to prevent
-         * charger status oscillation and charging icon flicker. */
+    if (soc_pct >= 99u && max_volt_mv >= 4430u) {
+        /* At 99% SOC and already >= 4430 mV, skip periodic re-kick to prevent oscillation.
+         * Below 4430 mV, allow kicking TERMINATE/INHIBIT so the pack can finish reaching 100%. */
         return 0;
     }
     if (target_fv_mv <= ENUMA_BUCK_TERMINATE_KICK_MARGIN_MV ||

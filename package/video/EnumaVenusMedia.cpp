@@ -151,6 +151,8 @@ struct MediaSession {
     bool reconf_done;
     bool reconf_pending;
     bool need_src_change;
+    bool display_delay_en;
+    int32_t display_delay;
     uint32_t id;
     uint32_t codec;
     uint32_t out_pixfmt;
@@ -744,7 +746,8 @@ static int start_hfi_session_locked(MediaSession *s)
     }
     s->hfi_open = true;
     update_capture_geom(s);
-    const uint32_t work_mode = 2u;
+    const bool decode_order = s->display_delay_en && (s->display_delay == 0);
+    uint32_t work_mode = (!decode_order && s->width * s->height > 1280u * 720u) ? 2u : 1u;
     uint32_t cap_cnt = s->cap_count ? s->cap_count : 8u;
     if (cap_cnt < 8u) cap_cnt = 8u;
     if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), s->id, ENUMA_HFI_PROP_PARAM_WORK_MODE, work_mode, &plen) == 0)
@@ -753,7 +756,9 @@ static int start_hfi_session_locked(MediaSession *s)
         (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
     if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), s->id,
                                         ENUMA_HFI_PROP_PARAM_VDEC_OUTPUT_ORDER,
-                                        ENUMA_HFI_OUTPUT_ORDER_DISPLAY, &plen) == 0) {
+                                        decode_order ? ENUMA_HFI_OUTPUT_ORDER_DECODE
+                                                     : ENUMA_HFI_OUTPUT_ORDER_DISPLAY,
+                                        &plen) == 0) {
         (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
     }
     if (enuma_venus_encode_set_frame_size(pkt, sizeof(pkt), s->id, ENUMA_HFI_BUFFER_INPUT, s->width, s->height, &plen) == 0)
@@ -1018,8 +1023,13 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
     case IocSCtrl: {
         auto *ctrl = static_cast<V4l2Control *>(payload);
         if (!ctrl) { rc = 22; break; }
-        /* Reject DisplayDelay overrides so VtHost stays in display-order reorder mode. */
-        rc = 22;
+        if (ctrl->id == CidDecDisplayDelayEnable) {
+            s->display_delay_en = (ctrl->value != 0);
+        } else if (ctrl->id == CidDecDisplayDelay) {
+            s->display_delay = ctrl->value;
+        } else {
+            rc = 22;
+        }
         break;
     }
     case IocGCtrl: {
@@ -1030,6 +1040,10 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
             if (mc < 6) mc = 6;
             if (mc > 18) mc = 18;
             ctrl->value = mc;
+        } else if (ctrl->id == CidDecDisplayDelay) {
+            ctrl->value = s->display_delay;
+        } else if (ctrl->id == CidDecDisplayDelayEnable) {
+            ctrl->value = s->display_delay_en ? 1 : 0;
         } else {
             rc = 22;
         }
@@ -1082,8 +1096,19 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
                 }
             }
         } else if (cmd->cmd == DecCmdStart && s->hfi_open && s->cap_streaming) {
-            /* VtHost owns capture buffer requeue; only refresh DPBs here. */
             queue_all_dpbs(s);
+            uint8_t pkt[64];
+            size_t plen = 0u;
+            for (unsigned i = 0; i < kMaxCaptures; ++i) {
+                if (s->cap[i].mapped && !s->cap[i].queued) {
+                    if (enuma_venus_encode_ftb_stream(pkt, sizeof(pkt), s->id, 1u,
+                                                      s->cap[i].iova, s->cap[i].length, i, &plen) == 0 &&
+                        enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen)) == 0) {
+                        s->cap[i].queued = true;
+                        enuma_venus_media_diag[11] = enuma_venus_media_diag[11] + 1u;
+                    }
+                }
+            }
         }
         break;
     }

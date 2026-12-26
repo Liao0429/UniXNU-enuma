@@ -1018,28 +1018,79 @@ void EnumaBattery::fastchgThreadLoop()
         const bool live_pc_usb = snap.pc_usb_host || (live_usb_st == 4u || live_usb_st == 5u);
 
         if (!snap.valid || !snap.ext_connected || live_pc_usb ||
-            !snap.fastchg_enabled || !snap.pps_enabled || snap.latched_full || !m_ppsPmReady) {
-            const bool unplug_or_pc = !snap.ext_connected || live_pc_usb ||
-                                      !snap.fastchg_enabled || !snap.pps_enabled;
-            if (unplug_or_pc) {
-                discover_done = false;
-                fault_latched = false;
-            }
+            !snap.fastchg_enabled || !snap.pps_enabled) {
+            discover_done = false;
+            fault_latched = false;
             const bool need_shutdown =
                 snap.pps_active || snap.pps_pumps_switching ||
                 (m_pumpMasterReady && m_pumpMaster.enabled) ||
                 (m_pumpSlaveReady && m_pumpSlave.enabled) ||
-                (unplug_or_pc && m_pdphyEnabled);
+                m_pdphyEnabled;
             if (need_shutdown) {
                 // Never send 5V Fixed RDO or Hard Reset on PC USB; only disable PDPHY cleanly.
-                const bool send_5v = !live_pc_usb && snap.ext_connected && snap.latched_full;
-                shutdownPpsOnThread(send_5v, unplug_or_pc, PPS_FAULT_NONE);
+                shutdownPpsOnThread(false, true, PPS_FAULT_NONE);
             }
             IOSleep(ENUMA_FASTCHG_IDLE_MS);
             continue;
         }
 
-        if (fault_latched) {
+        // Phase A: USB-PD Explicit Contract negotiation on wall adapters runs independently of
+        // m_ppsPmReady (pump=0/0), latched_full, and SOC <= 85%, so Xiaomi/PD chargers enter
+        // USB-PD mode instead of falling back to Apple 2.4A.
+        if (!discover_done && !fault_latched) {
+            if (enablePdphyHw()) {
+                int disc_rc = usbpd_pe_discover_caps(&m_pdPe);
+                discover_done = true;
+                if (disc_rc == USBPD_OK && (m_pdPe.has_src_caps || m_pdPe.pps_cap.valid)) {
+                    const int allow_9v = (!snap.latched_full && snap.soc_pct < 90u &&
+                                          m_pdPe.pps_cap.fixed_9v_obj_pos != 0u) ? 1 : 0;
+                    uint32_t init_rdo = usbpd_pe_select_initial_rdo(&m_pdPe.pps_cap, allow_9v);
+                    if (init_rdo == 0u) {
+                        init_rdo = usbpd_build_fixed_rdo(1u, ENUMA_PPS_SAFE_IBUS_MA, ENUMA_PPS_SAFE_IBUS_MA);
+                    }
+                    if (init_rdo != 0u) {
+                        (void)usbpd_pe_request_rdo(&m_pdPe, init_rdo);
+                    }
+                    printf("enuma battery: USB-PD contract has_caps=%u pps=%u %u-%umV %umA (%umW) 9v_pos=%u allow9v=%d\n",
+                           m_pdPe.has_src_caps, m_pdPe.pps_cap.valid,
+                           m_pdPe.pps_cap.min_mv, m_pdPe.pps_cap.max_mv,
+                           m_pdPe.pps_cap.max_ma, m_pdPe.pps_cap.max_power_mw,
+                           m_pdPe.pps_cap.fixed_9v_obj_pos, allow_9v);
+                } else {
+                    disablePdphyHw();
+                }
+            }
+        }
+
+        // Service non-blocking PD RX (Get_Sink_Cap, VDM Discover Identity, Xiaomi UVDM temp/OTP)
+        // continuously while in PD_PE_READY, even if pumps are unavailable or SOC is 99%.
+        if (m_pdphyEnabled && m_pdPe.state == PD_PE_READY) {
+            int rx_svc_rc = usbpd_pe_service_rx(&m_pdPe);
+            if (rx_svc_rc == USBPD_ERR_HARD_RESET) {
+                printf("enuma battery: PD Hard Reset RX -> re-negotiate\n");
+                discover_done = false;
+                shutdownPpsOnThread(false, false, PPS_FAULT_NONE);
+                IOSleep(ENUMA_FASTCHG_IDLE_MS);
+                continue;
+            }
+            if (m_pdPe.adapter_otp) {
+                printf("enuma battery: PD adapter OTP (temp=%dC) -> immediate fault exit\n",
+                       m_pdPe.adapter_temp_c);
+                fault_latched = true;
+                shutdownPpsOnThread(true, false, PPS_FAULT_ADAPTER_OTP);
+                IOSleep(ENUMA_FASTCHG_IDLE_MS);
+                continue;
+            }
+        }
+
+        // Phase B: 2:1 BQ25970 PPS charge pump stays strictly gated behind m_ppsPmReady,
+        // !latched_full, !fault_latched, valid PPS APDO, and all Tier 3 safety invariants.
+        if (!m_ppsPmReady || snap.latched_full || fault_latched || !m_pdPe.pps_cap.valid) {
+            if (snap.pps_active || snap.pps_pumps_switching ||
+                (m_pumpMasterReady && m_pumpMaster.enabled) ||
+                (m_pumpSlaveReady && m_pumpSlave.enabled)) {
+                shutdownPpsOnThread(true, false, PPS_FAULT_NONE);
+            }
             IOSleep(ENUMA_FASTCHG_IDLE_MS);
             continue;
         }
@@ -1047,7 +1098,7 @@ void EnumaBattery::fastchgThreadLoop()
         struct enuma_pps_gate_input gate = {};
         gate.ext_connected = 1u;
         gate.pc_usb_host = 0u;
-        gate.pps_cap_valid = 1u; // pre-check before touching PDPHY
+        gate.pps_cap_valid = m_pdPe.pps_cap.valid;
         gate.both_packs_ok = snap.both_packs_ok ? 1u : 0u;
         gate.fg_fail_streak = snap.fg_fail_streak;
         gate.soc_pct = snap.soc_pct;
@@ -1061,25 +1112,6 @@ void EnumaBattery::fastchgThreadLoop()
         gate.pps_active = snap.pps_active ? 1u : 0u;
         gate.charge_limit_pct = snap.charge_limit_pct;
 
-        if (!m_pdPe.pps_cap.valid && !discover_done && enuma_pps_check_safety_gate(&gate) == 1) {
-            if (enablePdphyHw()) {
-                int disc_rc = usbpd_pe_discover_caps(&m_pdPe);
-                discover_done = true;
-                if (disc_rc == USBPD_OK && m_pdPe.pps_cap.valid) {
-                    // Establish immediate safe 5V Explicit Contract before any pump ramp.
-                    uint32_t init_rdo = usbpd_pe_select_initial_rdo(&m_pdPe.pps_cap, 0);
-                    (void)usbpd_pe_request_rdo(&m_pdPe, init_rdo);
-                    printf("enuma battery: USB-PD PPS APDO pos=%u %u-%umV %umA (%umW) 9v_pos=%u\n",
-                           m_pdPe.pps_cap.obj_pos, m_pdPe.pps_cap.min_mv,
-                           m_pdPe.pps_cap.max_mv, m_pdPe.pps_cap.max_ma,
-                           m_pdPe.pps_cap.max_power_mw, m_pdPe.pps_cap.fixed_9v_obj_pos);
-                } else {
-                    disablePdphyHw();
-                }
-            }
-        }
-
-        gate.pps_cap_valid = m_pdPe.pps_cap.valid;
         if (enuma_pps_check_safety_gate(&gate) != 1) {
             if (snap.pps_active || snap.pps_pumps_switching ||
                 (m_pumpMasterReady && m_pumpMaster.enabled) ||
@@ -1094,20 +1126,7 @@ void EnumaBattery::fastchgThreadLoop()
             continue;
         }
 
-        // Gate 2: service non-blocking RX (Get_Sink_Cap, VDM Discover Identity, Xiaomi UVDM temp/OTP)
-        // and <= 8s tPPSRequest keepalive while in PPS contract.
-        if (m_pdPe.state == PD_PE_READY) {
-            int rx_svc_rc = usbpd_pe_service_rx(&m_pdPe);
-            if (rx_svc_rc == USBPD_ERR_HARD_RESET || m_pdPe.adapter_otp) {
-                printf("enuma battery: PD RX exit (rc=%d otp=%u temp=%dC) -> immediate fault exit\n",
-                       rx_svc_rc, m_pdPe.adapter_otp, m_pdPe.adapter_temp_c);
-                fault_latched = true;
-                shutdownPpsOnThread(true, false,
-                                    m_pdPe.adapter_otp ? PPS_FAULT_ADAPTER_OTP : PPS_FAULT_PD_KEEPALIVE);
-                IOSleep(ENUMA_FASTCHG_IDLE_MS);
-                continue;
-            }
-        }
+        // Gate 2: <= 8s tPPSRequest keepalive while in PPS contract.
         const uint64_t now_ms = batt_uptime_ms64();
         int ka_rc = usbpd_pe_service_keepalive(&m_pdPe, now_ms);
         if (ka_rc != USBPD_OK) {

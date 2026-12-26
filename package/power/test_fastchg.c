@@ -1036,14 +1036,15 @@ static void test_buck_4500mv_and_terminate_status(void)
     // 6. BQ25970 PPS cutoff invariant strictly unchanged at 4450 mV
     assert(ENUMA_PPS_VBAT_CUTOFF_MV == 4450u);
 
-    // 7. TERMINATE (stage=5) at 100% (or full_in=1) -> FullyCharged=1, raw_charging=0
-    //    At 98-99% with full_in=0, report topping-off (full=0, raw_charging=1) to prevent
-    //    UI charging icon flicker during taper/TERMINATE transitions.
+    // 7. TERMINATE (stage=5) at >= 98% and >= 4430 mV (or full_in=1 / 100%) -> FullyCharged=1, raw_charging=0.
+    //    Below 4430 mV at 98-99% with full_in=0, report topping-off (full=0, raw_charging=1).
     uint8_t full = 0u, raw_chg = 0u;
+    enuma_chg_resolve_status(1u, 0u, 1u, 0x05u, 1u, 0u, 4420u, 15, 98u, &full, &raw_chg);
+    assert(full == 0u && raw_chg == 1u);
     enuma_chg_resolve_status(1u, 0u, 1u, 0x05u, 1u, 0u, 4495u, 15, 98u, &full, &raw_chg);
-    assert(full == 0u && raw_chg == 1u);
+    assert(full == 1u && raw_chg == 0u);
     enuma_chg_resolve_status(1u, 0u, 1u, 0x15u, 1u, 0u, 4500u, 0, 99u, &full, &raw_chg);
-    assert(full == 0u && raw_chg == 1u);
+    assert(full == 1u && raw_chg == 0u);
     enuma_chg_resolve_status(1u, 1u, 1u, 0x15u, 1u, 0u, 4500u, 0, 99u, &full, &raw_chg);
     assert(full == 1u && raw_chg == 0u);
     enuma_chg_resolve_status(1u, 0u, 1u, 0x15u, 1u, 0u, 4500u, 0, 100u, &full, &raw_chg);
@@ -1083,9 +1084,11 @@ static void test_terminate_auto_kick_recharge(void)
                                             100u, 4400u, 4500u, 100000u, 0u) == 0);
     assert(enuma_buck_should_kick_terminate(1u, 1u, 1u, 1u, 0x45u, 1u,
                                             98u, 4400u, 4500u, 100000u, 0u) == 0);
-    // At 99% SOC near full, suppress TERMINATE auto-kick to avoid status flapping
+    // At 99% SOC below 4430mV allow kick to finish charging to 100%; at >= 4430mV suppress to avoid flapping
     assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, 0x45u, 1u,
-                                            99u, 4400u, 4500u, 100000u, 0u) == 0);
+                                            99u, 4400u, 4500u, 100000u, 0u) == 1);
+    assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, 0x45u, 1u,
+                                            99u, 4430u, 4500u, 100000u, 0u) == 0);
 
     // Non-TERMINATE stage (TAPER=4), unplugged, unhealthy USBIN, or target_chg_en=0 -> never kick
     assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, 0x44u, 1u,
@@ -1104,13 +1107,13 @@ static void test_99pct_terminate_stability_and_unplug(void)
 {
     uint8_t full = 0u, raw_chg = 0u;
     uint8_t latched_full = 0u;
-    /* 99% SOC, PM8150B in TERMINATE (0x45), healthy USBIN, 10 consecutive ticks: zero flapping */
+    /* 99% SOC, PM8150B in TERMINATE (0x45) >= 4430mV, healthy USBIN, 10 consecutive ticks: cleanly full=1, zero flapping */
     for (int t = 0; t < 10; ++t) {
         int fl = enuma_chg_update_full_latch(99u, 100u, &latched_full);
         assert(fl == 0 && latched_full == 0u);
         enuma_chg_resolve_status(1u, (uint8_t)fl, 1u, 0x45u, 1u, 0u,
                                  4450u, -69, 99u, &full, &raw_chg);
-        assert(full == 0u && raw_chg == 1u);
+        assert(full == 1u && raw_chg == 0u);
         assert(enuma_buck_should_kick_terminate(1u, 1u, latched_full, 1u, 0x45u, 1u,
                                                 99u, 4450u, 4500u,
                                                 (uint64_t)(t + 1) * 10000u, 0u) == 0);
@@ -1165,8 +1168,12 @@ static void test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct(void)
 {
     assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u,
                                             98u, 4400u, 4500u, 100000u, 0u) == 1);
+    /* Below 4430mV at 99%, kick is allowed so the pack can finish reaching 100%. */
     assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u,
-                                            99u, 4400u, 4500u, 100000u, 0u) == 0);
+                                            99u, 4400u, 4500u, 100000u, 0u) == 1);
+    /* At or above 4430mV at 99%, kick is suppressed to prevent oscillation. */
+    assert(enuma_buck_should_kick_terminate(1u, 1u, 0u, 1u, ENUMA_PMIC_CHGR_STAGE_INHIBIT, 1u,
+                                            99u, 4430u, 4500u, 100000u, 0u) == 0);
     printf("PASS: test_inhibit_auto_kick_below_99pct_and_suppressed_at_99pct\n");
 }
 
