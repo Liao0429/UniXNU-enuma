@@ -91,6 +91,14 @@ typedef struct {
     uint64_t uche_write_range_max;  /* default 0x0001ffffffffffc0 */
     uint64_t uche_trap_base;        /* default 0x0001fffffffff000 */
     uint64_t uche_write_thru_base;  /* default 0x0001fffffffff000 */
+
+    /*
+     * Optional SM8250 LLCC SCID for GPU requests (e.g. 12 = LLCC_GPU).
+     * Default 0 keeps GBIF_SCACHE_CNTL1 untouched.
+     * When non-zero, RMW GBIF_SCACHE_CNTL1[24:0] only (do not touch [29:25]
+     * on MMU-500 or GBIF_SCACHE_CNTL0).
+     */
+    uint32_t gpu_llc_scid;          /* default 0 */
 } EnumaA650HwInitOpts;
 
 /* stage-complete bits in EnumaA650HwInitResult.stages_done */
@@ -104,7 +112,8 @@ enum {
     ENUMA_A650_STAGE_UBWC        = 1u << 6,
     ENUMA_A650_STAGE_FAULT_TPL1  = 1u << 7, /* hang int, UCHE_CLIENT_PF, bicubic */
     ENUMA_A650_STAGE_CP_PROTECT  = 1u << 8,
-    ENUMA_A650_STAGE_APRIV       = 1u << 9
+    ENUMA_A650_STAGE_APRIV       = 1u << 9,
+    ENUMA_A650_STAGE_LLCC        = 1u << 10
 };
 
 #define ENUMA_A650_NO_FAIL_OFF 0xFFFFFFFFu

@@ -34,6 +34,7 @@ extern "C" {
 extern "C" volatile uint32_t enuma_gpu_diag[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_diag2[6] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_diag3[6] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_llcc_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_gpu_smmu_fault[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cpufreq_mhz[4] __attribute__((weak_import));
 extern "C" volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
@@ -2787,6 +2788,14 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             const uint64_t far64 = (static_cast<uint64_t>(enuma_gpu_smmu_fault[1]) << 32) | enuma_gpu_smmu_fault[0];
             snprintf(line, sizeof(line), "GPU_SMMU far=0x%llx syn0=0x%x syn1=0x%x\r\n",
                      static_cast<unsigned long long>(far64), enuma_gpu_smmu_fault[2], enuma_gpu_smmu_fault[3]);
+            tx_enqueue_str(c, line);
+        }
+        if (&enuma_llcc_diag) {
+            snprintf(line, sizeof(line),
+                     "GPU_LLCC mode=%u hw=0x%x st0=0x%x cpuss=0x%x gpu=0x%x htw=0x%x gbif=0x%x wrsc=0x%x\r\n",
+                     enuma_llcc_diag[0], enuma_llcc_diag[1], enuma_llcc_diag[2],
+                     enuma_llcc_diag[3], enuma_llcc_diag[4], enuma_llcc_diag[5],
+                     enuma_llcc_diag[6], enuma_llcc_diag[7]);
             tx_enqueue_str(c, line);
         }
         if (&native_adreno_table_switches) {

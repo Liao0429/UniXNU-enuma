@@ -17,8 +17,7 @@ On macOS VM:
 ```bash
 bash build_nativemetal_ios_a650.sh
 ```
-On host (preserving all non-GPU entries in `gpuaddon-nativemetal.bin` and verifying 100% Mach-O trustcache coverage):
+On host (declaring all subsystem entries via manifest, assembling `gpuaddon-nativemetal.bin` + `owner-trust-nativemetal.bundle` from scratch, and verifying 100% Mach-O trustcache coverage):
 ```bash
-python3 scripts/repack_nativemetal_addon.py --mode native --in-place \
-  --bundle out/nm-a650-staging/NativeAdrenoMetal.bundle
+python3 -B scripts/assemble_rootfs_overlay.py --stage-nm-bundle out/nm-a650-staging/NativeAdrenoMetal.bundle
 ```

@@ -206,6 +206,7 @@ void enuma_a650_hw_init_default_opts(EnumaA650HwInitOpts *o)
     o->uche_write_range_max = 0x0001ffffffffffc0ull;
     o->uche_trap_base = 0x0001fffffffff000ull;
     o->uche_write_thru_base = 0x0001fffffffff000ull;
+    o->gpu_llc_scid = 0u;
 }
 
 static int hwcg_enable(Ctx *c)
@@ -383,6 +384,18 @@ int enuma_a650_hw_init_regs(const EnumaA650RegIo *io,
     if (opts->program_cp_protect) {
         cp_protect(&c);
         done(&c, ENUMA_A650_STAGE_CP_PROTECT);
+    }
+
+    /* Optional SM8250 LLCC SCID for GPU (MMU-500: RMW bits [24:0] only, never touch [29:25] or CNTL0) */
+    if (opts->gpu_llc_scid != 0u) {
+        uint32_t scid = opts->gpu_llc_scid & 0x1fu;
+        uint32_t mask25 = 0x01ffffffu;
+        uint32_t packed = scid | (scid << 5) | (scid << 10) | (scid << 15) | (scid << 20);
+        uint32_t cntl1 = 0u;
+        if (rd(&c, /* REG_A6XX_GBIF_SCACHE_CNTL1 */ 0x3c02u, &cntl1) == 0) {
+            wr(&c, /* REG_A6XX_GBIF_SCACHE_CNTL1 */ 0x3c02u, (cntl1 & ~mask25) | packed);
+            done(&c, ENUMA_A650_STAGE_LLCC);
+        }
     }
 
     /* Enable expanded apriv for targets that support it */

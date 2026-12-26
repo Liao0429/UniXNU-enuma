@@ -42,6 +42,7 @@ extern "C" {
 extern "C" volatile uint32_t enuma_gpu_diag[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_diag2[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_diag3[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+extern "C" volatile uint32_t enuma_llcc_diag[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
 extern "C" volatile uint32_t enuma_gpu_smmu_fault[4] = {0u, 0u, 0u, 0u};
 extern "C" volatile uint8_t *enuma_gpu_mmio_base = nullptr;
 extern "C" size_t enuma_gpu_mmio_bytes = 0u;
@@ -432,6 +433,101 @@ static void enuma_rpmh_vote_ddr(uint32_t mc0, uint32_t sh0, uint32_t acv) {
     rsc.release();
     printf("enuma gpu: ddr vote tcs=%u polls=%u st=%x/%x/%x\n",
            id, polls, status[0], status[1], status[2]);
+}
+
+static bool enuma_llcc_activate_slice(const MmioWindow &base, const MmioWindow &bcast,
+                                      uint32_t scid, uint32_t attr0, uint32_t attr1,
+                                      bool set_wrsc, uint32_t *out_st) {
+    const size_t a0_off = 0x21000u + static_cast<size_t>(scid) * 8u;
+    const size_t a1_off = 0x21004u + static_cast<size_t>(scid) * 8u;
+    const size_t act_off = static_cast<size_t>(scid) * 0x1000u;
+    const size_t st_off = act_off + 4u;
+
+    uint32_t cur_a0 = 0u, cur_a1 = 0u;
+    (void)base.read32(a0_off, &cur_a0);
+    (void)base.read32(a1_off, &cur_a1);
+    if (cur_a0 == 0u || cur_a0 != attr0) {
+        (void)bcast.write32(a0_off, attr0);
+    }
+    if (cur_a1 == 0u || cur_a1 != attr1) {
+        (void)bcast.write32(a1_off, attr1);
+    }
+
+    uint32_t st = 0u;
+    (void)base.read32(st_off, &st);
+    if ((st & 0x3u) != 0x1u) {
+        (void)bcast.write32(act_off, 0x3u);
+        (void)bcast.write32(act_off, 0x2u);
+        for (unsigned i = 0u; i < 1000u; ++i) {
+            if (base.read32(st_off, &st) == 0 && (st & 0x2u) == 0u && (st & 0x1u) == 1u) {
+                break;
+            }
+            spin_us(5u);
+        }
+    }
+
+    if (set_wrsc) {
+        uint32_t wrsc = 0u;
+        if (base.read32(0x21f20u, &wrsc) == 0) {
+            const uint32_t want = wrsc | (1u << scid);
+            if (want != wrsc) {
+                (void)bcast.write32(0x21f20u, want);
+            }
+        }
+    }
+
+    (void)base.read32(st_off, &st);
+    if (out_st) *out_st = st;
+    return (st & 0x1u) != 0u;
+}
+
+static bool enuma_llcc_init(uint32_t mode) {
+    enuma_llcc_diag[0] = mode;
+    if (mode == 0u) {
+        return false;
+    }
+    MmioWindow base, bcast;
+    // Map only 0x50000 bytes; never touch EDAC/DRP registers >= 0x80000.
+    if (!base.init(0x09200000ULL, 0x50000u)) {
+        printf("enuma llcc: map base 0x09200000 failed\n");
+        return false;
+    }
+    if (!bcast.init(0x09600000ULL, 0x50000u)) {
+        printf("enuma llcc: map bcast 0x09600000 failed\n");
+        base.release();
+        return false;
+    }
+    uint32_t hw_info = 0u, st0 = 0u;
+    (void)base.read32(0x30000u, &hw_info);
+    (void)base.read32(0x3000cu, &st0);
+    enuma_llcc_diag[1] = hw_info;
+    enuma_llcc_diag[2] = st0;
+    if ((hw_info >> 24) != 2u) {
+        printf("enuma llcc: unexpected hw_info=0x%x (want major=2)\n", hw_info);
+        bcast.release();
+        base.release();
+        return false;
+    }
+
+    uint32_t st_cpuss = 0u, st_htw = 0u, st_gpu = 0u, wrsc = 0u;
+    bool gpu_ok = false;
+    if (mode >= 1u) {
+        (void)enuma_llcc_activate_slice(base, bcast, 1u, 0x0fff0000u, 0x03000018u, false, &st_cpuss);
+    }
+    if (mode >= 2u) {
+        (void)enuma_llcc_activate_slice(base, bcast, 11u, 0x0fff0000u, 0x01000018u, false, &st_htw);
+        gpu_ok = enuma_llcc_activate_slice(base, bcast, 12u, 0x0fff0000u, 0x01000010u, true, &st_gpu);
+    }
+    (void)base.read32(0x21f20u, &wrsc);
+    enuma_llcc_diag[3] = st_cpuss;
+    enuma_llcc_diag[4] = st_gpu;
+    enuma_llcc_diag[5] = st_htw;
+    enuma_llcc_diag[7] = wrsc;
+    bcast.release();
+    base.release();
+    printf("enuma llcc: mode=%u hw=0x%x st0=0x%x cpuss=0x%x htw=0x%x gpu=0x%x wrsc=0x%x\n",
+           mode, hw_info, st0, st_cpuss, st_htw, st_gpu, wrsc);
+    return gpu_ok;
 }
 
 void gpu_stage1_thread(void *, wait_result_t) {
@@ -1071,6 +1167,9 @@ void gpu_stage1_thread(void *, wait_result_t) {
         } else {
             // Peer alignment (gts7xlwifi/pdx203): vote DDR BCMs only after A650GmuPowerGx succeeds.
             enuma_rpmh_vote_ddr(db_res.mc0, db_res.sh0, db_res.acv);
+            uint32_t llcc_mode = 2u;
+            PE_parse_boot_argn("enuma-llcc", &llcc_mode, sizeof(llcc_mode));
+            (void)enuma_llcc_init(llcc_mode);
             uint32_t ok_pll0 = 0u, ok_gdscr = 0u, ok_1054 = 0u, ok_101c = 0u;
             ctx.win[A650GpuWinGpucc].read32(0x0000u, &ok_pll0);
             ctx.win[A650GpuWinGpucc].read32(0x100cu, &ok_gdscr);
@@ -1332,13 +1431,18 @@ void gpu_stage1_thread(void *, wait_result_t) {
                     EnumaA650HwInitOpts hw_opts = {};
                     enuma_a650_hw_init_default_opts(&hw_opts);
                     hw_opts.apriv = 1u;
+                    if (enuma_llcc_diag[0] >= 2u && (enuma_llcc_diag[4] & 1u) != 0u) {
+                        hw_opts.gpu_llc_scid = 12u;
+                    }
                     EnumaA650HwInitResult hw_res = {};
                     const int hw_rc = enuma_a650_hw_init_regs(&hw_io, &hw_opts, &hw_res);
                     printf("enuma gpu: a650 hw_init rc=%d writes=%u fail_off=0x%x\n",
                            hw_rc, hw_res.writes, hw_res.fail_off);
-                    uint32_t post_hw_rbbm = 0u, post_hw_gbif = 0u;
+                    uint32_t post_hw_rbbm = 0u, post_hw_gbif = 0u, post_gbif_cntl1 = 0u;
                     (void)g_gpu_win.read32(0x0210u * 4u, &post_hw_rbbm);
                     (void)g_gpu_win.read32(0x3c03u * 4u, &post_hw_gbif);
+                    (void)g_gpu_win.read32(0x3c02u * 4u, &post_gbif_cntl1);
+                    enuma_llcc_diag[6] = post_gbif_cntl1;
                     enuma_gpu_diag[1] = static_cast<uint32_t>(hw_rc);
                     enuma_gpu_diag[2] = hw_res.writes;
                     enuma_gpu_diag[3] = hw_res.stages_done;

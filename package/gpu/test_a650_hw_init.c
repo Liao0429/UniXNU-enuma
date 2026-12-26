@@ -276,12 +276,47 @@ static void test_failure_paths(void)
     assert(f.nwrites == 140u);
 }
 
+static uint32_t g_fake_cntl1_val = 0u;
+static int fake_read32_cntl1(void *cookie, uint32_t off, uint32_t *v)
+{
+    if (off == 0x3c02u) {
+        *v = g_fake_cntl1_val;
+        ((FakeIo *)cookie)->nreads++;
+        return 0;
+    }
+    return fake_read32(cookie, off, v);
+}
+
+static void test_llcc_scid(void)
+{
+    FakeIo f;
+    EnumaA650RegIo io;
+    EnumaA650HwInitOpts opts;
+    EnumaA650HwInitResult res;
+
+    init_fake(&f, &io);
+    io.read32 = fake_read32_cntl1;
+    g_fake_cntl1_val = 0xa5000000u; /* upper bits [31:25] must be preserved */
+    enuma_a650_hw_init_default_opts(&opts);
+    opts.enable_hwcg = 0;
+    opts.program_cp_protect = 0;
+    opts.gpu_llc_scid = 12u;
+    assert(enuma_a650_hw_init_regs(&io, &opts, &res) == 0);
+    assert((res.stages_done & ENUMA_A650_STAGE_LLCC) != 0);
+    assert(find_write_val(&f, 0x3c02u) == 0xa4c6318cu); /* 0xa4000000 | 0x00c6318c */
+    /* Never write GBIF_SCACHE_CNTL0 (0x3c01u) */
+    for (size_t i = 0; i < f.nwrites; ++i) {
+        assert(f.writes[i].off != 0x3c01u);
+    }
+}
+
 int main(void)
 {
     test_tables();
     test_default_sequence();
     test_hwcg_skip_and_opts();
     test_failure_paths();
+    test_llcc_scid();
     printf("test_a650_hw_init: ALL PASSED\n");
     return 0;
 }
