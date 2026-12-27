@@ -45,3 +45,28 @@
 - `assemble_rootfs_overlay.py`：`gpuaddon-nativemetal.bin` `32,264,688 B`（56 entries），`owner-trust-nativemetal.bundle` `62,608 B`（3 modules, `macho=33/33 sig=1/1 extra=17/17 OK`）。
 - `bk check inputs --deny-history`：**PASS**；`test_enuma_adt_gate.py`：**OK**；`test_enuma_stage2_gates.py`：**3/3 PASS**。
 - `ISSUES.md`：已删除 `#26` 与 `#14`，其余未闭环项（含 `#27`–`#30`）原封保留。
+
+## 四、后续根治：B 站 HD 播 2 秒卡死 / 闪两下绿帧 / `dinv` 退回与整屏卡住（✅ 60 秒实机闭环）
+
+### 根因定位（`Gemini Neon (High)` 跨仓深度审计）
+1. **HFI 共享队列 Cache 一致性竞态（主因）**：`EnumaVenus.cpp` 此前将 1 MiB HFI 共享队列 `g_hfi_va` 映射为 Normal WB Cacheable，且 `venus_dcache_clean_inv()` 从低地址升序刷新——先刷出 `cq->write_idx`（`+0x4C`），后刷 CMD 数据区（`+0x1000..`）；同时 `cq->read_idx`/`write_idx`/`mq->rx_req`（`0x48`/`0x4C`/`0x70`）与 `mq->read_idx`/`write_idx`（`0x80`/`0x84`）同处 64B 缓存行伪共享。写游标接近 64 KiB 尾部时 Venus 读到未刷出数据直接吞掉 `ETB`（实测 `etb_tx=551, ebd=547, fbd1=547` 正好泄漏 `OutputBuffers=4` 死锁），缺失参考帧在零初始化 DPB 上渲染出全零 NV12 绿帧。
+2. **`iris_media_close` 零等待释放活跃 DMA + `IocStreamoff` 提前解映射 SMMU**：`s->closing = true` 提前让 `wait_sync_locked()` 0ms 返回，`IocStreamoff(TypeCaptureMplane)` 未等 `STOP_DONE` 即解映射 `s->cap[i]`，在 `dinv` 退出后污染固件状态机并拖死合成链路。
+3. **DPB 零余量**：`finish_capture_reconf_locked()` 此前按最小要求分配（实测 `8`），缺乏 `+2` 余量。
+
+### 修复范围（仅 `UniXNU-enuma`）
+- `package/video/EnumaVenusCore.c`：`enuma_hfi_init_queue_table()` 改用 32 位 `volatile uint32_t` 清零（避免 arm64 `dc zva` 在 WC/NC 内存触发异常）；`enuma_hfi_queue_write()`/`read()` 全程 `volatile` 访问并在更新 `write_idx`/`read_idx` 前后加 `dsb sy`。
+- `package/video/EnumaVenus.cpp`：先对 WB 别名一次性清零并 `dc civac`，再通过 `venus_map_dram_wc()` 建立 WC/NC 映射（`g_hfi_nc_desc`/`g_hfi_nc_map`）；删除所有热路径 `venus_dcache_clean_inv(g_hfi_va, ...)`，改为 `dsb sy` + `H2ASOFTINT`。
+- `package/video/EnumaVenusMedia.cpp`：`wait_sync_locked()` 增加 `allow_closing`（`iris_media_close()` 三处传 `true` 等待 `STOP_DONE`/`REL_RES_DONE`/`END_DONE`）；`IocStreamoff(TypeCaptureMplane)` 延迟解映射至 `iris_media_close()`；`dpb_slots` 增加 `+2` 余量（最小 `10`）。
+- `package/video/VtHost.cpp`：保留 Round A/B 的 `!bytesused` 防护、`captureStartedAt` 修正后的 `sync unblock` 兜底与 `dfin`/`draining`/`stopping` 跳过 `direct` requeue 防护。
+- `package/video/EnumaVenusMedia.cpp`：保留 Round A 对 `HFI_BUFFERFLAG_DATACORRUPT | HFI_BUFFERFLAG_DROP_FRAME` 的过滤。
+
+### 60 秒连续实机验收（`1080p` `vt-direct=1` 零拷贝，免费长视频《我不会难过》）
+| 采样点 | `VTPV in/out` | `VMEDIA etb_tx / ebd / fbd0 / fbd1(nz)` | `sync unblock` / `dinv` | `smmu` / `err` / `GPU_REC` |
+| --- | --- | --- | --- | --- |
+| `T=5s` | `136 / 135` (`dir=1, cp=120`) | `186 / 186 / 10 / 196(186)` | `0 / 0` | `0 / 0(0:0) / 0` |
+| `T=25s` | `870 / 869` (`dir=1, cp=120`) | `904 / 904 / 10 / 914(904)` | `0 / 0` | `0 / 0(0:0) / 0` |
+| `T=60s` | **`1917 / 1916`** (`dir=1, cp=120`) | **`1957 / 1957 / 10 / 1967(1957)`** | **`0 / 0`** | **`0 / 0(0:0) / 0`** |
+
+- `webcam` 连续三帧（`t=5s` / `t=25s` / `t=60s`）画面清晰、色彩鲜艳、歌词连续推进，**零卡死、零绿帧、零黑屏、零自动熄屏（`lvl=1207` 保持）**。
+- `GPU_LF 10946/10946`、`fsr=0x400`、`DPU_DIRECT flips=6582 mfail=0 slow=0`、`sfail=0x0/0x0`。
+- 主机单测：`test_venus`（ASan+UBSan+`-Wall -Wextra -Werror`）**ALL VENUS CORE UNIT TESTS PASSED**；镜像 `182,546,432 B`（`174.09 MiB <= 176 MiB`）。

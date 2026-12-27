@@ -55,6 +55,8 @@ static IOMemoryDescriptor *g_pil_desc = nullptr;
 static IOMemoryMap *g_pil_map = nullptr;
 static void *g_pil_va = nullptr;
 static IOBufferMemoryDescriptor *g_hfi_buf = nullptr;
+static IOMemoryDescriptor *g_hfi_nc_desc = nullptr;
+static IOMemoryMap *g_hfi_nc_map = nullptr;
 static uint8_t *g_hfi_va = nullptr;
 static uint64_t g_hfi_pa = 0ULL;
 static IOLock *g_venus_lock = nullptr;
@@ -935,6 +937,17 @@ static void venus_bringup_worker(void *, wait_result_t)
               static_cast<unsigned long long>(hfi_seg_len));
         return;
     }
+    /* Zero & flush the WB alias once so zero dirty cache lines exist before mapping WC/NC. */
+    memset(hfi_va, 0, ENUMA_HFI_TOTAL_MEM_BYTES);
+    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+    void *hfi_nc_va = nullptr;
+    if (!venus_map_dram_wc(hfi_pa, ENUMA_HFI_TOTAL_MEM_BYTES,
+                           &g_hfi_nc_desc, &g_hfi_nc_map, &hfi_nc_va)) {
+        enuma_venus_diag[0] = 0xFFFFFFFFu;
+        enuma_venus_diag[1] = static_cast<uint32_t>(-41);
+        return;
+    }
+    hfi_va = static_cast<uint8_t *>(hfi_nc_va);
     if (enuma_hfi_init_queue_table(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES,
                                    static_cast<uint32_t>(hfi_pa)) != 0) {
         enuma_venus_diag[0] = 0xFFFFFFFFu;
@@ -947,7 +960,7 @@ static void venus_bringup_worker(void *, wait_result_t)
     uint64_t sfr_pa = hfi_pa + ENUMA_HFI_SFR_OFFSET;
     g_hfi_va = hfi_va;
     g_hfi_pa = hfi_pa;
-    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+    __asm__ volatile("dsb sy" : : : "memory");
 
     /* 6. Apply sm8250_reg_preset & program HFI V6/Iris2 registers matching Linux venus_run() */
     mmio_wr32(g_vidc_va, 0x000B0088u, 0u);
@@ -986,8 +999,9 @@ static void venus_bringup_worker(void *, wait_result_t)
     size_t pkt_len = 0u;
     if (enuma_venus_encode_sys_init(pkt, sizeof(pkt), 1u /* HFI_VIDEO_ARCH_OX */, &pkt_len) == 0 &&
         enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
-        venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+        __asm__ volatile("dsb sy" : : : "memory");
         mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+        __asm__ volatile("dsb sy" : : : "memory");
     }
 
     /* 8. Poll MSG queue for SYS_INIT_DONE (cap=4096B for Iris2 capabilities) */
@@ -1000,7 +1014,7 @@ static void venus_bringup_worker(void *, wait_result_t)
     uint32_t last_type = 0u, last_sz = 0u, last_err_w = 0u;
     for (uint32_t i = 0u; i < 150u; ++i) {
         IOSleep(10u);
-        venus_dcache_clean_inv(hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+        __asm__ volatile("dsb sy" : : : "memory");
         size_t rx_len = 0u;
         int rrc = 0;
         while ((rrc = enuma_hfi_queue_read(hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, rx, sizeof(rx), &rx_len)) == 0) {
@@ -1021,16 +1035,18 @@ static void venus_bringup_worker(void *, wait_result_t)
                     enuma_venus_encode_sys_power_control(pkt, sizeof(pkt), 0u, &pkt_len) == 0 &&
                     enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
                     sent_pwr_ctrl = true;
-                    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+                    __asm__ volatile("dsb sy" : : : "memory");
                     mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+                    __asm__ volatile("dsb sy" : : : "memory");
                 }
                 if (!sent_get_prop &&
                     enuma_venus_encode_sys_get_property(pkt, sizeof(pkt),
                                                         ENUMA_HFI_PROP_SYS_IMAGE_VERSION, &pkt_len) == 0 &&
                     enuma_hfi_queue_write(hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, pkt_len) == 0) {
                     sent_get_prop = true;
-                    venus_dcache_clean_inv(hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+                    __asm__ volatile("dsb sy" : : : "memory");
                     mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
+                    __asm__ volatile("dsb sy" : : : "memory");
                 }
             } else {
                 char ver[64];
@@ -1098,12 +1114,12 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
     IOLockLock(g_venus_lock);
 
     auto send_cmd = [](const uint8_t *pkt, size_t len) -> int {
-        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
         int rc = enuma_hfi_queue_write(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, len);
         if (rc == 0) {
-            struct enuma_hfi_queue_header *mq = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+            volatile struct enuma_hfi_queue_header *mq =
+                (volatile struct enuma_hfi_queue_header *)enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
             if (mq) mq->rx_req = 1u;
-            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+            __asm__ volatile("dsb sy" : : : "memory");
             mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
             __asm__ volatile("dsb sy" : : : "memory");
         }
@@ -1127,10 +1143,9 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
     auto wait_msg = [&last_seen_type, &trace_msg](uint32_t want_type, uint32_t timeout_ms, uint32_t *out_err, uint32_t *out_filled) -> int {
         static uint8_t rx_buf[4096];
         for (uint32_t elapsed = 0u; elapsed < timeout_ms; elapsed += 5u) {
-            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+            __asm__ volatile("dsb sy" : : : "memory");
             size_t rx_len = 0u;
             while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, rx_buf, sizeof(rx_buf), &rx_len) == 0) {
-                venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
                 if (rx_len < 12u) continue;
                 uint32_t msg_type = venus_le32(rx_buf + 4u);
                 uint32_t ew = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
@@ -1277,11 +1292,10 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                 static uint8_t prop_rx[4096];
                 bool got_bufreq = false;
                 for (uint32_t elapsed = 0u; elapsed < 500u && !got_bufreq; elapsed += 5u) {
-                    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                    __asm__ volatile("dsb sy" : : : "memory");
                     size_t rx_len = 0u;
                     while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
                                                 prop_rx, sizeof(prop_rx), &rx_len) == 0) {
-                        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
                         if (rx_len < 12u) continue;
                         uint32_t mt = venus_le32(prop_rx + 4u);
                         uint32_t ew = (rx_len >= 16u) ? venus_le32(prop_rx + 12u) : 0u;
@@ -1396,11 +1410,10 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                     bool reconf_done = false;
                     static uint8_t rx_buf[4096];
                     for (uint32_t elapsed = 0u; elapsed < 2500u; elapsed += 5u) {
-                        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                        __asm__ volatile("dsb sy" : : : "memory");
                         size_t rx_len = 0u;
                         while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
                                                     rx_buf, sizeof(rx_buf), &rx_len) == 0) {
-                            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
                             if (rx_len < 12u) continue;
                             uint32_t mt = venus_le32(rx_buf + 4u);
                             uint32_t ew = (rx_len >= 16u) ? venus_le32(rx_buf + 12u) : 0u;
@@ -1475,11 +1488,10 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
                                         static uint8_t re_rx[4096];
                                         bool got_re = false;
                                         for (uint32_t re = 0u; re < 500u && !got_re; re += 5u) {
-                                            venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+                                            __asm__ volatile("dsb sy" : : : "memory");
                                             size_t rlen = 0u;
                                             while (enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX,
                                                                         re_rx, sizeof(re_rx), &rlen) == 0) {
-                                                venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
                                                 if (rlen < 12u) continue;
                                                 uint32_t rmt = venus_le32(re_rx + 4u);
                                                 uint32_t rew = (rlen >= 16u) ? venus_le32(re_rx + 12u) : 0u;
@@ -1605,7 +1617,7 @@ extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
         }
     }
 
-    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+    __asm__ volatile("dsb sy" : : : "memory");
     struct enuma_hfi_queue_header *cqh = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX);
     struct enuma_hfi_queue_header *mqh = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
     uint32_t ctrl_now = mmio_rd32(g_vidc_va, ENUMA_VIDC_CPU_CS_SCIACMDARG0);
@@ -1670,12 +1682,12 @@ extern "C" int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len)
     if (!enuma_venus_is_ready() || !pkt || len == 0u) return -19;
     if (!g_venus_lock) g_venus_lock = IOLockAlloc();
     IOLockLock(g_venus_lock);
-    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
     int rc = enuma_hfi_queue_write(g_hfi_va, ENUMA_HFI_IFACEQ_CMD_IDX, pkt, static_cast<size_t>(len));
     if (rc == 0) {
-        struct enuma_hfi_queue_header *mq = enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
+        volatile struct enuma_hfi_queue_header *mq =
+            (volatile struct enuma_hfi_queue_header *)enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX);
         if (mq) mq->rx_req = 1u;
-        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES + ENUMA_HFI_IFACEQ_QUEUE_SIZE);
+        __asm__ volatile("dsb sy" : : : "memory");
         mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_H2ASOFTINT, 1u);
         __asm__ volatile("dsb sy" : : : "memory");
     }
@@ -1689,11 +1701,10 @@ extern "C" int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *ou
     if (!enuma_venus_is_ready() || !out_pkt || cap < 4u) return -19;
     if (!g_venus_lock) g_venus_lock = IOLockAlloc();
     IOLockLock(g_venus_lock);
-    venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_TOTAL_MEM_BYTES);
+    __asm__ volatile("dsb sy" : : : "memory");
     size_t rlen = 0u;
     int rc = enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, out_pkt, static_cast<size_t>(cap), &rlen);
     if (rc == 0) {
-        venus_dcache_clean_inv(g_hfi_va, ENUMA_HFI_QUEUE_TABLE_BYTES);
         if (out_len) *out_len = static_cast<uint32_t>(rlen);
     }
     vsmmu_refresh_fsr();

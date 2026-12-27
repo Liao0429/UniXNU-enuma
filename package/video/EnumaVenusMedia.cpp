@@ -343,14 +343,15 @@ static bool alloc_paged_buf(uint32_t size, IOBufferMemoryDescriptor **out_bmd, u
     return true;
 }
 
-static int wait_sync_locked(MediaSession *s, uint32_t msg_type, uint32_t timeout_ms, uint32_t *out_err)
+static int wait_sync_locked(MediaSession *s, uint32_t msg_type, uint32_t timeout_ms,
+                            uint32_t *out_err, bool allow_closing = false)
 {
     s->wait_type = msg_type;
     s->wait_done = false;
     s->wait_err = 0u;
     uint64_t deadline = 0ULL;
     clock_interval_to_deadline(timeout_ms, kMillisecondScale, &deadline);
-    while (!s->wait_done && !s->closing) {
+    while (!s->wait_done && (allow_closing || !s->closing)) {
         int wr = IOLockSleepDeadline(g_media_lock, &s->wait_done, deadline, THREAD_UNINT);
         if (wr == THREAD_TIMED_OUT && !s->wait_done) break;
     }
@@ -476,8 +477,8 @@ static void finish_capture_reconf_locked(MediaSession *s)
         if (s->cap[i].mapped) actual_opb++;
     }
     if (actual_opb == 0u) actual_opb = s->cap_count ? s->cap_count : 6u;
-    uint32_t dpb_slots = s->dpb_count ? s->dpb_count : 8u;
-    if (dpb_slots < 8u) dpb_slots = 8u;
+    uint32_t dpb_slots = s->dpb_count ? (s->dpb_count + 2u) : 10u;
+    if (dpb_slots < 10u) dpb_slots = 10u;
     if (dpb_slots > kMaxDpbs) dpb_slots = kMaxDpbs;
     uint32_t dpb_sz = s->dpb_size > s->cap_sizeimage ? s->dpb_size : s->cap_sizeimage;
     dpb_sz = align_up(dpb_sz, 4096u);
@@ -652,7 +653,11 @@ static void rx_dispatcher_thread(void *, wait_result_t)
                         }
                         ExtSlot &c = s->cap[fi.output_tag];
                         c.queued = false;
-                        uint32_t vflags = (fi.error_type ? BufFlagError : 0u) |
+                        // Filter HFI_BUFFERFLAG_DATACORRUPT (0x00000008) and HFI_BUFFERFLAG_DROP_FRAME (0x20000000)
+                        // so incomplete/zeroed NV12 buffers during ABR switch never flash green frames.
+                        const bool bad_frame = (fi.error_type != 0u) ||
+                                               ((fi.flags & 0x20000008u) != 0u);
+                        uint32_t vflags = (bad_frame ? BufFlagError : 0u) |
                                           ((fi.flags & 1u) ? BufFlagLast : 0u);
                         push_dqbuf(batch, bcnt, sid, TypeCaptureMplane, fi.output_tag, c,
                                    fi.filled_len, vflags, fi.timestamp);
@@ -891,15 +896,15 @@ int iris_media_close(unsigned device, uint32_t session)
         size_t plen = 0u;
         if (enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SESSION_STOP, s->id, &plen) == 0) {
             (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
-            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SESSION_STOP_DONE, 300u, nullptr);
+            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SESSION_STOP_DONE, 300u, nullptr, true);
         }
         if (enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SESSION_RELEASE_RES, s->id, &plen) == 0) {
             (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
-            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SESSION_REL_RES_DONE, 300u, nullptr);
+            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SESSION_REL_RES_DONE, 300u, nullptr, true);
         }
         if (enuma_venus_encode_session_cmd(pkt, sizeof(pkt), ENUMA_HFI_CMD_SYS_SESSION_END, s->id, &plen) == 0) {
             (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
-            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SYS_SESSION_END_DONE, 300u, nullptr);
+            (void)wait_sync_locked(s, ENUMA_HFI_MSG_SYS_SESSION_END_DONE, 300u, nullptr, true);
         }
     }
     for (unsigned i = 0; i < kMaxInputs; ++i) unmap_ext_slot(s->in[i]);
@@ -1080,10 +1085,8 @@ int iris_media_ioctl(unsigned device, uint32_t session, uint32_t code,
         uint32_t qtype = payload ? *static_cast<uint32_t *>(payload) : 0u;
         if (qtype == TypeOutputMplane) s->out_streaming = false;
         else if (qtype == TypeCaptureMplane) {
+            /* Keep capture buffers mapped until iris_media_close() completes SESSION_STOP_DONE. */
             s->cap_streaming = false;
-            for (unsigned i = 0; i < kMaxCaptures; ++i) {
-                unmap_ext_slot(s->cap[i]);
-            }
         }
         break;
     }

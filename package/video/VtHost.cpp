@@ -425,6 +425,7 @@ struct Session {
     uint32_t replaySize = 0;
     bool replayable = false;
     uint64_t lastInputAt = 0;   // mach_absolute_time of the last dfrm queued
+    uint64_t captureStartedAt = 0;   // mach_absolute_time when capture STREAMON completed
     thread_t worker = nullptr;
     uint32_t pendingFrames = 0;
     // The frames given and not yet handed over, by ID: at dfin's deadline each gets a Demt with an error, or VideoToolbox would
@@ -893,6 +894,7 @@ bool setUpCapture(Session *s) {
     r = ioctl(s, IocStreamon, &type, 4, 0);
     if (r) { failed(53, r); return false; }
     s->captureStreaming = true;
+    s->captureStartedAt = mach_absolute_time();
     IOLog("vt: capture %ux%u stride %u, %u buffers%s\n", s->captureWidth, s->captureHeight, s->captureStride, s->captureCount,
           s->captureP010 ? ", P010" : "");
     return true;
@@ -970,6 +972,10 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
         s->lastShownUs = pts;
     }
     if (s->direct) {
+        if (!bytesused) {
+            handOverDropped(s, frame);
+            return false;
+        }
         // Decoded in place: the surface goes as it is, once no line the guest's caches hold of it (prefetched while the device
         // wrote) can stand in for what the device put there.
         if (buffer.memory) buffer.memory->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
@@ -1467,6 +1473,40 @@ void workerMain(void *argument, wait_result_t) {
                 }
                 if (s->lastInputAt + idleFor < deadline) deadline = s->lastInputAt + idleFor;
             }
+            if (s->decodeOrder && sessionQuiet(s) && s->pendingFrames && s->captureStreaming && s->syncReplyCount) {
+                uint64_t stalledFor;
+                const uint64_t limitMs = (s->statOut > 0) ? 400ULL : 800ULL;
+                nanoseconds_to_absolutetime(limitMs * 1000000ULL, &stalledFor);
+                bool hasPendingSync = false;
+                int64_t stalledFrame = 0;
+                uint64_t oldestReq = 0;
+                for (unsigned i = 0; i < s->syncReplyCount; ++i) {
+                    if (!s->syncReplies[i].async && s->syncReplies[i].demt == 0 &&
+                        (!hasPendingSync || s->syncReplies[i].request < oldestReq)) {
+                        hasPendingSync = true;
+                        oldestReq = s->syncReplies[i].request;
+                        stalledFrame = s->syncReplies[i].frame;
+                    }
+                }
+                if (hasPendingSync) {
+                    uint64_t refTime = s->lastInputAt;
+                    if (s->lastOutAt > refTime) refTime = s->lastOutAt;
+                    if (s->captureStartedAt > refTime) refTime = s->captureStartedAt;
+                    const uint64_t now = mach_absolute_time();
+                    if (now >= refTime && (now - refTime) >= stalledFor) {
+                        const unsigned pending = s->pendingFrames;
+                        s->lastInputAt = now;
+                        IOLockUnlock(s->lock);
+                        answerFrame(s, stalledFrame, 0);
+                        static uint32_t sUnblockLog;
+                        if (sUnblockLog++ < 16)
+                            IOLog("vt %u sync unblock frame %lld (pend %u)\n", s->v4l2, stalledFrame, pending);
+                        IOLockLock(s->lock);
+                        continue;
+                    }
+                    if (refTime + stalledFor < deadline) deadline = refTime + stalledFor;
+                }
+            }
             if (s->finishWanted && s->finishDeadline < deadline) deadline = s->finishDeadline;
             if (s->evictDrainUntil && s->evictDrainUntil < deadline) deadline = s->evictDrainUntil;
             IOLockSleepDeadline(s->lock, &s->events, deadline, THREAD_UNINT);
@@ -1532,11 +1572,17 @@ void workerMain(void *argument, wait_result_t) {
             if (!s->direct) {
                 requeueCapture(s, e.index);
             } else {
-                // Every slot without a surface (this one, or one an earlier Dbuf failed for) takes one and goes back.
-                for (unsigned i = 0; i < s->captureCount; ++i) {
-                    if (s->capture[i].queued) continue;
-                    if (!s->capture[i].memory && !takeSurface(s, i)) { failed(82, int32_t(i)); continue; }
-                    requeueCapture(s, i);
+                // Skip Dbuf requests while draining/finishing/stopping to avoid 2s timeouts (stage 30/80/82).
+                IOLockLock(s->lock);
+                const bool skipRequeue = s->finishWanted || s->draining || s->stopping;
+                IOLockUnlock(s->lock);
+                if (!skipRequeue) {
+                    // Every slot without a surface (this one, or one an earlier Dbuf failed for) takes one and goes back.
+                    for (unsigned i = 0; i < s->captureCount; ++i) {
+                        if (s->capture[i].queued) continue;
+                        if (!s->capture[i].memory && !takeSurface(s, i)) { failed(82, int32_t(i)); continue; }
+                        requeueCapture(s, i);
+                    }
                 }
             }
         } else if (e.kind == MediaEvtEvent && e.type == EventEos) {
@@ -2097,6 +2143,7 @@ int startEncoder(Session *s, const uint8_t *m, uint32_t n) {
     r = ioctl(s, IocStreamon, &type, 4, 0);
     if (r) { failed(96, r); return -12911; }
     s->captureStreaming = true;
+    s->captureStartedAt = mach_absolute_time();
     s->stopping = false;
     s->workerRunning = true;
     if (kernel_thread_start(encoderWorkerMain, s, &s->worker) != KERN_SUCCESS) { s->workerRunning = false; return -12904; }
@@ -2164,6 +2211,7 @@ void closeDevice(Session *s) {
     }
     s->open = s->outputStreaming = s->captureStreaming = s->fast = s->direct = false;
     s->captureCount = 0;
+    s->captureStartedAt = 0;
 }
 
 void teardown(Session *s) {
