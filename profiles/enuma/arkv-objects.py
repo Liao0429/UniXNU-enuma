@@ -213,11 +213,44 @@ def build(headers, output, diag_level=2):
     if diag_level == 0:
         refresh_inc = console_src.parent / "refresh.inc"
         if refresh_inc.is_file():
-            refresh_inc.write_text(one(
-                refresh_inc.read_text(),
-                "enuma_bp_refresh(void *a __unused, void *b __unused)\n{\n",
-                "enuma_bp_refresh(void *a __unused, void *b __unused)\n{\n\treturn;\n",
-            ))
+            splash_refresh = (
+                "#define ENUMA_SPLASH_NO_WEAK_FRAME_NS 1\n"
+                '#include "EnumaBootSplash.h"\n'
+                "static void\n"
+                "enuma_bp_refresh(void *a __unused, void *b __unused)\n"
+                "{\n"
+                "\tstatic uint64_t s_start_ns;\n"
+                "\tconst struct bp_framebuffer *fb = &enuma_bp_map;\n"
+                "\tuint32_t state = __atomic_load_n(&enuma_bp_gate.state, __ATOMIC_ACQUIRE);\n"
+                "\tif (state & BP_STOP)\n"
+                "\t\treturn;\n"
+                "\tuint64_t now_ns = 0ULL;\n"
+                "\tabsolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);\n"
+                "\tif (s_start_ns == 0ULL)\n"
+                "\t\ts_start_ns = now_ns;\n"
+                "\tuint32_t stage = __atomic_load_n(&enuma_bp_stage, __ATOMIC_RELAXED);\n"
+                "\tuint32_t pct = (stage >= 2u) ? 35u : ((stage == 1u) ? 22u : 10u);\n"
+                "\tif (stage >= 2u && now_ns > s_start_ns) {\n"
+                "\t\tuint64_t elapsed_ms = (now_ns - s_start_ns) / 1000000ULL;\n"
+                "\t\tuint32_t creep = (uint32_t)(elapsed_ms / 800ULL);\n"
+                "\t\tpct = (pct + creep > 92u) ? 92u : (pct + creep);\n"
+                "\t}\n"
+                "\tif (!(state & (BP_COUNT | BP_TRANSITION)) && fb->base && fb->width && fb->height && fb->stride) {\n"
+                "\t\tboolean_t ints = ml_set_interrupts_enabled(FALSE);\n"
+                "\t\tif (bp_draw_begin(&enuma_bp_gate)) {\n"
+                "\t\t\tenuma_splash_advance(fb->base, fb->stride, fb->width, fb->height, 32u, pct);\n"
+                "\t\t\tbp_draw_end(&enuma_bp_gate);\n"
+                "\t\t}\n"
+                "\t\tml_set_interrupts_enabled(ints);\n"
+                "\t}\n"
+                "\tif (__atomic_load_n(&enuma_bp_gate.state, __ATOMIC_ACQUIRE) & BP_STOP)\n"
+                "\t\treturn;\n"
+                "\tuint64_t deadline;\n"
+                "\tclock_interval_to_deadline(250, NSEC_PER_MSEC, &deadline);\n"
+                "\tthread_call_enter_delayed(&enuma_bp_call, deadline);\n"
+                "}\n"
+            )
+            refresh_inc.write_text(splash_refresh)
     for case, source, name in ((exec_case, exec_src, "kern_exec.o"),
                                (console_case, console_src, "video_console.o")):
         cwd, command = recorded_command(case, source, output / name)

@@ -6,6 +6,7 @@ enuma-data-ark.patch
 enuma-torch-syscall.patch
 enuma-edge-ui-p-steal.patch
 enuma-amfi-dyld-inject.patch
+enuma-appleid-compat-inject.patch
 enuma-cpu-trace-hook.patch
 arm64-pmap-remove-batch.patch
 arm64-hotpath-cache-idle.patch

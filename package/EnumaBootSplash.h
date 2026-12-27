@@ -72,6 +72,24 @@ static inline void enuma_splash_advance(volatile uint8_t *fb_base,
 
     if (s_track_drawn == 0u) {
         s_track_drawn = 1u;
+        /* Clear leftover UEFI darwinboot handoff text band (top) and status square (bottom-right)
+         * once on the first draw so the transition stays clean black + centered logo + thin bar. */
+        const uint32_t top_rows = (height > 720u) ? 720u : height;
+        for (uint32_t y = 0u; y < top_rows; ++y) {
+            volatile uint32_t *row = (volatile uint32_t *)(fb_base + (uint64_t)y * stride_bytes);
+            for (uint32_t x = 0u; x < width; ++x) {
+                row[x] = 0xFF000000u;
+            }
+            enuma_splash_clean_row(row, width * 4u);
+        }
+        const uint32_t bot_y0 = (height > 96u) ? (height - 96u) : 0u;
+        for (uint32_t y = bot_y0; y < height; ++y) {
+            volatile uint32_t *row = (volatile uint32_t *)(fb_base + (uint64_t)y * stride_bytes);
+            for (uint32_t x = 0u; x < width; ++x) {
+                row[x] = 0xFF000000u;
+            }
+            enuma_splash_clean_row(row, width * 4u);
+        }
         for (uint32_t r = 0u; r < bar_h; ++r) {
             volatile uint32_t *row = (volatile uint32_t *)(fb_base + (uint64_t)(y0 + r) * stride_bytes) + x0;
             uint32_t inset = (r == 0u || r == bar_h - 1u) ? 2u : 0u;

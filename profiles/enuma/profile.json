@@ -187,12 +187,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
+          "sha256": "3d3ff97623a6b8ad3ab5b6c0d16652bd6caf9560fda04f8faae1cc2a500a3c44",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
+          "sha256": "64ecd5e7cb8d6fd124f29238c0eac241b23c1cd43ff1fc8ebcbd73c12a58f10c",
           "kind": "source"
         },
         {
@@ -777,7 +777,7 @@
         },
         {
           "path": "profiles/enuma/arkv-objects.py",
-          "sha256": "f03e0b174473fd74e19c86ec8cff33f17fc5529ebb86acc070f7d782fd005469",
+          "sha256": "d8db8577d851aadf583addf07cc571d40398e1d7b747532c6a7b511d7e2b0e25",
           "kind": "source"
         },
         {
@@ -1104,6 +1104,10 @@
         {
           "path": "/mnt/d/Code/PortingiOS/enuma/uefi-enuma/Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib/Font.h",
           "sha256": "7749b211129f6f669f53fd9ee16b8e8dc9464aad41ba1bb6f7ce9b45c4eb2f1d",
+          "kind": "source"
+        },
+        {
+          "path": "package/EnumaBootSplash.h",
           "kind": "source"
         }
       ],
@@ -2640,12 +2644,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
+          "sha256": "3d3ff97623a6b8ad3ab5b6c0d16652bd6caf9560fda04f8faae1cc2a500a3c44",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
+          "sha256": "64ecd5e7cb8d6fd124f29238c0eac241b23c1cd43ff1fc8ebcbd73c12a58f10c",
           "kind": "source"
         },
         {
@@ -3019,12 +3023,12 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "5d1b8e9ede9c4428f69d9738650d6fe78d3e8287e283f6a4ffc9eabddc4216b5",
+          "sha256": "3d3ff97623a6b8ad3ab5b6c0d16652bd6caf9560fda04f8faae1cc2a500a3c44",
           "kind": "patched-source"
         },
         {
           "path": "patches/xnu/series",
-          "sha256": "9aeaa693af97389d6802a4b100dd0e37638899b758ba0b474c88b6dcd24c4cc9",
+          "sha256": "64ecd5e7cb8d6fd124f29238c0eac241b23c1cd43ff1fc8ebcbd73c12a58f10c",
           "kind": "source"
         },
         {
@@ -4264,7 +4268,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
+          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4366,7 +4370,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
+          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
         }
       ],
       "outputs": [
@@ -4393,7 +4397,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "544d9b395c294d51522e979e96b7fae5f226a8269fe79da9a70f7118bd5dcd5a"
+          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",

@@ -50,7 +50,7 @@
 
 #include "redwood_anisette_util.h"
 
-#define SAPD_SIGN_URL "http://127.0.0.1:8099/sign"
+#define SAPD_SIGN_URL "http://127.0.0.1:6969/sign"
 #define DEFAULT_STOREFRONT "143465-19,29"
 
 static const char *const kAbsintheRequestsJSON =
@@ -3988,6 +3988,7 @@ rw_fp_daemon_files_present(void)
 	 * register com.apple.fairplayd{,.versioned,.xpc}.
 	 */
 	static const char *const k_paths[] = {
+		"/System/Library/LaunchDaemons/com.apple.fairplayd.A2.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.H2.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.H2.dev.plist",

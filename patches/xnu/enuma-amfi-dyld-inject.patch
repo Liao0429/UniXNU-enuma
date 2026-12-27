@@ -9,18 +9,29 @@ diff --git a/security/mac_base.c b/security/mac_base.c
  #include <sys/vnode.h>
  #include <sys/vnode_internal.h>
  #include <sys/vfs_context.h>
-@@ -1614,6 +1615,27 @@
+@@ -1614,6 +1615,38 @@
  	}
  
  done:
 +	/*
 +	 * Derived from Kerfand-UniXNU-fuxi/patches/xnu/fuxi-appleid-compat-inject.patch (MIT).
 +	 * Release 21H461 AMFI ignores amfi_get_out_of_my_way=1, so dyld4 strips
-+	 * DYLD_INSERT_LIBRARIES from platform binary locationd unless call 90 sets
++	 * DYLD_INSERT_LIBRARIES from platform binaries unless call 90 sets
 +	 * ALLOW_AT_PATH | ALLOW_PATH_VARS | ALLOW_ENV_VARS.
 +	 */
 +	if (error == 0 && p != NULL && strcmp(target, "AMFI") == 0 && uap->call == 90 &&
-+	    strcmp(p->p_name, "locationd") == 0 && csproc_get_platform_binary(p)) {
++	    (strcmp(p->p_name, "locationd") == 0 ||
++	     strcmp(p->p_name, "Music") == 0 ||
++	     strcmp(p->p_name, "itunescloudd") == 0 ||
++	     strcmp(p->p_name, "Weather") == 0 ||
++	     strcmp(p->p_name, "weatherd") == 0 ||
++	     strcmp(p->p_name, "WeatherWidget") == 0 ||
++	     strcmp(p->p_name, "Stocks") == 0 ||
++	     strcmp(p->p_name, "StocksWidget") == 0 ||
++	     strcmp(p->p_name, "Maps") == 0 ||
++	     strcmp(p->p_name, "AppStore") == 0 ||
++	     strcmp(p->p_name, "storekitd") == 0) &&
++	    csproc_get_platform_binary(p)) {
 +		struct {
 +			uint64_t input;
 +			user_addr_t output;

@@ -71,6 +71,11 @@ UIKB_RIVEN_1280PT_TEXT_FIXUPS = (
 # PUIPrivacyController::refreshLocationServicesAvailable (dyld_shared_cache_arm64.27, VA 0x1d9cc4e5c):
 # cbz x23, +44 -> b +44 so CommCenter XPC error falls through with nil subscriptions and caches @YES.
 PUI_LOCATION_AVAIL_TEXT_FIXUP = "dyld_shared_cache_arm64.27,50ece5c,770100b4,0b000014"
+# SBApplication::_bypassesClassicMode (dyld_shared_cache_arm64.25, VA 0x1cf9ae14c, file_off 0x191a14c):
+# (800, 1280) is absent from Apple's hardcoded iPad screen-size table in _classicModeFromSupportedTypes,
+# forcing native iPad apps (QuarkHD, WeChat) into 768x1024 classic mode and iPhone apps into phone modes.
+# Return YES unconditionally so every app receives the full native 800x1280 pt (1600x2560 px) scene.
+SB_BYPASS_CLASSIC_MODE_TEXT_FIXUP = "dyld_shared_cache_arm64.25,191a14c,f44fbea9fd7b01a9,20008052c0035fd6"
 # CMCapture FigFlashlight (dyld_shared_cache_arm64.13) -> syscall 535 enuma_torch(level * 1000).
 # Derived from shinyquagsire23-UniXNU-pdx203/board.toml:263-276 (BSD-2-Clause-Patent, same 21H461 donor).
 FIG_FLASHLIGHT_TEXT_FIXUPS = (
@@ -244,6 +249,7 @@ def payload_step(out, kernel, audit, random_file, random_sha256, diag_level=2):
                   BB_COREACC_TEXT_FIXUP, CB_SLIDER_TELEMETRY_TEXT_FIXUP,
                   UIKB_TRAITS_800PT_TEXT_FIXUP, *UIKB_RIVEN_1280PT_TEXT_FIXUPS,
                   PUI_LOCATION_AVAIL_TEXT_FIXUP,
+                  SB_BYPASS_CLASSIC_MODE_TEXT_FIXUP,
                   *FIG_FLASHLIGHT_TEXT_FIXUPS):
         if fixup not in text_fixups:
             text_fixups.append(fixup)
