@@ -56,7 +56,6 @@ MANDATORY_CORE = (
     "wifi-bin/installd",
     "wifi-bin/enuma-ls-sync",
     "wifi-bin/redwood_fpdec",
-    "wifi-bin/ldid",
     "wifi-bin/redwood_anisetted",
     "icloud-accounts/accountsd",
     "icloud-apps/Preferences.app/Preferences",

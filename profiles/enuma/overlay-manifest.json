@@ -221,16 +221,6 @@
       "enabled": true,
       "entries": [
         {
-          "path": "wallpaper/J120-Dark.png",
-          "mode": "0644",
-          "required": true
-        },
-        {
-          "path": "wallpaper/J120.png",
-          "mode": "0644",
-          "required": true
-        },
-        {
           "path": "wallpaper/assetManifest.caml",
           "mode": "0644",
           "required": true
@@ -357,12 +347,6 @@
         },
         {
           "path": "wifi-bin/redwood_fpdec",
-          "mode": "0755",
-          "required": true,
-          "expect_macho": true
-        },
-        {
-          "path": "wifi-bin/ldid",
           "mode": "0755",
           "required": true,
           "expect_macho": true

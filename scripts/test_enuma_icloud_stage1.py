@@ -31,7 +31,6 @@ EXPECTED_ICLOUD_MACHOS = [
     "icloud-apps/Preferences.app/Preferences",
     "appsync-lib/libredwood_fp.dylib",
     "wifi-bin/redwood_fpdec",
-    "wifi-bin/ldid",
     "icloud-pfw/AppStoreDaemon.framework/Support/appstored",
     "icloud-pfw/AppleMediaServices.framework/amsaccountsd",
     "icloud-pfw/iTunesStore.framework/Support/itunesstored",

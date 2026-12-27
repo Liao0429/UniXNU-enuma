@@ -4268,7 +4268,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
+          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4370,7 +4370,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
+          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
         }
       ],
       "outputs": [
@@ -4397,7 +4397,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "35558b235e9b193c8574221476d6191729d0b6d4e57804b7f510aecec06289a7"
+          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",
@@ -4825,7 +4825,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "3c385eb0742f330abc881bf6c63c10407af9edee111ad3ba24bc09b0db236de9"
+          "sha256": "6b444c07723f098198e24cc5b67958fe68004a834434f7f4920232661f3dc35a"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

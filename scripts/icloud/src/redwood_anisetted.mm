@@ -2957,7 +2957,7 @@ struct FairPlayAutoDecrypt {
 			(char *)"--kernel-register",
 			(char *)"--apps-root", (char *)apps_root.c_str(),
 			(char *)"--cred-dir",  (char *)cred_dir.c_str(),
-			(char *)"--resign",    (char *)ldid_bin.c_str(),
+			(char *)"--no-resign",
 			(char *)"--json",
 			NULL,
 		};
@@ -2994,7 +2994,7 @@ struct FairPlayAutoDecrypt {
 			(char *)"--bundle",   bun_real,
 			(char *)"--kernel-register",
 			(char *)"--cred-dir", (char *)cred_dir.c_str(),
-			(char *)"--resign",   (char *)ldid_bin.c_str(),
+			(char *)"--no-resign",
 			(char *)"--json",
 			NULL,
 		};

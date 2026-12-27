@@ -408,8 +408,8 @@ static void cpufreq_worker(void *, wait_result_t)
         uint32_t gpu_active_wins = 0u;
         for (uint32_t w = 0u; w < 8u; ++w)
             gpu_active_wins += gpu_win[w];
-        if (gpu_active_wins >= 3u)
-            frame_floor_until_ns = now_ns + 250ULL * 1000000ULL;
+        if (gpu_active_wins >= 1u)
+            frame_floor_until_ns = now_ns + 350ULL * 1000000ULL;
         const bool frame_floor = (now_ns < frame_floor_until_ns);
         // Detect active Venus video decode (ETB/FTB advancing) so steady video does not force peak CPU OPPs.
         const uint32_t cur_venus_etb = (&enuma_venus_media_diag)
@@ -564,16 +564,16 @@ static void cpufreq_worker(void *, wait_result_t)
                 epss_set_perf_idx(&doms[EPSS_DOM_L3], EPSS_DOM_L3, 0u);
             }
         } else if (bright_idle_drop && max_util_pm < 200u) {
-            // Bright-screen idle drop (no touch/continuous-frame >2500ms): drop to low idle floor
+            // Bright-screen idle drop (no touch/continuous-frame >2500ms): keep responsive floor
             // while armcpu-psci-idle=1 handles true deep power gating.
-            uint32_t idle_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 15u);
-            uint32_t idle_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   10u);
-            uint32_t idle_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  0u);
+            uint32_t idle_s = apply_pct_floor(0u, doms[EPSS_DOM_SILVER].rows, 35u);
+            uint32_t idle_g = apply_pct_floor(0u, doms[EPSS_DOM_GOLD].rows,   30u);
+            uint32_t idle_p = apply_pct_floor(0u, doms[EPSS_DOM_PRIME].rows,  30u);
             epss_apply_damped(&doms[EPSS_DOM_SILVER], EPSS_DOM_SILVER, idle_s);
             epss_apply_damped(&doms[EPSS_DOM_GOLD],   EPSS_DOM_GOLD,   idle_g);
             epss_apply_damped(&doms[EPSS_DOM_PRIME],  EPSS_DOM_PRIME,  idle_p);
             if (doms[EPSS_DOM_L3].base && doms[EPSS_DOM_L3].rows > 0u) {
-                uint32_t idle_l3 = apply_pct_floor(0u, doms[EPSS_DOM_L3].rows, 15u);
+                uint32_t idle_l3 = apply_pct_floor(0u, doms[EPSS_DOM_L3].rows, 35u);
                 epss_apply_damped(&doms[EPSS_DOM_L3], EPSS_DOM_L3, idle_l3);
             }
         } else {
@@ -610,7 +610,7 @@ static void cpufreq_worker(void *, wait_result_t)
             }
         }
 
-        const uint32_t poll_ms = screen_off ? 250u : (bright_idle_drop ? 64u : EPSS_POLL_MS);
+        const uint32_t poll_ms = screen_off ? 250u : (bright_idle_drop ? 32u : EPSS_POLL_MS);
         assert_wait_timeout((event_t)&g_cpufreq_wait_evt, THREAD_UNINT, poll_ms, kMillisecondScale);
         thread_block(THREAD_CONTINUE_NULL);
     }
