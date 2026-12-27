@@ -2210,7 +2210,7 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                 uint32_t newOrient = 0u;
 
                 if (!g.orientFilterInited) {
-                    enuma_orient_filter_init(&g.orientFilter, 4u);
+                    enuma_orient_filter_init(&g.orientFilter, 2u);
                     enuma_orient_filter_set_portrait(&g.orientFilter, 1u);
                     g.orientFilterInited = true;
                 }
@@ -3264,7 +3264,7 @@ int startStreamLocked() {
     for (unsigned i = 0u; i < 4u; ++i) {
         if (!g.sensors[i].found) continue;
         const uint32_t pblen = (i < 2u)
-                                   ? enuma_sns_build_stream_cfg_pb(pb, sizeof(pb), g.sensors[i].suid, 20u)
+                                   ? enuma_sns_build_stream_cfg_pb(pb, sizeof(pb), g.sensors[i].suid, (i == 0u) ? 40u : 20u)
                                    : enuma_sns_build_onchange_cfg_pb(pb, sizeof(pb), g.sensors[i].suid);
         if (!pblen) continue;
         const uint32_t qlen = enuma_qmi_sns_build_req(qmi, sizeof(qmi), g.qmiTxnSeq++,

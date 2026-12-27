@@ -759,6 +759,17 @@ static void test_orient_filter(void) {
     assert(enuma_orient_filter_update(&f, 50, 50, -9807) == 1);
     assert(f.current == ENUMA_ORIENT_FACE_DOWN);
 
+    /* 6. Tilted ~50 deg stand/handheld portrait -> landscape without FACE_UP trap */
+    assert(enuma_orient_filter_update(&f, 500, 5600, 7500) == 0);
+    assert(enuma_orient_filter_update(&f, 500, 5600, 7500) == 0);
+    assert(enuma_orient_filter_update(&f, 500, 5600, 7500) == 1);
+    assert(f.current == ENUMA_ORIENT_PORTRAIT);
+
+    assert(enuma_orient_filter_update(&f, 5600, 500, 7500) == 0);
+    assert(enuma_orient_filter_update(&f, 5600, 500, 7500) == 0);
+    assert(enuma_orient_filter_update(&f, 5600, 500, 7500) == 1);
+    assert(f.current == ENUMA_ORIENT_LANDSCAPE_LEFT);
+
     /* P1-5: Qualcomm SEE device_orient state (0..3) -> Apple ENUMA_ORIENT_* */
     assert(enuma_see_orient_to_apple(0u) == ENUMA_ORIENT_PORTRAIT);
     assert(enuma_see_orient_to_apple(1u) == ENUMA_ORIENT_LANDSCAPE_LEFT);

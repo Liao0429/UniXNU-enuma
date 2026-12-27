@@ -980,15 +980,15 @@ static inline int enuma_orient_filter_update(EnumaOrientFilter *f,
     const int32_t az = enuma_i32_abs(az_mm);
 
     const int64_t l1 = (int64_t)ax + (int64_t)ay + (int64_t)az;
-    if (l1 < 5500LL || l1 > 20000LL) return 0;
+    if (l1 < 5500LL || l1 > 24000LL) return 0;
 
     uint32_t next = ENUMA_ORIENT_AMBIGUOUS;
-    if (az >= 7800 && ax < 4500 && ay < 4500) {
+    if (az >= 8500 && ax < 3800 && ay < 3800) {
         next = (az_mm >= 0) ? ENUMA_ORIENT_FACE_UP : ENUMA_ORIENT_FACE_DOWN;
-    } else if (ay >= 6000 && ay >= ax + 1500) {
+    } else if (ay >= 4200 && ay >= ax + 1200) {
         if (!f->allow_portrait) return 0;
         next = (ay_mm >= 0) ? ENUMA_ORIENT_PORTRAIT : ENUMA_ORIENT_PORTRAIT_UPSIDEDOWN;
-    } else if (ax >= 6000 && ax >= ay + 1500) {
+    } else if (ax >= 4200 && ax >= ay + 1200) {
         next = (ax_mm >= 0) ? ENUMA_ORIENT_LANDSCAPE_LEFT : ENUMA_ORIENT_LANDSCAPE_RIGHT;
     } else {
         return 0; /* Deadband hysteresis zone */
