@@ -4053,6 +4053,141 @@ rw_sapd_session(void)
 }
 
 static NSData *
+rw_loopback_decode_chunked(NSData *raw)
+{
+	const uint8_t *p = (const uint8_t *)raw.bytes;
+	size_t len = raw.length;
+	size_t pos = 0;
+	NSMutableData *out = [NSMutableData data];
+	while (pos < len) {
+		size_t nl = pos;
+		while (nl + 1 < len && !(p[nl] == '\r' && p[nl + 1] == '\n')) nl++;
+		if (nl + 1 >= len) break;
+		char szbuf[32];
+		size_t sl = nl - pos;
+		if (sl >= sizeof(szbuf)) sl = sizeof(szbuf) - 1;
+		memcpy(szbuf, p + pos, sl);
+		szbuf[sl] = '\0';
+		unsigned long csz = strtoul(szbuf, NULL, 16);
+		pos = nl + 2;
+		if (csz == 0 || pos + csz > len) break;
+		[out appendBytes:p + pos length:csz];
+		pos += csz;
+		if (pos + 2 <= len && p[pos] == '\r' && p[pos + 1] == '\n') pos += 2;
+	}
+	return out;
+}
+
+static BOOL
+rw_loopback_http_request(NSURLRequest *req, int64_t timeout_sec, size_t max_body,
+    long *status_out, NSData *__autoreleasing *body_out)
+{
+	NSURL *url = req.URL;
+	if (url == nil) return NO;
+	NSString *scheme = url.scheme.lowercaseString;
+	NSString *host = url.host.lowercaseString;
+	if (![scheme isEqualToString:@"http"] ||
+	    !([host isEqualToString:@"127.0.0.1"] || [host isEqualToString:@"localhost"])) {
+		return NO;
+	}
+	int port = url.port ? [url.port intValue] : 80;
+	if (port <= 0 || port > 65535) return NO;
+	NSString *path = url.path.length > 0 ? url.path : @"/";
+	NSString *query = url.query;
+	NSString *target = query.length > 0 ? [NSString stringWithFormat:@"%@?%@", path, query] : path;
+	NSString *method = req.HTTPMethod.length > 0 ? req.HTTPMethod : @"GET";
+	NSData *reqBody = req.HTTPBody;
+	NSMutableString *hdr = [NSMutableString stringWithFormat:
+	    @"%@ %@ HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n",
+	    method, target, port];
+	NSDictionary *hf = req.allHTTPHeaderFields;
+	BOOL hasCT = NO;
+	for (id k in hf) {
+		if (![k isKindOfClass:[NSString class]]) continue;
+		NSString *ks = (NSString *)k;
+		NSString *kl = ks.lowercaseString;
+		if ([kl isEqualToString:@"host"] || [kl isEqualToString:@"connection"] ||
+		    [kl isEqualToString:@"content-length"]) continue;
+		if ([kl isEqualToString:@"content-type"]) hasCT = YES;
+		id v = hf[k];
+		if ([v isKindOfClass:[NSString class]]) {
+			[hdr appendFormat:@"%@: %@\r\n", ks, (NSString *)v];
+		}
+	}
+	if (reqBody.length > 0) {
+		if (!hasCT) [hdr appendString:@"Content-Type: application/octet-stream\r\n"];
+		[hdr appendFormat:@"Content-Length: %lu\r\n", (unsigned long)reqBody.length];
+	}
+	[hdr appendString:@"\r\n"];
+	NSData *hdrData = [hdr dataUsingEncoding:NSUTF8StringEncoding];
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		rw_log("redwood_store[%s]: loopback socket() failed errno=%d\n", g_proc, errno);
+		return YES;
+	}
+	struct timeval tv;
+	tv.tv_sec = (timeout_sec > 0 && timeout_sec <= 30) ? (long)timeout_sec : 10L;
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons((uint16_t)port);
+	addr.sin_addr.s_addr = htonl(0x7f000001u);
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		rw_log("redwood_store[%s]: loopback connect(127.0.0.1:%d) failed errno=%d path=%s\n",
+		    g_proc, port, errno, path.UTF8String ?: "/");
+		close(fd);
+		return YES;
+	}
+	const uint8_t *p = (const uint8_t *)hdrData.bytes;
+	size_t rem = hdrData.length;
+	BOOL ok = YES;
+	while (ok && rem > 0) {
+		ssize_t w = send(fd, p, rem, 0);
+		if (w <= 0) { ok = NO; break; }
+		p += w; rem -= (size_t)w;
+	}
+	if (ok && reqBody.length > 0) {
+		p = (const uint8_t *)reqBody.bytes;
+		rem = reqBody.length;
+		while (ok && rem > 0) {
+			ssize_t w = send(fd, p, rem, 0);
+			if (w <= 0) { ok = NO; break; }
+			p += w; rem -= (size_t)w;
+		}
+	}
+	NSMutableData *resp = ok ? [NSMutableData data] : nil;
+	char buf[4096];
+	while (ok && resp.length < max_body + 16384u) {
+		ssize_t r = recv(fd, buf, sizeof(buf), 0);
+		if (r <= 0) break;
+		[resp appendBytes:buf length:(NSUInteger)r];
+	}
+	close(fd);
+	if (!ok || resp.length == 0) return YES;
+	NSData *sep = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+	NSRange r = [resp rangeOfData:sep options:0 range:NSMakeRange(0, resp.length)];
+	if (r.location == NSNotFound) return YES;
+	NSString *rawHdr = [[NSString alloc] initWithBytes:resp.bytes length:r.location encoding:NSUTF8StringEncoding];
+	NSArray<NSString *> *hlines = [rawHdr componentsSeparatedByString:@"\r\n"];
+	if (hlines.count > 0) {
+		NSArray<NSString *> *parts = [hlines[0] componentsSeparatedByString:@" "];
+		if (parts.count >= 2 && status_out != NULL) {
+			*status_out = [parts[1] integerValue];
+		}
+	}
+	BOOL isChunked = ([rawHdr rangeOfString:@"transfer-encoding: chunked" options:NSCaseInsensitiveSearch].location != NSNotFound);
+	NSData *body = [resp subdataWithRange:NSMakeRange(NSMaxRange(r), resp.length - NSMaxRange(r))];
+	if (isChunked) body = rw_loopback_decode_chunked(body);
+	if (body.length > 0 && body.length <= max_body && body_out != NULL) {
+		*body_out = body;
+	}
+	return YES;
+}
+
+static NSData *
 rw_sync_http_request(NSURLSession *sess, NSURLRequest *req, int64_t timeout_sec,
     size_t max_body, long *status_out, NSString *__autoreleasing *redir_out)
 {
@@ -4064,6 +4199,15 @@ rw_sync_http_request(NSURLSession *sess, NSURLRequest *req, int64_t timeout_sec,
 	}
 	if (sess == nil || req == nil || timeout_sec <= 0 || max_body == 0u) {
 		return nil;
+	}
+	/* Bypass ATS (-1022) in sandboxed UI apps for all cleartext loopback requests. */
+	{
+		long lbStatus = 0;
+		NSData *lbBody = nil;
+		if (rw_loopback_http_request(req, timeout_sec, max_body, &lbStatus, &lbBody)) {
+			if (status_out != NULL) *status_out = lbStatus;
+			return lbBody;
+		}
 	}
 	int64_t eff_timeout = rw_sync_effective_timeout_sec(timeout_sec, pthread_main_np() != 0);
 	if (eff_timeout <= 0) {
@@ -4167,6 +4311,11 @@ rw_sapd_sign(NSData *data)
 	addr.sin_port = htons(6969);
 	addr.sin_addr.s_addr = htonl(0x7f000001u);
 	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		int e = errno;
+		static volatile int s_sap_conn_log = 0;
+		if (__atomic_fetch_add(&s_sap_conn_log, 1, __ATOMIC_RELAXED) < 12) {
+			rw_log("redwood_store[%s]: sapd connect(6969) failed errno=%d\n", g_proc, e);
+		}
 		close(fd);
 		t_in_sapd_sign--;
 		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
@@ -4216,9 +4365,34 @@ rw_sapd_sign(NSData *data)
 	    length:(r.location < 32u ? r.location : 32u) encoding:NSUTF8StringEncoding];
 	BOOL is200 = [statusLine containsString:@" 200 "];
 	rw_cb_ok(&g_sapd_cb_mu, &g_sapd_cb);
-	if (!is200) return nil;
+	if (!is200) {
+		static volatile int s_sap_http_log = 0;
+		if (__atomic_fetch_add(&s_sap_http_log, 1, __ATOMIC_RELAXED) < 12) {
+			rw_log("redwood_store[%s]: sapd /sign non-200: %s\n", g_proc, statusLine.UTF8String ?: "(null)");
+		}
+		return nil;
+	}
 	NSData *body = [resp subdataWithRange:NSMakeRange(NSMaxRange(r), resp.length - NSMaxRange(r))];
 	return body.length > 0 ? body : nil;
+}
+
+static id (*orig_mescal_sigDataErr)(id, SEL, id, NSInteger, id, NSError *__autoreleasing *);
+static id
+hook_mescal_sigDataErr(id self, SEL _cmd, id data, NSInteger type, id bag, NSError *__autoreleasing *error)
+{
+	NSData *sig = rw_sapd_sign(data);
+	if (sig.length > 0) {
+		rw_log("redwood_store[%s]: mescal signatureFromData:type:bag:error: %lu -> %lu B\n",
+		    g_proc, (unsigned long)[(NSData *)data length], (unsigned long)sig.length);
+		if (error != NULL) {
+			*error = nil;
+		}
+		return sig;
+	}
+	if (orig_mescal_sigDataErr != NULL) {
+		return orig_mescal_sigDataErr(self, _cmd, data, type, bag, error);
+	}
+	return nil;
 }
 
 static id (*orig_mescal_session_signErr)(id, SEL, id, id, NSError *__autoreleasing *);
@@ -5283,6 +5457,8 @@ install_mescal_hooks(void)
 		    (IMP)hook_mescal_session_signBag, (IMP *)&orig_mescal_session_signBag) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescal", "signaturePromiseFromData:type:bag:", true,
 		    (IMP)hook_mescal_sigPromise, (IMP *)&orig_mescal_sigPromise) ? 1 : 0;
+		cnt += rw_hook_method("AMSMescal", "signatureFromData:type:bag:error:", true,
+		    (IMP)hook_mescal_sigDataErr, (IMP *)&orig_mescal_sigDataErr) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalFairPlay", "signData:error:", false,
 		    (IMP)hook_fp_signData, (IMP *)&orig_fp_signData) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalFairPlay", "initWithMescalType:logKey:error:", false,
@@ -6660,30 +6836,55 @@ static _Thread_local int t_in_anisette_fetch = 0;
 static NSString *
 rw_anisette_configured_url(void)
 {
+	static pthread_mutex_t s_url_mu = PTHREAD_MUTEX_INITIALIZER;
+	static char s_cached_url[320] = "";
+	static bool s_cached_valid = false;
+	static uint64_t s_cached_ms = 0u;
+	uint64_t now_ms = 0u;
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		now_ms = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000u);
+	}
+	pthread_mutex_lock(&s_url_mu);
+	if (s_cached_ms != 0u && now_ms >= s_cached_ms && (now_ms - s_cached_ms) < 30000u) {
+		NSString *res = s_cached_valid ? [NSString stringWithUTF8String:s_cached_url] : nil;
+		pthread_mutex_unlock(&s_url_mu);
+		return res;
+	}
+	pthread_mutex_unlock(&s_url_mu);
+
 	char raw[320] = "";
 	char clean[320] = "";
 	int fd = rw_open_retry(RW_ANISETTE_URL_PATH, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
-	if (fd < 0) {
-		return nil;
-	}
-	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+	bool ok = false;
+	if (fd >= 0) {
+		struct stat st;
+		if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+			ssize_t n;
+			do {
+				n = read(fd, raw, sizeof(raw) - 1u);
+			} while (n < 0 && errno == EINTR);
+			if (n > 0) {
+				raw[n] = '\0';
+				ok = rw_anisette_sanitize_url(raw, clean, sizeof(clean));
+			}
+		}
 		close(fd);
-		return nil;
 	}
-	ssize_t n;
-	do {
-		n = read(fd, raw, sizeof(raw) - 1u);
-	} while (n < 0 && errno == EINTR);
-	close(fd);
-	if (n <= 0) {
-		return nil;
+	if (!ok) {
+		strlcpy(clean, "http://127.0.0.1:6969", sizeof(clean));
+		ok = true;
 	}
-	raw[n] = '\0';
-	if (!rw_anisette_sanitize_url(raw, clean, sizeof(clean))) {
-		return nil;
+	pthread_mutex_lock(&s_url_mu);
+	s_cached_ms = now_ms ? now_ms : 1u;
+	s_cached_valid = ok;
+	if (ok) {
+		strlcpy(s_cached_url, clean, sizeof(s_cached_url));
+	} else {
+		s_cached_url[0] = '\0';
 	}
-	return [NSString stringWithUTF8String:clean];
+	pthread_mutex_unlock(&s_url_mu);
+	return ok ? [NSString stringWithUTF8String:clean] : nil;
 }
 
 static NSDictionary *
@@ -13492,7 +13693,10 @@ hook_passd_psc_add_desc(id self, SEL _cmd, id desc, id completionHandler)
 		NSString *typeStr = [typeObj isKindOfClass:[NSString class]] ? (NSString *)typeObj : nil;
 		NSString *svcStr = nil;
 		if ([optsObj isKindOfClass:[NSDictionary class]]) {
-			id v = [(NSDictionary *)optsObj objectForKey:@"NSXPCStoreServiceName"];
+			id v = [(NSDictionary *)optsObj objectForKey:@"serviceName"];
+			if (![v isKindOfClass:[NSString class]]) {
+				v = [(NSDictionary *)optsObj objectForKey:@"NSXPCStoreServiceName"];
+			}
 			if ([v isKindOfClass:[NSString class]]) {
 				svcStr = (NSString *)v;
 			}
@@ -13506,6 +13710,7 @@ hook_passd_psc_add_desc(id self, SEL _cmd, id desc, id completionHandler)
 				SEL setURLSel = sel_registerName("setURL:");
 				SEL setOptSel = sel_registerName("setOption:forKey:");
 				SEL setCKSel = sel_registerName("setCloudKitContainerOptions:");
+				SEL setROSel = sel_registerName("setReadOnly:");
 				if ([copyDesc respondsToSelector:setTypeSel]) {
 					((void (*)(id, SEL, id))objc_msgSend)(copyDesc, setTypeSel, @"SQLite");
 				}
@@ -13513,7 +13718,14 @@ hook_passd_psc_add_desc(id self, SEL _cmd, id desc, id completionHandler)
 					((void (*)(id, SEL, id))objc_msgSend)(copyDesc, setURLSel,
 					    [NSURL fileURLWithPath:@"/dev/null"]);
 				}
+				if ([copyDesc respondsToSelector:setROSel]) {
+					((void (*)(id, SEL, BOOL))objc_msgSend)(copyDesc, setROSel, NO);
+				}
 				if ([copyDesc respondsToSelector:setOptSel]) {
+					((void (*)(id, SEL, id, id))objc_msgSend)(
+					    copyDesc, setOptSel, nil, @"serviceName");
+					((void (*)(id, SEL, id, id))objc_msgSend)(
+					    copyDesc, setOptSel, nil, @"agentOrDaemon");
 					((void (*)(id, SEL, id, id))objc_msgSend)(
 					    copyDesc, setOptSel, nil, @"NSXPCStoreServiceName");
 					((void (*)(id, SEL, id, id))objc_msgSend)(
@@ -13521,6 +13733,10 @@ hook_passd_psc_add_desc(id self, SEL _cmd, id desc, id completionHandler)
 					((void (*)(id, SEL, id, id))objc_msgSend)(
 					    copyDesc, setOptSel, nil,
 					    @"NSPersistentStoreRemoteChangeNotificationOptionKey");
+					((void (*)(id, SEL, id, id))objc_msgSend)(
+					    copyDesc, setOptSel, nil, @"NSPersistentHistoryTrackingKey");
+					((void (*)(id, SEL, id, id))objc_msgSend)(
+					    copyDesc, setOptSel, nil, @"NSReadOnlyPersistentStoreOption");
 				}
 				if ([copyDesc respondsToSelector:setCKSel]) {
 					((void (*)(id, SEL, id))objc_msgSend)(copyDesc, setCKSel, nil);
@@ -13555,7 +13771,10 @@ hook_passd_psc_add_type(id self, SEL _cmd, id storeType, id configuration, id st
 		NSString *typeStr = [storeType isKindOfClass:[NSString class]] ? (NSString *)storeType : nil;
 		NSString *svcStr = nil;
 		if ([options isKindOfClass:[NSDictionary class]]) {
-			id v = [(NSDictionary *)options objectForKey:@"NSXPCStoreServiceName"];
+			id v = [(NSDictionary *)options objectForKey:@"serviceName"];
+			if (![v isKindOfClass:[NSString class]]) {
+				v = [(NSDictionary *)options objectForKey:@"NSXPCStoreServiceName"];
+			}
 			if ([v isKindOfClass:[NSString class]]) {
 				svcStr = (NSString *)v;
 			}
@@ -13566,9 +13785,13 @@ hook_passd_psc_add_type(id self, SEL _cmd, id storeType, id configuration, id st
 			NSMutableDictionary *cleanOpts = [options isKindOfClass:[NSDictionary class]]
 			    ? [(NSDictionary *)options mutableCopy]
 			    : [NSMutableDictionary dictionary];
+			[cleanOpts removeObjectForKey:@"serviceName"];
+			[cleanOpts removeObjectForKey:@"agentOrDaemon"];
 			[cleanOpts removeObjectForKey:@"NSXPCStoreServiceName"];
 			[cleanOpts removeObjectForKey:@"NSXPCStoreDaemonize"];
 			[cleanOpts removeObjectForKey:@"NSPersistentStoreRemoteChangeNotificationOptionKey"];
+			[cleanOpts removeObjectForKey:@"NSPersistentHistoryTrackingKey"];
+			[cleanOpts removeObjectForKey:@"NSReadOnlyPersistentStoreOption"];
 			static int type_redirect_logged = 0;
 			if (__atomic_fetch_add(&type_redirect_logged, 1, __ATOMIC_RELAXED) < 4) {
 				rw_log("redwood_store[passd]: redirected CoreData sync NSXPCStore(%s) -> SQLite(/dev/null)\n",
@@ -14916,6 +15139,106 @@ static volatile uint32_t g_late_image_epoch = 0;
 static volatile int g_late_retry_armed = 0;
 static _Thread_local int t_in_bundle_rehook = 0;
 
+static BOOL
+hook_ic_env_yes(id self, SEL _cmd)
+{
+	(void)self;
+	(void)_cmd;
+	return YES;
+}
+
+static BOOL
+hook_ic_env_no(id self, SEL _cmd)
+{
+	(void)self;
+	(void)_cmd;
+	return NO;
+}
+
+static NSInteger (*orig_ic_env_network_type)(id, SEL);
+static NSInteger
+hook_ic_env_network_type(id self, SEL _cmd)
+{
+	NSInteger (*orig_fn)(id, SEL) = __atomic_load_n(&orig_ic_env_network_type, __ATOMIC_ACQUIRE);
+	NSInteger t = orig_fn != NULL ? orig_fn(self, _cmd) : 0;
+	return t == 0 ? 1000 : t;
+}
+
+static void
+install_music_env_hooks(void)
+{
+	static int s_done = 0;
+	if (s_done) {
+		return;
+	}
+	if (strcmp(g_proc, "Music") != 0 && strcmp(g_proc, "itunescloudd") != 0) {
+		s_done = 1;
+		return;
+	}
+	if (objc_getClass("ICEnvironmentMonitor") == Nil) {
+		return;
+	}
+	int cnt = 0;
+	IMP dummy = NULL;
+	cnt += rw_hook_method("ICEnvironmentMonitor", "isRemoteServerLikelyReachable", false,
+	    (IMP)hook_ic_env_yes, &dummy) ? 1 : 0;
+	cnt += rw_hook_method("ICEnvironmentMonitor", "isWiFiAssociated", false,
+	    (IMP)hook_ic_env_yes, &dummy) ? 1 : 0;
+	cnt += rw_hook_method("ICEnvironmentMonitor", "isWiFiActive", false,
+	    (IMP)hook_ic_env_yes, &dummy) ? 1 : 0;
+	cnt += rw_hook_method("ICEnvironmentMonitor", "isNetworkConstrained", false,
+	    (IMP)hook_ic_env_no, &dummy) ? 1 : 0;
+	cnt += rw_hook_method("ICEnvironmentMonitor", "networkType", false,
+	    (IMP)hook_ic_env_network_type, (IMP *)&orig_ic_env_network_type) ? 1 : 0;
+	if (cnt > 0) {
+		s_done = 1;
+		rw_log("redwood_store[%s]: hooked ICEnvironmentMonitor (%d methods)\n", g_proc, cnt);
+	}
+}
+
+static void (*orig_cametal_set_pixel_format)(id, SEL, NSUInteger);
+static void
+hook_cametal_set_pixel_format(id self, SEL _cmd, NSUInteger fmt)
+{
+	/* Avoid CAMetalLayerInvalid ('unsupported extended range format') in Weather on iPadOS 17 */
+	if (fmt >= 550u && fmt <= 555u) {
+		static int s_wfmt_log = 0;
+		if (__atomic_fetch_add(&s_wfmt_log, 1, __ATOMIC_RELAXED) < 4) {
+			rw_log("redwood_store[%s]: CAMetalLayer setPixelFormat %lu -> 80 (BGRA8Unorm)\n",
+			    g_proc, (unsigned long)fmt);
+		}
+		fmt = 80u;
+	}
+	void (*orig_fn)(id, SEL, NSUInteger) =
+	    __atomic_load_n(&orig_cametal_set_pixel_format, __ATOMIC_ACQUIRE);
+	if (orig_fn != NULL) {
+		orig_fn(self, _cmd, fmt);
+	}
+}
+
+static void
+install_weather_metal_layer_hooks(void)
+{
+	static int s_done = 0;
+	if (s_done) {
+		return;
+	}
+	if (strcmp(g_proc, "Weather") != 0 &&
+	    strcmp(g_proc, "WeatherWidget") != 0 &&
+	    strcmp(g_proc, "WeatherPoster") != 0) {
+		s_done = 1;
+		return;
+	}
+	if (objc_getClass("CAMetalLayer") == Nil) {
+		return;
+	}
+	if (rw_hook_method("CAMetalLayer", "setPixelFormat:", false,
+	        (IMP)hook_cametal_set_pixel_format, (IMP *)&orig_cametal_set_pixel_format)) {
+		s_done = 1;
+		rw_log("redwood_store[%s]: hooked CAMetalLayer.setPixelFormat:\n", g_proc);
+	}
+}
+
 static void
 rw_install_all_objc_hooks(void)
 {
@@ -14941,6 +15264,8 @@ rw_install_all_objc_hooks(void)
 	install_store_hooks();
 	install_anisette_hooks();
 	install_appstored_download_hooks();
+	install_music_env_hooks();
+	install_weather_metal_layer_hooks();
 	pthread_mutex_unlock(&g_store_hook_lock);
 }
 
@@ -15272,12 +15597,20 @@ redwood_store26_init(void)
 	}
 	g_is_store_proc = g_is_appstore || g_is_accountsd ||
 	    strcmp(g_proc, "Music") == 0 ||
+	    strcmp(g_proc, "Podcasts") == 0 ||
+	    strcmp(g_proc, "Books") == 0 ||
+	    strcmp(g_proc, "AppleTV") == 0 ||
+	    strcmp(g_proc, "TV") == 0 ||
+	    strcmp(g_proc, "Stocks") == 0 ||
 	    strcmp(g_proc, "itunescloudd") == 0 ||
 	    strcmp(g_proc, "appstored") == 0 ||
 	    strcmp(g_proc, "amsaccountsd") == 0 ||
 	    strcmp(g_proc, "amsengagementd") == 0 ||
 	    strcmp(g_proc, "storekitd") == 0 ||
 	    strcmp(g_proc, "jetpackassetd") == 0 ||
+	    strcmp(g_proc, "bookassetd") == 0 ||
+	    strcmp(g_proc, "bookdatastored") == 0 ||
+	    strcmp(g_proc, "storebookkeeperd") == 0 ||
 	    strcmp(g_proc, "itunesstored") == 0;
 	if (rw_store_proc_needs_storefront(g_is_store_proc)) {
 		rw_load_storefront();
@@ -15285,11 +15618,20 @@ redwood_store26_init(void)
 	g_needs_kc_compat = g_is_akd || g_is_accountsd || g_is_appleaccountd ||
 	    g_is_appstore ||
 	    strcmp(g_proc, "Music") == 0 ||
+	    strcmp(g_proc, "Podcasts") == 0 ||
+	    strcmp(g_proc, "Books") == 0 ||
+	    strcmp(g_proc, "AppleTV") == 0 ||
+	    strcmp(g_proc, "TV") == 0 ||
+	    strcmp(g_proc, "Stocks") == 0 ||
 	    strcmp(g_proc, "itunescloudd") == 0 ||
 	    strcmp(g_proc, "itunesstored") == 0 ||
 	    strcmp(g_proc, "appstored") == 0 ||
 	    strcmp(g_proc, "amsaccountsd") == 0 ||
 	    strcmp(g_proc, "amsengagementd") == 0 ||
+	    strcmp(g_proc, "jetpackassetd") == 0 ||
+	    strcmp(g_proc, "bookassetd") == 0 ||
+	    strcmp(g_proc, "bookdatastored") == 0 ||
+	    strcmp(g_proc, "storebookkeeperd") == 0 ||
 	    strcmp(g_proc, "storekitd") == 0;
 
 	rw_install_all_objc_hooks();

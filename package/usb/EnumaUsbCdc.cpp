@@ -2783,10 +2783,15 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
     } else if (strncmp(cmd, "orient ", 7) == 0) {
         const char *p = cmd + 7;
         while (*p == ' ' || *p == '\t') ++p;
-        if (p[0] < '1' || p[0] > '4' || (p[1] != '\0' && p[1] != ' ' && p[1] != '\t')) {
-            tx_enqueue_str(c, "ERR_ORIENT usage: orient <1..4>\r\n");
-        } else if (!&enuma_slpi_inject_orient) {
+        if (!&enuma_slpi_inject_orient) {
             tx_enqueue_str(c, "ERR_ORIENT_NOT_LINKED\r\n");
+        } else if (strncmp(p, "auto", 4) == 0 && (p[4] == '\0' || p[4] == ' ' || p[4] == '\t')) {
+            const int rc = enuma_slpi_inject_orient(0u);
+            char line[64];
+            snprintf(line, sizeof(line), "ORIENT_OK o=auto rc=%d\r\n", rc);
+            tx_enqueue_str(c, line);
+        } else if (p[0] < '1' || p[0] > '4' || (p[1] != '\0' && p[1] != ' ' && p[1] != '\t')) {
+            tx_enqueue_str(c, "ERR_ORIENT usage: orient <1..4|auto>\r\n");
         } else {
             const uint32_t o = static_cast<uint32_t>(p[0] - '0');
             const int rc = enuma_slpi_inject_orient(o);
@@ -3296,7 +3301,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         }
         tx_enqueue_str(c, "=== END BT ===\r\n");
     } else if (strcmp(cmd, "help") == 0) {
-        tx_enqueue_str(c, "commands: ping | status | batt | torch [0..1000] | bt | psci [0..4] | dpu | fps | fps-reset | gpu | wifi | bb | audio | audio-retry | audio-tone | rtc | rtc-set <epoch> | tap | swipe | key | snap [preview|full] | ls | cat | klog | trace-start | trace-stop | trace-dump | fw-open | fw-hex | fw-close | temp | crash | fastboot | reboot-fastboot | reboot | help\r\n");
+        tx_enqueue_str(c, "commands: ping | status | batt | torch [0..1000] | bt | psci [0..4] | dpu | fps | fps-reset | gpu | wifi | bb | audio | audio-retry | audio-tone | orient <1..4|auto> | rtc | rtc-set <epoch> | tap | swipe | key | snap [preview|full] | ls | cat | klog | trace-start | trace-stop | trace-dump | fw-open | fw-hex | fw-close | temp | crash | fastboot | reboot-fastboot | reboot | help\r\n");
     } else if (cmd[0] != '\0') {
         tx_enqueue_str(c, "unknown command (try: ping, status, dpu, fastboot, reboot, help)\r\n");
     }

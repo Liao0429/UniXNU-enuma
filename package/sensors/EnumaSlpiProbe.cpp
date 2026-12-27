@@ -95,6 +95,7 @@ void           *gAlsSinkCtx   = nullptr;
 volatile uint32_t gHidPendingAccel  = 0u;
 volatile uint32_t gHidPendingGyro   = 0u;
 volatile uint32_t gHidPendingOrient = 0xFFu;
+volatile int32_t gOrientOverride = -1;
 volatile uint32_t gHidPendingAls    = 0u;
 uint32_t gHidLastAccelMs = 0u;
 uint32_t gHidLastGyroMs  = 0u;
@@ -2231,7 +2232,7 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                 }
                 if (g.telemLock) IOLockUnlock(g.telemLock);
 
-                if (orientChanged) {
+                if (orientChanged && __atomic_load_n(&gOrientOverride, __ATOMIC_ACQUIRE) < 0) {
                     __atomic_store_n(&gHidPendingOrient, newOrient, __ATOMIC_RELEASE);
                 }
                 __atomic_store_n(&gHidPendingAccel, 1u, __ATOMIC_RELEASE);
@@ -3442,7 +3443,25 @@ void native_orient_set_sink(void (*fn)(void *, uint32_t), void *ctx) {
 }
 
 extern "C" int enuma_slpi_inject_orient(uint32_t orient) {
+    /* orient == 0 means auto (clear software override and restore physical SLPI orient) */
+    if (orient == 0u) {
+        __atomic_store_n(&gOrientOverride, -1, __ATOMIC_RELEASE);
+        uint32_t restore = g.orientFilterInited ? g.orientFilter.current : g.orient;
+        if (restore < 1u || restore > 4u) restore = ENUMA_ORIENT_PORTRAIT;
+        IOLock *slock = getSinkLock();
+        if (slock) IOLockLock(slock);
+        OrientHidSinkFn ofn = __atomic_load_n(&gOrientSinkFn, __ATOMIC_ACQUIRE);
+        void *octx = __atomic_load_n(&gOrientSinkCtx, __ATOMIC_ACQUIRE);
+        if (ofn) {
+            ofn(octx, restore);
+        } else {
+            __atomic_store_n(&gHidPendingOrient, restore, __ATOMIC_RELEASE);
+        }
+        if (slock) IOLockUnlock(slock);
+        return ofn ? 0 : 1;
+    }
     if (orient < 1u || orient > 4u) return -1;
+    __atomic_store_n(&gOrientOverride, static_cast<int32_t>(orient), __ATOMIC_RELEASE);
     IOLock *slock = getSinkLock();
     if (slock) IOLockLock(slock);
     OrientHidSinkFn ofn = __atomic_load_n(&gOrientSinkFn, __ATOMIC_ACQUIRE);

@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "b19ec8c22f470e357a168d259247a52f8e71e7ededc6ae38a97c39d111d7891c",
+      "sha256": "2271b50cf57cf9b7e7c838e9d05d9d1cdf109072ba15d4d5fc5a1ff9aef5e859",
       "bytes": 148670
     },
     {
@@ -187,7 +187,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "06126aa9ebfafab123a23654fb247bec3b359b1cf80b025b85285fc3c5051ae6",
+          "sha256": "78cc02b1ba0af35c6583f6277a29b742b9184998ed45cf97106d88491376c827",
           "kind": "patched-source"
         },
         {
@@ -777,7 +777,7 @@
         },
         {
           "path": "profiles/enuma/arkv-objects.py",
-          "sha256": "d8db8577d851aadf583addf07cc571d40398e1d7b747532c6a7b511d7e2b0e25",
+          "sha256": "5b253992730812a3c600afa2e5b3f3aa9608791a70449093b56edf4aaf58701c",
           "kind": "source"
         },
         {
@@ -2644,7 +2644,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "06126aa9ebfafab123a23654fb247bec3b359b1cf80b025b85285fc3c5051ae6",
+          "sha256": "78cc02b1ba0af35c6583f6277a29b742b9184998ed45cf97106d88491376c827",
           "kind": "patched-source"
         },
         {
@@ -3023,7 +3023,7 @@
         },
         {
           "path": "patches/xnu",
-          "sha256": "06126aa9ebfafab123a23654fb247bec3b359b1cf80b025b85285fc3c5051ae6",
+          "sha256": "78cc02b1ba0af35c6583f6277a29b742b9184998ed45cf97106d88491376c827",
           "kind": "patched-source"
         },
         {

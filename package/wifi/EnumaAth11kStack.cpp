@@ -272,14 +272,31 @@ bool arenaInit() {
     }
     const bool coherent = (&enuma_wcn_wifi_is_coherent != nullptr) && enuma_wcn_wifi_is_coherent();
     if (coherent) {
+        constexpr size_t kCohStreamBytes = 40u << 20;
         IODeviceMemory *mem = IODeviceMemory::withRange(pa, bytes);
         gArena.map = mem ? mem->map(kIOMapAnywhere | kIOMapCopybackCache) : nullptr;
         gArena.cached = (gArena.map != nullptr);
         if (mem) mem->release();
         if (!gArena.map) return false;
-        gArena.va = reinterpret_cast<uint8_t *>(gArena.map->getVirtualAddress());
+        uint8_t *baseVa = reinterpret_cast<uint8_t *>(gArena.map->getVirtualAddress());
+        size_t arenaBytes = static_cast<size_t>(bytes);
+        if (arenaBytes >= (kCohStreamBytes + (16u << 20))) {
+            if (!gStreamLock) gStreamLock = IOSimpleLockAlloc();
+            if (gStreamLock) {
+                arenaBytes -= kCohStreamBytes;
+                gStream.map = nullptr;
+                gStream.va = baseVa + arenaBytes;
+                gStream.pa = pa + arenaBytes;
+                gStream.bytes = kCohStreamBytes;
+                gStream.next = 0u;
+                gStream.live = gStream.peak = gStream.failures = 0u;
+                bzero(gStream.freeList, sizeof(gStream.freeList));
+                gStream.enabled = true;
+            }
+        }
+        gArena.va = baseVa;
         gArena.pa = pa;
-        gArena.bytes = static_cast<size_t>(bytes);
+        gArena.bytes = arenaBytes;
         gArena.blocks = static_cast<Arena::Block *>(IOMallocData(kArenaBlocks * sizeof(Arena::Block)));
         if (!gArena.blocks) return false;
         gArena.blocks[0] = {4096u, static_cast<uint32_t>(gArena.bytes - 4096u), false};
@@ -287,7 +304,8 @@ bool arenaInit() {
         gArena.used = gArena.peak = 4096u;
         gArena.failures = 0u;
         bzero(gArena.va, 4096u);
-        pLog(6, "wifi: DMA 64M COH_WB arena (CB6 S1)");
+        pLog(6, gStream.enabled ? "wifi: DMA 24M COH_WB arena + 40M COH_WB slab (CB6 S1)"
+                                : "wifi: DMA 64M COH_WB arena (CB6 S1)");
         return true;
     }
     uint32_t wantCached = 0u;
@@ -406,7 +424,9 @@ void pDmaFree(size_t, void *p, uint64_t) {
 
 uint64_t pDmaMap(void *p, size_t n, int dir) {
     if (inStream(p)) {
-        cacheLines(static_cast<const uint8_t *>(p), n, dir != 1 /* DMA_TO_DEVICE */);
+        if (!gArena.cached) {
+            cacheLines(static_cast<const uint8_t *>(p), n, dir != 1 /* DMA_TO_DEVICE */);
+        }
         return gStream.pa + static_cast<uint64_t>(static_cast<uint8_t *>(p) - gStream.va);
     }
     if (static_cast<uint8_t *>(p) < gArena.va ||

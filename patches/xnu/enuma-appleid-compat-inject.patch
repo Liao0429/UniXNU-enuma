@@ -9,7 +9,7 @@ Reuses security/mac_base.c AMFI call 90 hook from enuma-amfi-dyld-inject.patch.
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -2044,6 +2044,47 @@ grade:
+@@ -2044,6 +2044,63 @@ grade:
  	}
  #endif
  
@@ -36,7 +36,23 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +						"/Stocks.app/Stocks",
 +						"/StocksWidget.appex/StocksWidget",
 +						"/Maps.app/Maps",
++						"/Podcasts.app/Podcasts",
++						"/Books.app/Books",
++						"/AppleTV.app/AppleTV",
++						"/TV.app/TV",
++						"/Tips.app/Tips",
++						"/Translate.app/Translate",
 +						"/com.apple.weatherkit.authservice",
++						"/amsengagementd",
++						"/jetpackassetd",
++						"/bookassetd",
++						"/bookdatastored",
++						"/storebookkeeperd",
++						"/tipsd",
++						"/translationd",
++						"/weatherd",
++						"/passd",
++						"/itunescloudd",
 +					};
 +					size_t nlen = strlen(fpath);
 +					for (size_t i = 0; i < sizeof(enuma_appleid_suffixes) / sizeof(enuma_appleid_suffixes[0]); ++i) {

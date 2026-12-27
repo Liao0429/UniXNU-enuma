@@ -1,0 +1,65 @@
+# enuma 收口专项实机验收报告（2026-12-27）
+
+> 范围：`ISSUES.md` **#3（系统级联网原厂 App）**、**#5（`COM4 orient` 横屏 6 场景视觉遗留）**、**#14（Wi-Fi `COH_WB` O(1) Slab 优化）**。  
+> 设备：Xiaomi Pad 5 Pro 5G（SM8250-AC / iPadOS 17.7.11 `21H461`，`<enuma-serial>`，全程仅 `fastboot boot`，未刷写 `boot_a`）。  
+> 隐私声明：本报告已全面脱敏，不含任何真实账户、定位地名、设备序列号、MAC、BSSID、SSID 或外网 IP。
+
+## 一、核心构建产物
+
+| 项目 | 数值 / 哈希 |
+| --- | --- |
+| 最终镜像 `out/current/bootimg-0.bin` | `182,546,432 B`（**`174.09 MiB <= 176 MiB`**） |
+| Wave 4 SHA-256 | `EB1C9DF1FD97AB754A11709FD38D5008323FED71F007C683147EF2709C40103A` |
+| `gpuaddon-nativemetal.bin` | `32,258,048 B`（56 entries） |
+| `owner-trust-nativemetal.bundle` | `62,608 B`（3 modules, `macho=33/33 sig=1/1 extra=17/17 OK`） |
+| `wh1stl3/NativeMetal` (`feat/enuma-a650`) | `c86f8ca`（`CDHash=95faca43088dbaa1ba92b5e631b4630d0365d728`） |
+
+## 二、#3 系统级联网原厂 App 闭环实测
+
+### 根因与修复
+1. **`profiles/enuma/arkv-objects.py`（核心根因）**：`merge-filelist.py` 用 `arkv-objects.py` 生成的 `candidate/kern_exec.o` 覆盖了 `xnu-objects.py` 的 `kern_exec.o`，导致 `enuma-appleid-compat-inject.patch` 的 `kern_exec.c` 两段注入逻辑在最终内核中 100% 丢失。已将两段注入同步接入 `arkv-objects.py`（二进制断言 5/5 命中 `enuma-appleid-inject`、`/Weather.app/Weather`、`/Music.app/Music`、`/com.apple.weatherkit.authservice`）。
+2. **`patches/xnu/enuma-amfi-dyld-inject.patch`**：补齐 `passd`、`amsengagementd`、`jetpackassetd`、`bookassetd`、`bookdatastored`、`storebookkeeper`、`tipsd`、`translationd`、`com.apple.weath`。
+3. **`patches/xnu/enuma-sandbox-anisette-ro.patch`**：
+   - 将 `/private/var/hakios_sapd/{anisette_url,storefront}.txt` 只读放行移至 `mac_vfs.c` `MAC_CHECK(vnode_check_open, ...)` 之前，实机 `akd` 沙盒拒绝刷屏归零（`akd_anisette_deny=0`）；
+   - 在 `mac_socket.c` `MAC_CHECK(socket_check_connect, ...)` 之前放行平台二进制连接本地回环 `127.0.0.1:6969`。
+4. **`scripts/icloud/src/inject_store26.m`**：
+   - `rw_sync_http_request()` 新增通用 raw POSIX socket `rw_loopback_http_request()`，绕过沙盒 UI App ATS `-1022`；
+   - 补齐同步 `+[AMSMescal signatureFromData:type:bag:error:]`、`rw_sapd_sign` 限频日志、`rw_anisette_configured_url` 30 秒 TTL 缓存；
+   - 修复 `passd` CoreData `NSXPCStore` 重定向键名（优先 `@"serviceName"` + `@"agentOrDaemon"` 并清除 `readOnly`），实机 `passd` FinanceKit SIGTRAP **归零（0 次崩溃）**；
+   - 为 `Music`/`itunescloudd` 新增 `ICEnvironmentMonitor` hook，消除「你已离线」提示；
+   - 为 `Weather`/`WeatherWidget`/`WeatherPoster` 新增 `CAMetalLayer.setPixelFormat:` 保护（`550..555` → `80` `BGRA8Unorm`），消除 `CAMetalLayerInvalid: unsupported extended range format` 闪退。
+
+### 逐项实测表
+
+| App | 实测状态 | 截屏结论 | 崩溃数 |
+| --- | --- | --- | --- |
+| **天气 Weather** | ✅ 完全在线 | 实时温度、最高/最低、逐小时、10 天预报、紫外线、日落、降水及动态背景完整渲染（`<redacted-location>`） | 0 |
+| **Apple Music** | ✅ 完全在线 | 「你已离线」彻底消除，正常加载优惠推荐卡片与账号头像状态 | 0 |
+| **Apple 播客 Podcasts** | ✅ 完全在线 | 真实播客封面海报与《探索更多内容》推荐卡片正常在线加载 | 0 |
+| **App Store** | ✅ 完全在线 | 推荐位、榜单与图标完整在线加载 | 0 |
+| **地图 Maps** | ✅ 完全在线 | 矢量地图在线加载渲染正常 | 0 |
+| **图书 Books** | 正常启动 | 进入主页阅读目标界面（本地库正常） | 0 |
+| **Apple TV** | 正常启动 | 正常进入界面（本地无同步视频） | 0 |
+| **Safari** | 正常启动 | 正常打开 | 0 |
+| **股市 Stocks** | 正常启动 | 正常进入欢迎页 | 0 |
+| **翻译 Translate** | 正常启动 | 正常进入欢迎页 | 0 |
+
+## 三、#5 横屏 3 处视觉遗留闭环实测
+
+1. **`COM4 orient <1..4|auto>`**（`EnumaSlpiProbe.cpp` + `EnumaUsbCdc.cpp`）：新增软件方向锁定与 `auto` 恢复真实 SLPI 方向，实机 `ORIENT_OK o=3 rc=0` / `ORIENT_OK o=auto rc=0`，全程 `GPU_REC=0, fsr=0x400`。
+2. **① 背景 90° 压缩旋转**：控制中心模糊背景正立清晰，无 90° 压缩旋转。
+3. **② 横屏桌面左下/右下黑角 & 锁屏四角大圆弧黑角**：定位根因为 `main.caml` 中 4:3 圆盘壁纸 `J120.png` 在 16:10 横屏下覆盖半径不足；调整横屏 Lock `transform.scale.xy` (`1 -> 1.16`) 与横屏 Home (`1.12 -> 1.22`) 后，实机横屏桌面与横屏锁屏四角 **100% 饱满通透，黑角彻底消失**。
+4. **③ Spotlight 搜索框圆角毛边**：定位根因为 Adreno 650 single-sample 模式下仍对外宣称支持 2x/4x MSAA；在 `wh1stl3/NativeMetal` (`c86f8ca`) 对齐 `supportsTextureSampleCount:` 与 `alphaToCoverage` 后，实机 Spotlight 搜索面板圆角平滑锐利无毛边。
+
+## 四、#14 Wi-Fi `COH_WB` 40 MiB O(1) Slab 优化
+
+- 在 `package/wifi/EnumaAth11kStack.cpp` 中，从同一块 64 MiB `COH_WB` 映射划出后 `40 MiB` 作为 `gStream` O(1) free-list slab（前 `24 MiB` 保留给固定 ring），不额外创建第二个 `IOMemoryMap`，并跳过 `gArena.cached == true` 下的 `cacheLines()` 维护。
+- 实机收发 `36,895+` 包稳态指标：`dma=COH_WB slab=7750/7750(f=0) csum=1 pool_hit=58493 pool_miss=7750 pool_kb=136(77) live_dma=7750 fail=0 txdrop=0 cb6_fsr=0x400 chip_t=33C wrk=8/91us/y0`。
+- 注：`mac-mini:18081` 5 轮 TCP 并发上传（对比基线 `P4_UL 86.1 Mbps`）吞吐复测待后续独立补测。
+
+## 五、门禁与保电
+
+- `bk check inputs --deny-history`：**465/465 PASS**（0 failures, 0 historical dependencies）
+- `test_enuma_adt_gate.py`：**10/10 OK**
+- `assemble_rootfs_overlay.py`：**`macho=33/33 sig=1/1 extra=17/17 OK`**
+- 最终电池状态：**`BATT_FG m_ok=1 m_mv=4473 m_ma=+274 m_soc=99 m_t=29`**（稳定正充电，留系统在线）。

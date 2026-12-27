@@ -9,7 +9,7 @@ diff --git a/security/mac_base.c b/security/mac_base.c
  #include <sys/vnode.h>
  #include <sys/vnode_internal.h>
  #include <sys/vfs_context.h>
-@@ -1614,6 +1615,38 @@
+@@ -1614,6 +1615,53 @@
  	}
  
  done:
@@ -29,8 +29,23 @@ diff --git a/security/mac_base.c b/security/mac_base.c
 +	     strcmp(p->p_name, "Stocks") == 0 ||
 +	     strcmp(p->p_name, "StocksWidget") == 0 ||
 +	     strcmp(p->p_name, "Maps") == 0 ||
++	     strcmp(p->p_name, "Podcasts") == 0 ||
++	     strcmp(p->p_name, "Books") == 0 ||
++	     strcmp(p->p_name, "AppleTV") == 0 ||
++	     strcmp(p->p_name, "TV") == 0 ||
++	     strcmp(p->p_name, "Tips") == 0 ||
++	     strcmp(p->p_name, "Translate") == 0 ||
 +	     strcmp(p->p_name, "AppStore") == 0 ||
-+	     strcmp(p->p_name, "storekitd") == 0) &&
++	     strcmp(p->p_name, "storekitd") == 0 ||
++	     strcmp(p->p_name, "passd") == 0 ||
++	     strcmp(p->p_name, "amsengagementd") == 0 ||
++	     strcmp(p->p_name, "jetpackassetd") == 0 ||
++	     strcmp(p->p_name, "bookassetd") == 0 ||
++	     strcmp(p->p_name, "bookdatastored") == 0 ||
++	     strncmp(p->p_name, "storebookkeeper", 15) == 0 ||
++	     strcmp(p->p_name, "tipsd") == 0 ||
++	     strcmp(p->p_name, "translationd") == 0 ||
++	     strncmp(p->p_name, "com.apple.weath", 15) == 0) &&
 +	    csproc_get_platform_binary(p)) {
 +		struct {
 +			uint64_t input;
