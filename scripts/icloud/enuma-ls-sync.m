@@ -21,7 +21,6 @@
 
 static const char *kLogPath = "/private/var/log/enuma-ls-sync.log";
 static NSString *const kAppsRoot = @"/private/var/containers/Bundle/Application";
-static NSString *const kDataRoot = @"/private/var/mobile/Containers/Data/Application";
 static NSString *const kLegacyPrefix = @"org.unixnu.enuma.";
 
 static FILE *openLogFile(void) {
@@ -60,50 +59,6 @@ static void logLine(const char *fmt, ...) {
     va_end(ap);
     fputc('\n', f);
     fclose(f);
-}
-
-static NSDictionary<NSString *, NSString *> *buildDataContainerMap(NSFileManager *fm,
-                                                                   unsigned int *outDirs,
-                                                                   unsigned int *outMetaOk,
-                                                                   unsigned int *outMetaFail) {
-    NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
-    NSError *dirErr = nil;
-    NSArray<NSString *> *uuids = [fm contentsOfDirectoryAtPath:kDataRoot error:&dirErr];
-    unsigned int dirs = 0, metaOk = 0, metaFail = 0;
-    if (!uuids && dirErr) {
-        logLine("datacontainer list err: %s", dirErr.localizedDescription.UTF8String);
-    }
-    for (NSString *uuid in uuids) {
-        if ([uuid hasPrefix:@"."]) {
-            continue;
-        }
-        ++dirs;
-        NSString *dataPath = [kDataRoot stringByAppendingPathComponent:uuid];
-        NSString *metaPath = [dataPath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
-        NSError *rErr = nil;
-        NSData *raw = [NSData dataWithContentsOfFile:metaPath options:0 error:&rErr];
-        NSDictionary *meta = nil;
-        if (raw) {
-            meta = [NSPropertyListSerialization propertyListWithData:raw options:0 format:NULL error:&rErr];
-        }
-        if (![meta isKindOfClass:[NSDictionary class]]) {
-            if (metaFail == 0 && rErr) {
-                logLine("datacontainer first meta err (%s): %s",
-                        uuid.UTF8String, rErr.localizedDescription.UTF8String);
-            }
-            ++metaFail;
-            continue;
-        }
-        ++metaOk;
-        NSString *bid = meta[@"MCMMetadataIdentifier"];
-        if ([bid isKindOfClass:[NSString class]] && bid.length > 0 && !map[bid]) {
-            map[bid] = dataPath;
-        }
-    }
-    if (outDirs) *outDirs = dirs;
-    if (outMetaOk) *outMetaOk = metaOk;
-    if (outMetaFail) *outMetaFail = metaFail;
-    return map;
 }
 
 static void migrateAutoLockPrefsIfNeeded(void) {

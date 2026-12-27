@@ -738,14 +738,13 @@ enuma_unlink_ls_csstores_in_parent(proc_t p, uint64_t scratch, const char *paren
 }
 
 static void
-enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch)
+enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch, int force_drop)
 {
-    /* Keep ls_opt=1 by default: preserving .csstore across boots on 21H461 triggers
-     * SpringBoard NSInvalidArgumentException (-[__NSSetM removeObject:]: object cannot be nil)
-     * crash loop (verified twice on device, CRASH total=30). Pass ls-store=0 to test persistence. */
-    uint32_t ls_opt = 1;
+    /* Stage 2: test ls-store=0 with Phase 2A (kernel DYLD_INSERT_LIBRARIES) + Phase 2B
+     * (no MNT_DONTBROWSE on /Applications + native_reported_fsid). Pass ls-store=1 to fall back. */
+    uint32_t ls_opt = 0;
     (void)PE_parse_boot_argn("ls-store", &ls_opt, sizeof(ls_opt));
-    if (ls_opt == 0) {
+    if (ls_opt == 0 && !force_drop) {
         printf("enuma ls-store-drop: skip (boot-arg)\n");
         return;
     }
@@ -755,7 +754,264 @@ enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch)
     removed += enuma_unlink_ls_csstores_in_parent(p, scratch, "/private/var/mobile/Containers/Data/InternalDaemon", drop_user, drop_sys);
     removed += enuma_unlink_ls_csstores_in_parent(p, scratch, "/private/var/containers/Data/InternalDaemon", drop_user, drop_sys);
 
-    printf("enuma ls-store-drop: removed=%u\n", removed);
+    printf("enuma ls-store-drop: removed=%u%s\n", removed, (ls_opt == 0 && force_drop) ? " (forced-after-purge)" : "");
+}
+
+static int
+enuma_buf_contains_ascii(const char *buf, size_t buf_len, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (nlen == 0 || buf_len < nlen) {
+        return 0;
+    }
+    for (size_t i = 0; i + nlen <= buf_len; ++i) {
+        if (buf[i] == needle[0] && memcmp(buf + i, needle, nlen) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+enuma_is_legacy_sideload_app_name(const char *name)
+{
+    return strcmp(name, "IPAInstaller.app") == 0 ||
+           strcmp(name, "EnumaAppSyncTest.app") == 0 ||
+           strcmp(name, "AppSyncTest.app") == 0;
+}
+
+static int
+enuma_is_legacy_sideload_bid_in_plist(proc_t p, uint64_t scratch, const char *plist_path)
+{
+    size_t plen = strlen(plist_path) + 1;
+    if (plen > 512 || copyout(plist_path, scratch, plen) != 0) {
+        return 0;
+    }
+    struct open_args oa = {.path = scratch, .flags = O_RDONLY | O_NOFOLLOW, .mode = 0};
+    int32_t fd = -1;
+    if (open(p, &oa, &fd) != 0 || fd < 0) {
+        return 0;
+    }
+    struct read_args ra = {.fd = fd, .cbuf = scratch + 0x200, .nbyte = 4096};
+    user_ssize_t nrd = 0;
+    int rerr = read(p, &ra, &nrd);
+    struct close_args cl = {.fd = fd};
+    int32_t cres = 0;
+    (void)sys_close(p, &cl, &cres);
+    if (rerr != 0 || nrd <= 0 || nrd > 4096) {
+        return 0;
+    }
+    static char buf[4096];
+    if (copyin(scratch + 0x200, buf, (size_t)nrd) != 0) {
+        return 0;
+    }
+    /* Strict allowlist only — never match broad "org.unixnu.enuma." (Audio HAL uses org.unixnu.enuma.audio.driver). */
+    return enuma_buf_contains_ascii(buf, (size_t)nrd, "org.unixnu.enuma.ipainstaller") ||
+           enuma_buf_contains_ascii(buf, (size_t)nrd, "org.unixnu.enuma.appsynctest");
+}
+
+static int
+enuma_rm_tree_bounded(proc_t p, uint64_t scratch, const char *path, int depth)
+{
+    if (depth > 12) {
+        return ELOOP;
+    }
+    vfs_context_t ctx = vfs_context_current();
+    vnode_t vp = NULLVP;
+    int err = vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, ctx);
+    if (err != 0 || vp == NULLVP) {
+        return err ? err : ENOENT;
+    }
+    int is_dir = vnode_isdir(vp);
+    if (!is_dir) {
+        vnode_put(vp);
+        size_t plen = strlen(path) + 1;
+        if (plen > 512 || copyout(path, scratch, plen) != 0) {
+            return ENAMETOOLONG;
+        }
+        struct unlink_args ua = {.path = scratch};
+        int32_t ures = 0;
+        return unlink(p, &ua, &ures);
+    }
+
+    /* Single-threaded PID 1 context: index static buffers by depth (0..12) to stay well
+     * inside the 16 KiB arm64 kernel stack. Cap 128 entries per level. */
+    static char s_names[13][128][64];
+    static char s_rdbuf[2048];
+    static char s_child[13][512];
+    char (*names)[64] = s_names[depth];
+    unsigned found = 0;
+    uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
+    int eof = 0;
+    int rd_err = 0;
+    while (uio && !eof && found < 128) {
+        uio_reset(uio, uio_offset(uio), UIO_SYSSPACE, UIO_READ);
+        uio_addiov(uio, CAST_USER_ADDR_T(s_rdbuf), sizeof(s_rdbuf));
+        int entries = 0;
+        rd_err = VNOP_READDIR(vp, uio, 0, &eof, &entries, ctx);
+        if (rd_err != 0) {
+            break;
+        }
+        size_t used = sizeof(s_rdbuf) - (size_t)uio_resid(uio);
+        if (used == 0) {
+            break;
+        }
+        for (size_t at = 0; at + offsetof(struct dirent, d_name) <= used && found < 128;) {
+            const struct dirent *de = (const struct dirent *)(s_rdbuf + at);
+            if (!de->d_reclen || at + de->d_reclen > used) {
+                break;
+            }
+            if (de->d_namlen > 0 && de->d_namlen < 64 &&
+                !(de->d_namlen == 1 && de->d_name[0] == '.') &&
+                !(de->d_namlen == 2 && de->d_name[0] == '.' && de->d_name[1] == '.')) {
+                memcpy(names[found], de->d_name, de->d_namlen);
+                names[found++][de->d_namlen] = '\0';
+            }
+            at += de->d_reclen;
+        }
+    }
+    if (uio) {
+        uio_free(uio);
+    }
+    vnode_put(vp);
+    if (rd_err != 0) {
+        return rd_err;
+    }
+
+    char *child = s_child[depth];
+    for (unsigned i = 0; i < found; ++i) {
+        int n = snprintf(child, 512, "%s/%s", path, names[i]);
+        if (n <= 0 || n >= 512) {
+            continue;
+        }
+        (void)enuma_rm_tree_bounded(p, scratch, child, depth + 1);
+    }
+
+    size_t plen = strlen(path) + 1;
+    if (plen > 512 || copyout(path, scratch, plen) != 0) {
+        return ENAMETOOLONG;
+    }
+    struct rmdir_args ra = {.path = scratch};
+    int32_t rres = 0;
+    return rmdir(p, &ra, &rres);
+}
+
+static void
+enuma_purge_legacy_sideload_apps(proc_t p, uint64_t scratch, int *out_purged)
+{
+    static const char sb_dir[] = "/private/var/mobile/Library/SpringBoard";
+    static const char marker[] = "/private/var/mobile/Library/SpringBoard/.enuma-purge-sideload-v1";
+    static const char *const staged_apps[] = {
+        "/private/var/staged_system_apps/IPAInstaller.app",
+        "/private/var/staged_system_apps/EnumaAppSyncTest.app",
+        "/private/var/staged_system_apps/AppSyncTest.app",
+    };
+    static const char *const data_roots[] = {
+        "/private/var/mobile/Containers/Data/Application",
+        "/private/var/containers/Data/Application",
+    };
+    if (out_purged) {
+        *out_purged = 0;
+    }
+
+    if (copyout(marker, scratch, sizeof(marker)) != 0) {
+        return;
+    }
+    struct open_args check_oa = {.path = scratch, .flags = O_RDONLY | O_NOFOLLOW, .mode = 0};
+    int32_t fd = -1;
+    if (open(p, &check_oa, &fd) == 0 && fd >= 0) {
+        struct close_args cla = {.fd = fd};
+        int32_t cres = 0;
+        (void)sys_close(p, &cla, &cres);
+        return;
+    }
+
+    unsigned purged_staged = 0, purged_bundle = 0, purged_data = 0;
+    for (size_t i = 0; i < sizeof(staged_apps) / sizeof(staged_apps[0]); ++i) {
+        if (enuma_rm_tree_bounded(p, scratch, staged_apps[i], 0) == 0) {
+            ++purged_staged;
+        }
+    }
+
+    static char uuids[256][64];
+    static char children[32][64];
+    static const char bundle_root[] = "/private/var/containers/Bundle/Application";
+    unsigned nuuids = 0;
+    if (enuma_readdir_names(bundle_root, uuids, 256, &nuuids) == 0) {
+        char udir[256];
+        char plist_path[384];
+        for (unsigned i = 0; i < nuuids; ++i) {
+            snprintf(udir, sizeof(udir), "%s/%s", bundle_root, uuids[i]);
+            unsigned nch = 0;
+            if (enuma_readdir_names(udir, children, 32, &nch) != 0) {
+                continue;
+            }
+            int hit = 0;
+            for (unsigned j = 0; j < nch; ++j) {
+                if (enuma_is_legacy_sideload_app_name(children[j])) {
+                    hit = 1;
+                    break;
+                }
+                size_t clen = strlen(children[j]);
+                if (clen > 4 && strcmp(children[j] + clen - 4, ".app") == 0) {
+                    snprintf(plist_path, sizeof(plist_path), "%s/%s/Info.plist", udir, children[j]);
+                    if (enuma_is_legacy_sideload_bid_in_plist(p, scratch, plist_path)) {
+                        hit = 1;
+                        break;
+                    }
+                }
+            }
+            if (hit && enuma_rm_tree_bounded(p, scratch, udir, 0) == 0) {
+                ++purged_bundle;
+            }
+        }
+    }
+
+    for (size_t r = 0; r < sizeof(data_roots) / sizeof(data_roots[0]); ++r) {
+        unsigned nd = 0;
+        if (enuma_readdir_names(data_roots[r], uuids, 256, &nd) != 0) {
+            continue;
+        }
+        char ddir[256];
+        char meta_path[384];
+        for (unsigned i = 0; i < nd; ++i) {
+            snprintf(ddir, sizeof(ddir), "%s/%s", data_roots[r], uuids[i]);
+            snprintf(meta_path, sizeof(meta_path), "%s/.com.apple.mobile_container_manager.metadata.plist", ddir);
+            if (enuma_is_legacy_sideload_bid_in_plist(p, scratch, meta_path) &&
+                enuma_rm_tree_bounded(p, scratch, ddir, 0) == 0) {
+                ++purged_data;
+            }
+        }
+    }
+
+    /* Ensure SpringBoard dir exists and write one-shot marker. */
+    if (copyout(sb_dir, scratch, sizeof(sb_dir)) == 0) {
+        struct mkdir_args md = {.path = scratch, .mode = 0755};
+        int32_t mres = 0;
+        (void)mkdir(p, &md, &mres);
+    }
+    if (copyout(marker, scratch, sizeof(marker)) == 0) {
+        struct open_args moa = {
+            .path = scratch,
+            .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+            .mode = 0644,
+        };
+        int32_t mfd = -1;
+        if (open(p, &moa, &mfd) == 0 && mfd >= 0) {
+            int32_t cres = 0;
+            struct fchown_args ca = {.fd = mfd, .uid = 501, .gid = 501};
+            (void)fchown(p, &ca, &cres);
+            struct fsync_args sa = {.fd = mfd};
+            (void)fsync(p, &sa, &cres);
+            struct close_args cla = {.fd = mfd};
+            (void)sys_close(p, &cla, &cres);
+        }
+    }
+
+    if (out_purged) {
+        *out_purged = (int)(purged_staged + purged_bundle + purged_data);
+    }
+    printf("enuma sideload-purge: staged=%u bundle=%u data=%u\n", purged_staged, purged_bundle, purged_data);
 }
 
 static void
@@ -991,7 +1247,9 @@ void
 enuma_first_boot_prefs_prepare(void *process, uint64_t scratch)
 {
     proc_t p = process;
-    enuma_drop_ls_csstores_every_boot(p, scratch);
+    int purged = 0;
+    enuma_purge_legacy_sideload_apps(p, scratch, &purged);
+    enuma_drop_ls_csstores_every_boot(p, scratch, purged > 0);
     enuma_clear_stale_icons_cache(p, scratch);
     enuma_clear_stale_widgets_and_poster_cache(p, scratch);
     enuma_clear_stale_mg_cache(p, scratch);

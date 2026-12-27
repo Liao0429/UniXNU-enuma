@@ -125,6 +125,8 @@ def build_board(output, record, headers):
         shutil.copyfile(ath11k_inc / hdr, out / hdr)
     shutil.copyfile(audio_dir / "BoleroTxMacro.h", out / "BoleroTxMacro.h")
     shutil.copyfile(audio_dir / "Cs35l41Amp.h", out / "Cs35l41Amp.h")
+    shutil.copyfile(audio_dir / "EnumaAudioGuard.h", out / "EnumaAudioGuard.h")
+    shutil.copyfile(audio_dir / "EnumaAudioSpin.h", out / "EnumaAudioSpin.h")
     shutil.copyfile(audio_dir / "J716fFat16.h", out / "J716fFat16.h")
     shutil.copyfile(audio_dir / "Sm8250LpassAudio.h", out / "Sm8250LpassAudio.h")
     shutil.copyfile(camera_dir / "Pm8008Regulator.h", out / "Pm8008Regulator.h")

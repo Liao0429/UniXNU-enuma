@@ -51,15 +51,12 @@ MANDATORY_CORE = (
     "appsync-lib/libunixnu-ldid.dylib",
     "appsync-lib/libredwood_store.dylib",
     "appsync-lib/libredwood_fp.dylib",
-    "appsync-coreservices/SpringBoard.app/SpringBoard",
     "appsync-helper/com.apple.MobileInstallationHelperService",
     "wifi-bin/installd",
     "wifi-bin/enuma-ls-sync",
     "wifi-bin/redwood_fpdec",
     "wifi-bin/redwood_anisetted",
     "icloud-accounts/accountsd",
-    "icloud-apps/Preferences.app/Preferences",
-    "icloud-apps/AppStore.app/AppStore",
 )
 
 

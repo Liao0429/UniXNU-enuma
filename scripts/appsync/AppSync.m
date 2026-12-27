@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from UniXNU-upstream/scripts/appsync/AppSync.m for enuma iPadOS 17.7.11 (21H461, arm64).
+// Adapted from UniXNU-upstream/scripts/appsync/AppSync.m and pubglite55-UniXNU-nuwa/package/NuwaAppSync.m
+// for enuma iPadOS 17.7.11 (21H461, arm64).
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -26,43 +27,137 @@
 - (void)setSkipProfileIDValidation:(BOOL)value;
 @end
 
+enum {
+    kASPropAdhoc = 1u << 0,
+    kASPropTrustCache = 1u << 1,
+    kASPropOnlineAuth = 1u << 2,
+    kASPropSkipProfile = 1u << 3,
+};
+
 static BOOL (*originalValidation)(id, SEL, NSError **);
+static id (*originalClassValidation)(id, SEL, NSURL *, id, NSError **);
 static NSUInteger (*originalTrust)(id, SEL, id);
+static unsigned activeVerifierProps = 0;
+static BOOL classVerifierActive = NO;
 
 // Installation staging, installed apps and their nested bundles live on Data.
 // Classify their location, never their identifier, version or executable hash.
 static BOOL userBundle(NSURL *url) {
     if (![url isKindOfClass:[NSURL class]] || !url.isFileURL) return NO;
+    // Do not allow an explicit '..' component to escape or re-target the path.
+    for (NSString *component in url.path.pathComponents)
+        if ([component isEqual:@".."]) return NO;
     NSString *path = url.URLByResolvingSymlinksInPath.URLByStandardizingPath.path;
-    if ([path isEqualToString:@"/Applications/IPAInstaller.app"] ||
-        [path hasPrefix:@"/Applications/IPAInstaller.app/"]) return YES;
     if (![path hasPrefix:@"/private/var/"] && ![path hasPrefix:@"/var/"]) return NO;
     for (NSString *component in path.pathComponents)
         if ([component hasSuffix:@".app"] && component.length > 4) return YES;
     return NO;
 }
 
+static NSString *bundleIdentifierAtURL(NSURL *bundle) {
+    NSDictionary *plist = [NSDictionary dictionaryWithContentsOfURL:
+        [bundle URLByAppendingPathComponent:@"Info.plist"]];
+    if (![plist isKindOfClass:[NSDictionary class]]) return nil;
+    id identifier = plist[@"CFBundleIdentifier"];
+    return [identifier isKindOfClass:[NSString class]] && [(NSString *)identifier length] > 0
+        ? (NSString *)identifier : nil;
+}
+
+static NSString *bundleIdentifierForURL(NSURL *url) {
+    if (![url isKindOfClass:[NSURL class]]) return nil;
+    NSString *identifier = bundleIdentifierAtURL(url);
+    if (identifier) return identifier;
+    NSArray<NSString *> *parts = url.URLByResolvingSymlinksInPath.URLByStandardizingPath.pathComponents;
+    for (NSUInteger i = 0; i < parts.count; ++i) {
+        if ([parts[i] hasSuffix:@".app"] && parts[i].length > 4) {
+            NSURL *root = [NSURL fileURLWithPath:
+                [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, i + 1)]]];
+            return bundleIdentifierAtURL(root);
+        }
+    }
+    return nil;
+}
+
+// A repaired ad-hoc signature has no provisioning identity, so libmis returns
+// no application-identifier entitlement. Supply the identifier in the in-memory
+// signing info for user bundles only; the bundle on disk and its runtime
+// entitlements are unchanged.
+static id signingInfoWithApplicationIdentifier(id info, NSURL *url) {
+    if (![info isKindOfClass:[NSDictionary class]]) return info;
+    NSDictionary *source = (NSDictionary *)info;
+    id current = source[@"Entitlements"];
+    NSDictionary *entitlements = [current isKindOfClass:[NSDictionary class]] ? (NSDictionary *)current : nil;
+    id existing = entitlements[@"application-identifier"];
+    if ([existing isKindOfClass:[NSString class]] && [(NSString *)existing length] > 0) return info;
+    NSString *bundleIdentifier = bundleIdentifierForURL(url);
+    if (!bundleIdentifier) {
+        id signingIdentifier = source[@"SigningID"];
+        if ([signingIdentifier isKindOfClass:[NSString class]] && [(NSString *)signingIdentifier length] > 0)
+            bundleIdentifier = (NSString *)signingIdentifier;
+    }
+    if (!bundleIdentifier) return info;
+    id team = entitlements[@"com.apple.developer.team-identifier"];
+    NSString *applicationIdentifier = [team isKindOfClass:[NSString class]] && [(NSString *)team length] > 0
+        ? [NSString stringWithFormat:@"%@.%@", (NSString *)team, bundleIdentifier] : bundleIdentifier;
+    NSMutableDictionary *patched = [source mutableCopy];
+    NSMutableDictionary *updated = entitlements ? [entitlements mutableCopy] : [NSMutableDictionary dictionary];
+    updated[@"application-identifier"] = applicationIdentifier;
+    patched[@"Entitlements"] = [updated copy];
+    return [patched copy];
+}
+
+static id validateURL(id self, SEL command, NSURL *url, id options, NSError **error) {
+    if (!classVerifierActive || !userBundle(url))
+        return originalClassValidation(self, command, url, options, error);
+    NSMutableDictionary *adjusted = [NSMutableDictionary dictionary];
+    if ([options isKindOfClass:[NSDictionary class]]) [adjusted addEntriesFromDictionary:options];
+    adjusted[@"AllowAdHocSigning"] = @YES;
+    adjusted[@"OnlineAuthorization"] = @NO;
+    adjusted[@"TrustCacheOnly"] = @NO;
+    adjusted[@"SkipProfileIdentifierPolicy"] = @YES;
+    __block id result = nil;
+    BOOL valid = ASValidateUserBundle(url, ^BOOL(NSError **nativeError) {
+        id info = originalClassValidation(self, command, url, adjusted, nativeError);
+        if (info) result = info;
+        return info != nil;
+    }, error);
+    return valid ? signingInfoWithApplicationIdentifier(result, url) : nil;
+}
+
 static BOOL validate(id self, SEL command, NSError **error) {
     id bundle = [self bundle];
     if (![bundle respondsToSelector:@selector(bundleURL)] || !userBundle([bundle bundleURL]))
         return originalValidation(self, command, error);
-    // Validate ad-hoc user packages without a preloaded hash or provisioning
-    // profile ID. The kernel trusts their validated CodeDirectories on demand.
-    BOOL adhoc = [self allowAdhocSigning], trust = [self verifyTrustCachePresence];
-    BOOL online = [self performOnlineAuthorization], profile = [self skipProfileIDValidation];
-    [self setAllowAdhocSigning:YES];
-    [self setVerifyTrustCachePresence:NO];
-    [self setPerformOnlineAuthorization:NO];
-    [self setSkipProfileIDValidation:YES];
+    BOOL adhoc = NO, trust = NO, online = NO, profile = NO;
+    if (activeVerifierProps & kASPropAdhoc) {
+        adhoc = [self allowAdhocSigning];
+        [self setAllowAdhocSigning:YES];
+    }
+    if (activeVerifierProps & kASPropTrustCache) {
+        trust = [self verifyTrustCachePresence];
+        [self setVerifyTrustCachePresence:NO];
+    }
+    if (activeVerifierProps & kASPropOnlineAuth) {
+        online = [self performOnlineAuthorization];
+        [self setPerformOnlineAuthorization:NO];
+    }
+    if (activeVerifierProps & kASPropSkipProfile) {
+        profile = [self skipProfileIDValidation];
+        [self setSkipProfileIDValidation:YES];
+    }
     @try {
+        // When the class verifier hook is active it owns bundle locking and
+        // repair; avoid nesting flock(LOCK_EX) inside the native verifier call.
+        if (classVerifierActive)
+            return originalValidation(self, command, error);
         return ASValidateUserBundle([bundle bundleURL], ^BOOL(NSError **nativeError) {
             return originalValidation(self, command, nativeError);
         }, error);
     } @finally {
-        [self setAllowAdhocSigning:adhoc];
-        [self setVerifyTrustCachePresence:trust];
-        [self setPerformOnlineAuthorization:online];
-        [self setSkipProfileIDValidation:profile];
+        if (activeVerifierProps & kASPropAdhoc) [self setAllowAdhocSigning:adhoc];
+        if (activeVerifierProps & kASPropTrustCache) [self setVerifyTrustCachePresence:trust];
+        if (activeVerifierProps & kASPropOnlineAuth) [self setPerformOnlineAuthorization:online];
+        if (activeVerifierProps & kASPropSkipProfile) [self setSkipProfileIDValidation:profile];
     }
 }
 
@@ -94,6 +189,9 @@ __attribute__((constructor)) static void start(void) {
         if ([process isEqual:@"installd"] || [process isEqual:@"com.apple.MobileInstallationHelperService"]) {
 #ifndef AS_HOST_TEST
             dlopen("/System/Library/PrivateFrameworks/InstalledContentLibrary.framework/InstalledContentLibrary", RTLD_NOW);
+            if (!objc_getClass(AS_VERIFIER)) {
+                dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
+            }
 #endif
             Class cls = objc_getClass(AS_VERIFIER);
             SEL selector = @selector(performValidationWithError:);
@@ -101,15 +199,32 @@ __attribute__((constructor)) static void start(void) {
             const char *arguments[] = {"^@"};
             const char *getters[] = {"allowAdhocSigning", "verifyTrustCachePresence", "performOnlineAuthorization", "skipProfileIDValidation"};
             const char *setters[] = {"setAllowAdhocSigning:", "setVerifyTrustCachePresence:", "setPerformOnlineAuthorization:", "setSkipProfileIDValidation:"};
-            BOOL valid = signature(method, "B", 1, arguments) &&
+            const unsigned bits[] = {kASPropAdhoc, kASPropTrustCache, kASPropOnlineAuth, kASPropSkipProfile};
+            BOOL coreValid = signature(method, "B", 1, arguments) &&
                 signature(class_getInstanceMethod(cls, @selector(bundle)), "@", 0, NULL);
             const char *boolean[] = {"B"};
-            for (unsigned i = 0; i < 4; ++i)
-                valid &= signature(class_getInstanceMethod(cls, sel_registerName(getters[i])), "B", 0, NULL) &&
-                    signature(class_getInstanceMethod(cls, sel_registerName(setters[i])), "v", 1, boolean);
-            if (!valid) { NSLog(@"[UniXNU AppSync] installation ABI mismatch; inactive"); return; }
+            unsigned found = 0;
+            for (unsigned i = 0; i < 4; ++i) {
+                if (signature(class_getInstanceMethod(cls, sel_registerName(getters[i])), "B", 0, NULL) &&
+                    signature(class_getInstanceMethod(cls, sel_registerName(setters[i])), "v", 1, boolean)) {
+                    found |= bits[i];
+                }
+            }
+            if (!coreValid || !(found & kASPropAdhoc)) {
+                NSLog(@"[UniXNU AppSync] installation ABI mismatch (core=%d props=0x%x); inactive", coreValid ? 1 : 0, found);
+                return;
+            }
+            SEL classSelector = @selector(_validateSignatureAndCopyInfoForURL:withOptions:error:);
+            Method classMethod = class_getClassMethod(cls, classSelector);
+            const char *classArguments[] = {"@", "@", "^@"};
+            if (signature(classMethod, "@", 3, classArguments)) {
+                originalClassValidation = (void *)method_setImplementation(classMethod, (IMP)validateURL);
+                classVerifierActive = originalClassValidation != NULL;
+            }
+            activeVerifierProps = found;
             originalValidation = (void *)method_setImplementation(method, (IMP)validate);
-            NSLog(@"[UniXNU AppSync] installation adapter active (all user bundles)");
+            NSLog(@"[UniXNU AppSync] installation adapter active (props=0x%x, class=0x%x, all user bundles)",
+                found, classVerifierActive ? 1u : 0u);
         } else if ([process isEqual:@"SpringBoard"]) {
 #ifndef AS_HOST_TEST
             dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_NOW);
@@ -118,7 +233,8 @@ __attribute__((constructor)) static void start(void) {
                 @selector(trustStateForApplication:));
             const char *arguments[] = {"@"};
             if (!signature(method, "Q", 1, arguments)) {
-                NSLog(@"[UniXNU AppSync] FrontBoard ABI mismatch; inactive"); return;
+                NSLog(@"[UniXNU AppSync] FrontBoard ABI mismatch; inactive");
+                return;
             }
             originalTrust = (void *)method_setImplementation(method, (IMP)trustState);
             NSLog(@"[UniXNU AppSync] FrontBoard adapter active (all user bundles)");

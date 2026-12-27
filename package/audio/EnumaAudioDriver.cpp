@@ -34,9 +34,12 @@ extern "C" {
 #include "Cs35l41Amp.h"
 #include "Cs35l41Halo.h"
 #include "EnumaSpeakerEffects.h"
+#include "EnumaAudioGuard.h"
+#include "EnumaAudioSpin.h"
 #include "EnumaAudioAbi.h"
 #include "J716fFat16.h"
 #include "Sm8250LpassAudio.h"
+extern volatile uint32_t enuma_slpi_audio_orient __attribute__((weak_import));
 int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks) __attribute__((weak_import));
 int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst) __attribute__((weak_import));
 }
@@ -1069,8 +1072,12 @@ private:
     unsigned m_probedCount = 0;
     unsigned m_haloOkCount = 0;
     ShengSpeakerEffects m_speakerFx = {};
-    uint32_t m_speakerFxMode = 3u;
+    uint32_t m_speakerFxMode = 0u;
     uint64_t m_speakerFxPeriod = 0u;
+    struct enuma_audio_guard m_guard = {};
+    struct enuma_audio_spin_state m_spin = {};
+    uint32_t m_audioHpfHz = 120u;
+    uint32_t m_audioSpinMode = 1u;
     int16_t m_volumeDbQ8 = (int16_t)(-12 * 256);
     bool m_muted = false;
     bool m_ampsPowered = false;
@@ -1090,10 +1097,7 @@ private:
     static constexpr uint32_t kPcmDmaBytes = kPcmNumPeriods * kPcmPeriodBytes; // 128 KiB (170.7 ms @ 48 kHz)
     static constexpr uint32_t kStreamChunkFrames = 512u;
     int16_t m_tdm8Scratch[kStreamChunkFrames * ENUMA_AUDIO_CHANNELS] = {};
-    // Q14 2nd-order Butterworth DF-II-T crossover state @ 48 kHz (woofers: 200 Hz HPF + 2.8 kHz LPF; tweeters: 2.4 kHz HPF -3 dB).
-    struct BiquadQ14 { int64_t z1 = 0, z2 = 0; };
-    BiquadQ14 m_wfHpfL, m_wfHpfR, m_twHpfL, m_twHpfR;
-    int32_t m_wfLpfL = 0, m_wfLpfR = 0;
+    // Q30/Q12 excursion protection, volume-aware DRC, -6 dBFS limiter & 8-slot audio_spin state live in m_guard / m_spin.
     uint32_t m_streamPeriodIdx = 0u;
 
     bool mapMmio(uint64_t phys, uint64_t size, IOMemoryDescriptor **outDesc,
@@ -1131,6 +1135,7 @@ public:
     void runPacingLoop();
     void fillAprDiag(uint32_t out_apr[6]) const;
     void fillGlinkDiag(uint32_t out_glink[11]);
+    void fillSpinDiag(uint32_t out_spin[6]);
 };
 
 OSDefineMetaClassAndStructors(EnumaAudioDriver, IOService)
@@ -1577,9 +1582,17 @@ bool EnumaAudioDriver::start(IOService *provider)
                                                  ENUMA_AUDIO_SLOT_BITS, ENUMA_AUDIO_BITS);
                 enuma_audio_diag[2] = static_cast<uint32_t>(rc);
                 if (rc == CS35L41_OK) {
-                    uint32_t fxMode = 3u;
+                    uint32_t fxMode = 0u;
                     PE_parse_boot_argn("enuma-speaker-fx", &fxMode, sizeof(fxMode));
                     m_speakerFxMode = (fxMode < SHENG_EFFECTS_MODES) ? fxMode : 0u;
+                    uint32_t hpfHz = 120u;
+                    PE_parse_boot_argn("enuma-audio-hpf", &hpfHz, sizeof(hpfHz));
+                    m_audioHpfHz = (hpfHz == 0u || hpfHz == 200u) ? hpfHz : 120u;
+                    enuma_audio_guard_init(&m_guard, m_audioHpfHz);
+                    uint32_t spinMode = 1u;
+                    PE_parse_boot_argn("enuma-audio-spin", &spinMode, sizeof(spinMode));
+                    m_audioSpinMode = (spinMode <= 2u) ? spinMode : 1u;
+                    enuma_audio_spin_init(&m_spin, m_audioSpinMode);
                     uint32_t haloEn = 1u;
                     PE_parse_boot_argn("enuma-cs35-halo", &haloEn, sizeof(haloEn));
                     enuma_audio_halo_diag[3] = haloEn ? 1u : 0u;
@@ -1754,8 +1767,8 @@ void EnumaAudioDriver::runPacingLoop()
             IOLockLock(m_lock);
             if (m_ioActiveCount == 0u && m_ampIdleDeadline != 0u && now >= m_ampIdleDeadline) {
                 if (m_ampsPowered) {
-                    m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
-                    m_wfLpfL = m_wfLpfR = 0;
+                    enuma_audio_guard_reset(&m_guard);
+                    m_speakerFx = {};
                     (void)cs35l41_array_set_mute(m_amps, 1);
                     (void)cs35l41_array_set_power(m_amps, 0);
                     m_ampsPowered = false;
@@ -1777,8 +1790,8 @@ void EnumaAudioDriver::runPacingLoop()
     m_ctrl->state = 0u;
     IOLockLock(m_lock);
     if (m_ioActiveCount == 0u && m_ampsPowered) {
-        m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
-        m_wfLpfL = m_wfLpfR = 0;
+        enuma_audio_guard_reset(&m_guard);
+        m_speakerFx = {};
         (void)cs35l41_array_set_mute(m_amps, 1);
         (void)cs35l41_array_set_power(m_amps, 0);
         m_ampsPowered = false;
@@ -1923,8 +1936,8 @@ void EnumaAudioDriver::setIoActive(bool active)
         m_ioActiveCount++;
         m_ampIdleDeadline = 0u;
         if (m_ioActiveCount == 1u) {
-            m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
-            m_wfLpfL = m_wfLpfR = 0;
+            enuma_audio_guard_reset(&m_guard);
+            m_speakerFx = {};
             if (m_lpass.state >= LPASS_STATE_ASM_RUNNING && !m_ampsPowered) {
                 (void)cs35l41_array_set_power(m_amps, 1);
                 (void)cs35l41_array_set_mute(m_amps, m_muted ? 1 : 0);
@@ -1970,8 +1983,8 @@ void EnumaAudioDriver::setIoActive(bool active)
             clock_interval_to_deadline(15000u, kMillisecondScale, &idleDeadline);
             m_ampIdleDeadline = idleDeadline;
             if (!m_pacingRunning && m_ampsPowered) {
-                m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
-                m_wfLpfL = m_wfLpfR = 0;
+                enuma_audio_guard_reset(&m_guard);
+                m_speakerFx = {};
                 (void)cs35l41_array_set_mute(m_amps, 1);
                 (void)cs35l41_array_set_power(m_amps, 0);
                 m_ampsPowered = false;
@@ -2233,6 +2246,12 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
         const uint32_t numPeriods = m_lpass.pcm_dma_size / kPcmPeriodBytes;
         const uint32_t maxInFlight = (numPeriods > 0u) ? numPeriods : 1u;
 
+        // Single lock-free atomic read of live screen orientation per submitStereoPcm call.
+        uint32_t rawOrientWord = (&enuma_slpi_audio_orient)
+                                     ? __atomic_load_n(&enuma_slpi_audio_orient, __ATOMIC_ACQUIRE)
+                                     : 1u;
+        enuma_audio_spin_update_orient(&m_spin, rawOrientWord);
+
         uint32_t offset = 0u;
         while (offset < frames) {
             if ((m_lpass.frames_submitted - m_lpass.frames_completed) >= maxInFlight) {
@@ -2253,57 +2272,50 @@ void EnumaAudioDriver::submitStereoPcm(const int16_t *stereo_in, uint32_t frames
                 byteLen = chunk * 2u * sizeof(int16_t);
                 if (m_muted) {
                     memset(dst, 0, byteLen);
+                    enuma_audio_guard_reset(&m_guard);
+                    m_speakerFx = {};
                 } else {
-                    memcpy(dst, stereo_in + static_cast<size_t>(offset) * 2u, byteLen);
+                    const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
+                    int16_t *dst16 = reinterpret_cast<int16_t *>(dst);
+                    const bool swap2ch = (m_spin.spin_mode != 0u) &&
+                                         (m_spin.eff_orient == 2u || m_spin.eff_orient == 3u);
+                    for (uint32_t f = 0u; f < chunk; ++f) {
+                        int16_t l = src[static_cast<size_t>(f) * 2u + 0u];
+                        int16_t r = src[static_cast<size_t>(f) * 2u + 1u];
+                        dst16[static_cast<size_t>(f) * 2u + 0u] = swap2ch ? r : l;
+                        dst16[static_cast<size_t>(f) * 2u + 1u] = swap2ch ? l : r;
+                    }
                 }
             } else {
                 byteLen = chunk * ENUMA_AUDIO_CHANNELS * sizeof(int16_t);
                 if (m_muted) {
                     memset(m_tdm8Scratch, 0, byteLen);
-                    m_wfHpfL = m_wfHpfR = m_twHpfL = m_twHpfR = {};
-                    m_wfLpfL = m_wfLpfR = 0;
+                    enuma_audio_guard_reset(&m_guard);
+                    m_speakerFx = {};
                 } else {
                     const int16_t *src = stereo_in + static_cast<size_t>(offset) * 2u;
                     int16_t fxBuf[kStreamChunkFrames * 2u];
                     if (m_haloOkCount == ENUMA_CS35L41_COUNT && m_speakerFxMode != 0u && chunk <= kStreamChunkFrames) {
                         memcpy(fxBuf, src, chunk * 2u * sizeof(int16_t));
+                        uint32_t fxVolQ24 = (m_volumeDbQ8 >= 0) ? (1u << 24)
+                                            : (m_volumeDbQ8 <= -36 * 256 ? (1u << 18)
+                                               : ((1u << 24) >> static_cast<uint32_t>((-m_volumeDbQ8) / (6 * 256))));
                         sheng_effects_process(&m_speakerFx, fxBuf, chunk, m_speakerFxPeriod++,
-                                              m_speakerFxMode, 1u << 24);
+                                              m_speakerFxMode, fxVolQ24);
                         src = fxBuf;
                     }
-                    // Always run 200 Hz / 2400 Hz crossover so tweeters never receive low-frequency bass.
-                    auto biquad_step = [](BiquadQ14 &st, int32_t x,
-                                          int64_t b0, int64_t b1, int64_t b2,
-                                          int64_t a1, int64_t a2) -> int32_t {
-                        int64_t y = (b0 * x + st.z1) >> 14;
-                        st.z1 = b1 * x - a1 * y + st.z2;
-                        st.z2 = b2 * x - a2 * y;
-                        return static_cast<int32_t>(y);
-                    };
+                    // Q30/Q12 excursion-protection HPF + volume-aware DRC + -6 dBFS soft limiter
+                    // + Q30/Q12 2-way crossover + 4-way 8-slot audio_spin with 480-frame crossfade.
                     for (uint32_t f = 0u; f < chunk; ++f) {
-                        const int32_t xl = src[static_cast<size_t>(f) * 2u + 0u];
-                        const int32_t xr = src[static_cast<size_t>(f) * 2u + 1u];
-                        // Woofers: 2nd-order Butterworth 200 Hz HPF + 1st-order 2.8 kHz LPF.
-                        int32_t wl = biquad_step(m_wfHpfL, xl, 16083, -32166, 16083, -32161, 15789);
-                        int32_t wr = biquad_step(m_wfHpfR, xr, 16083, -32166, 16083, -32161, 15789);
-                        m_wfLpfL += (79 * (wl - m_wfLpfL)) >> 8;
-                        m_wfLpfR += (79 * (wr - m_wfLpfR)) >> 8;
-                        wl = m_wfLpfL; if (wl > 32767) wl = 32767; else if (wl < -32768) wl = -32768;
-                        wr = m_wfLpfR; if (wr > 32767) wr = 32767; else if (wr < -32768) wr = -32768;
-                        // Tweeters: 2nd-order Butterworth 2400 Hz HPF + -3.0 dB pad (*181>>8).
-                        int32_t yl = (biquad_step(m_twHpfL, xl, 13117, -26234, 13117, -25576, 10508) * 181) >> 8;
-                        int32_t yr = (biquad_step(m_twHpfR, xr, 13117, -26234, 13117, -25576, 10508) * 181) >> 8;
-                        if (yl > 32767) yl = 32767; else if (yl < -32768) yl = -32768;
-                        if (yr > 32767) yr = 32767; else if (yr < -32768) yr = -32768;
+                        int16_t wl = 0, wr = 0, yl = 0, yr = 0;
+                        enuma_audio_guard_process_frame(
+                            &m_guard,
+                            src[static_cast<size_t>(f) * 2u + 0u],
+                            src[static_cast<size_t>(f) * 2u + 1u],
+                            static_cast<int32_t>(m_volumeDbQ8),
+                            &wl, &wr, &yl, &yr);
                         int16_t *out8 = m_tdm8Scratch + static_cast<size_t>(f) * 8u;
-                        out8[0] = static_cast<int16_t>(yl); // BRH (tweeter)
-                        out8[1] = static_cast<int16_t>(yl); // BLH (tweeter)
-                        out8[2] = static_cast<int16_t>(wl); // BRL (woofer)
-                        out8[3] = static_cast<int16_t>(wl); // BLL (woofer)
-                        out8[4] = static_cast<int16_t>(yr); // TRH (tweeter)
-                        out8[5] = static_cast<int16_t>(yr); // TLH (tweeter)
-                        out8[6] = static_cast<int16_t>(wr); // TLL (woofer)
-                        out8[7] = static_cast<int16_t>(wr); // TRL (woofer)
+                        enuma_audio_spin_pack_tdm8(&m_spin, wl, wr, yl, yr, out8);
                     }
                 }
                 memcpy(dst, m_tdm8Scratch, byteLen);
@@ -2944,6 +2956,48 @@ extern "C" void enuma_audio_get_diag(uint32_t out_diag[8])
     for (unsigned i = 0; i < 8u; ++i) {
         out_diag[i] = enuma_audio_diag[i];
     }
+}
+
+extern "C" void enuma_audio_get_spin_diag(uint32_t out_spin[6])
+{
+    if (!out_spin) return;
+    if (g_enumaAudioInstance) {
+        g_enumaAudioInstance->fillSpinDiag(out_spin);
+        return;
+    }
+    uint32_t rawWord = (&enuma_slpi_audio_orient)
+                           ? __atomic_load_n(&enuma_slpi_audio_orient, __ATOMIC_ACQUIRE)
+                           : 1u;
+    uint32_t card = rawWord & 0xFu;
+    uint32_t ovr  = (rawWord & 0x10u) ? 1u : 0u;
+    uint32_t eff  = (card >= 1u && card <= 4u) ? card : 1u;
+    out_spin[0] = 1u;
+    out_spin[1] = eff;
+    out_spin[2] = enuma_audio_spin_right_mask(eff, 1u);
+    out_spin[3] = 0u;
+    out_spin[4] = ovr;
+    out_spin[5] = 0u;
+}
+
+void EnumaAudioDriver::fillSpinDiag(uint32_t out_spin[6])
+{
+    uint32_t rawWord = (&enuma_slpi_audio_orient)
+                           ? __atomic_load_n(&enuma_slpi_audio_orient, __ATOMIC_ACQUIRE)
+                           : 1u;
+    uint32_t card = rawWord & 0xFu;
+    uint32_t ovr  = (rawWord & 0x10u) ? 1u : 0u;
+    uint32_t eff  = (card >= 1u && card <= 4u) ? card : 1u;
+    if (m_audioSpinMode == 0u) {
+        eff = 4u;
+    } else if (card < 1u || card > 4u) {
+        eff = m_spin.eff_orient;
+    }
+    out_spin[0] = m_audioSpinMode;
+    out_spin[1] = eff;
+    out_spin[2] = enuma_audio_spin_right_mask(eff, m_audioSpinMode);
+    out_spin[3] = m_spin.switches;
+    out_spin[4] = ovr;
+    out_spin[5] = m_spin.xfade_count;
 }
 
 extern "C" void enuma_audio_get_pil_diag(uint32_t out_pil[4])

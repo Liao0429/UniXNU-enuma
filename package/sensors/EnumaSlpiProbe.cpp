@@ -96,6 +96,8 @@ volatile uint32_t gHidPendingAccel  = 0u;
 volatile uint32_t gHidPendingGyro   = 0u;
 volatile uint32_t gHidPendingOrient = 0xFFu;
 volatile int32_t gOrientOverride = -1;
+extern "C" volatile uint32_t enuma_slpi_audio_orient = ENUMA_ORIENT_PORTRAIT;
+static uint32_t gLastCardinalOrient = ENUMA_ORIENT_PORTRAIT;
 volatile uint32_t gHidPendingAls    = 0u;
 uint32_t gHidLastAccelMs = 0u;
 uint32_t gHidLastGyroMs  = 0u;
@@ -2233,7 +2235,13 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                 }
                 if (g.telemLock) IOLockUnlock(g.telemLock);
 
+                if (orientChanged && newOrient >= 1u && newOrient <= 4u) {
+                    __atomic_store_n(&gLastCardinalOrient, newOrient, __ATOMIC_RELEASE);
+                }
                 if (orientChanged && __atomic_load_n(&gOrientOverride, __ATOMIC_ACQUIRE) < 0) {
+                    if (newOrient >= 1u && newOrient <= 4u) {
+                        __atomic_store_n(&enuma_slpi_audio_orient, newOrient & 0xFu, __ATOMIC_RELEASE);
+                    }
                     __atomic_store_n(&gHidPendingOrient, newOrient, __ATOMIC_RELEASE);
                 }
                 __atomic_store_n(&gHidPendingAccel, 1u, __ATOMIC_RELEASE);
@@ -2275,6 +2283,10 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                         mapped != g.orient) {
                         g.orient = mapped;
                         g.orientFilter.current = mapped;
+                        if (mapped >= 1u && mapped <= 4u) {
+                            __atomic_store_n(&gLastCardinalOrient, mapped, __ATOMIC_RELEASE);
+                            __atomic_store_n(&enuma_slpi_audio_orient, mapped & 0xFu, __ATOMIC_RELEASE);
+                        }
                         __atomic_store_n(&gHidPendingOrient, mapped, __ATOMIC_RELEASE);
                     }
                     if (g.telemLock) IOLockUnlock(g.telemLock);
@@ -2297,6 +2309,10 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                     mapped != g.orient) {
                     g.orient = mapped;
                     g.orientFilter.current = mapped;
+                    if (mapped >= 1u && mapped <= 4u) {
+                        __atomic_store_n(&gLastCardinalOrient, mapped, __ATOMIC_RELEASE);
+                        __atomic_store_n(&enuma_slpi_audio_orient, mapped & 0xFu, __ATOMIC_RELEASE);
+                    }
                     __atomic_store_n(&gHidPendingOrient, mapped, __ATOMIC_RELEASE);
                 }
                 if (g.telemLock) IOLockUnlock(g.telemLock);
@@ -3532,7 +3548,12 @@ extern "C" int enuma_slpi_inject_orient(uint32_t orient) {
     if (orient == 0u) {
         __atomic_store_n(&gOrientOverride, -1, __ATOMIC_RELEASE);
         uint32_t restore = g.orientFilterInited ? g.orientFilter.current : g.orient;
+        if (restore < 1u || restore > 4u) {
+            restore = __atomic_load_n(&gLastCardinalOrient, __ATOMIC_ACQUIRE);
+        }
         if (restore < 1u || restore > 4u) restore = ENUMA_ORIENT_PORTRAIT;
+        __atomic_store_n(&gLastCardinalOrient, restore, __ATOMIC_RELEASE);
+        __atomic_store_n(&enuma_slpi_audio_orient, restore & 0xFu, __ATOMIC_RELEASE);
         IOLock *slock = getSinkLock();
         if (slock) IOLockLock(slock);
         OrientHidSinkFn ofn = __atomic_load_n(&gOrientSinkFn, __ATOMIC_ACQUIRE);
@@ -3547,6 +3568,7 @@ extern "C" int enuma_slpi_inject_orient(uint32_t orient) {
     }
     if (orient < 1u || orient > 4u) return -1;
     __atomic_store_n(&gOrientOverride, static_cast<int32_t>(orient), __ATOMIC_RELEASE);
+    __atomic_store_n(&enuma_slpi_audio_orient, (orient & 0xFu) | 0x10u, __ATOMIC_RELEASE);
     IOLock *slock = getSinkLock();
     if (slock) IOLockLock(slock);
     OrientHidSinkFn ofn = __atomic_load_n(&gOrientSinkFn, __ATOMIC_ACQUIRE);

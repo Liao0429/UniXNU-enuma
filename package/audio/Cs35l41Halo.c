@@ -237,7 +237,7 @@ int cs35l41_halo_load_and_start_one(struct cs35l41_amp *amp,
         goto fail;
     }
 
-    // Route DAC from DSP1TX1 (0x32), enable stock Class-H tracking & 8.5 dB gain (-2 dB headroom vs 10.5 dB).
+    // Route DAC from DSP1TX1 (0x32), enable stock Class-H tracking & 5.5 dB gain (code n = n + 0.5 dB).
     (void)cs35l41_reg_write32(amp, CS35L41_REG_DAC_PCM1_SRC, CS35L41_INPUT_SRC_DSP1TX1);
     (void)cs35l41_reg_update_bits(amp, CS35L41_REG_PWR_CTRL3,
                                   CS35L41_CLASS_H_EN_BIT, CS35L41_CLASS_H_EN_BIT);

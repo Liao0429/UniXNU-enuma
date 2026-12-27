@@ -52,6 +52,19 @@ def stage(text):
         "\t}\n",
     )
 
+    # 0c. Omit MNT_DONTBROWSE on the boot-time /Applications bindfs mount so LaunchServices
+    # does not mark it offline across reboots when persisting .csstore (ls-store=0).
+    text = replace_once(
+        text,
+        "\t/* force these flags */\n"
+        "\tflags |= (MNT_DONTBROWSE | MNT_MULTILABEL | MNT_NOSUID | MNT_RDONLY);\n",
+        "\t/* force these flags */\n"
+        "\tflags |= (MNT_MULTILABEL | MNT_NOSUID | MNT_RDONLY);\n"
+        "\tif (!(native_bindfs_boot_mount && strcmp(vfs_statfs(mp)->f_mntonname, \"/Applications\") == 0)) {\n"
+        "\t\tflags |= MNT_DONTBROWSE;\n"
+        "\t}\n",
+    )
+
     # 0b. Deterministic RFC 4122 v5 ATTR_VOL_UUID derivation (from Kerfand-UniXNU-fuxi@82b4f98)
     # so LaunchServices' persisted .csstore resolves bindfs-backed mounts identically across reboots.
     text = replace_once(

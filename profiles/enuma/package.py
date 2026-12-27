@@ -44,10 +44,6 @@ BOOT_BUDGET = 201326592
 # bl 0x187d8d610 -> nop so lsd takes the NULL fallback ("Handler prefs NOT found, will use empty array")
 # instead of blocking on com.apple.launchservices.prefs-%p workqueue.
 LS_PREFS_TEXT_FIXUP = "dyld_shared_cache_arm64.03,fde9a4,1b0b0094,1f2003d5"
-# Temporary diagnostic bypass: CoreServices block_invoke.752 (0x187d0aa30, LSEnumerateAndRegisterAllBundles)
-# bl dispatch_semaphore_wait(DISPATCH_TIME_FOREVER) -> nop after triggerRegistrationForContainerizedContentWithOptions:completion:
-# (return value is ignored; containerized user content is empty on seed).
-LS_CONTAINER_WAIT_TEXT_FIXUP = "dyld_shared_cache_arm64.03,f5ea30,0a470394,1f2003d5"
 # Temporary diagnostic bypass: backboardd _CoreAccessoriesInitForHID.
 # (BB_PRESENTER_TEXT_FIXUP and CHS_WIDGET_SYNC_TEXT_FIXUP removed: EnumaFirstBootPrefs + sheng-lite=1 + sheng-aks=1.)
 BB_COREACC_TEXT_FIXUP = "backboardd,23bcc,03cd0114,c0035fd6"

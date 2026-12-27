@@ -2,8 +2,8 @@
 """Rebuild bsd/vfs/vfs_attrlist.o with MNT_UNION getattrlistbulk() lower traversal.
 
 Ports nuwa/UniXNU-nuwa patches/xnu/8796-nuwa-union-getattrlistbulk.patch (APSL-2.0 XNU patch)
-so getattrlistbulk(2) on an MNT_UNION directory (such as /Applications with IPAInstaller.app
-union-mounted over staged system apps) traverses into the lower covered directory after
+so getattrlistbulk(2) on an MNT_UNION directory (such as /Applications with staged_system_apps
+union-mounted over the OS volume) traverses into the lower covered directory after
 exhausting the upper layer.
 """
 
@@ -35,6 +35,7 @@ def stage(text):
         text,
         "#include <sys/vnode_internal.h>\n",
         "#include <sys/vnode_internal.h>\n"
+        "extern fsid_t native_reported_fsid(mount_t mp);\n"
         "#if CONFIG_UNION_MOUNTS\n"
         "extern int lookup_traverse_union(vnode_t dvp, vnode_t *new_dvp, vfs_context_t ctx);\n"
         "#endif\n",
@@ -106,7 +107,95 @@ def stage(text):
         "#endif\n\n"
         "\tif (count) {\n"
     )
-    return replace_once(text, old_end, new_end)
+    text = replace_once(text, old_end, new_end)
+    text = replace_once(
+        text,
+        "\t\tATTR_PACK4(ab, mnt->mnt_vfsstat.f_fsid.val[0]);\n",
+        "\t\tATTR_PACK4(ab, native_reported_fsid(mnt).val[0]);\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tATTR_PACK8(ab, mnt->mnt_vfsstat.f_fsid);\n",
+        "\t\t{ fsid_t _rfsid = native_reported_fsid(mnt); ATTR_PACK8(ab, _rfsid); }\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tif (mp) { /* caller needs real devid */\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    mp->mnt_vfsstat.f_fsid.val[0]);\n",
+        "\t\tif (mp) { /* caller needs real devid */\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    native_reported_fsid(mp).val[0]);\n",
+    )
+    text = replace_once(
+        text,
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    vp->v_mount->mnt_vfsstat.f_fsid.val[0]);\n"
+        "\t\t\tabp->actual.commonattr |= ATTR_CMN_DEVID;\n",
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    native_reported_fsid(vp->v_mount).val[0]);\n"
+        "\t\t\tabp->actual.commonattr |= ATTR_CMN_DEVID;\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tif (mp) { /* caller needs real fsid */\n"
+        "\t\t\tATTR_PACK8((*abp),\n"
+        "\t\t\t    mp->mnt_vfsstat.f_fsid);\n",
+        "\t\tif (mp) { /* caller needs real fsid */\n"
+        "\t\t\tfsid_t _rfsid = native_reported_fsid(mp);\n"
+        "\t\t\tATTR_PACK8((*abp), _rfsid);\n",
+    )
+    text = replace_once(
+        text,
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK8((*abp),\n"
+        "\t\t\t    vp->v_mount->mnt_vfsstat.f_fsid);\n"
+        "\t\t\tabp->actual.commonattr |= ATTR_CMN_FSID;\n",
+        "\t\t} else if (vp) {\n"
+        "\t\t\tfsid_t _rfsid = native_reported_fsid(vp->v_mount);\n"
+        "\t\t\tATTR_PACK8((*abp), _rfsid);\n"
+        "\t\t\tabp->actual.commonattr |= ATTR_CMN_FSID;\n",
+    )
+    text = replace_once(
+        text,
+        "\tif (alp->forkattr & ATTR_CMNEXT_REALDEVID) {\n"
+        "\t\tif (mp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    mp->mnt_vfsstat.f_fsid.val[0]);\n"
+        "\t\t\tabp->actual.forkattr |= ATTR_CMNEXT_REALDEVID;\n"
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    vp->v_mount->mnt_vfsstat.f_fsid.val[0]);\n",
+        "\tif (alp->forkattr & ATTR_CMNEXT_REALDEVID) {\n"
+        "\t\tif (mp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    native_reported_fsid(mp).val[0]);\n"
+        "\t\t\tabp->actual.forkattr |= ATTR_CMNEXT_REALDEVID;\n"
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK4((*abp),\n"
+        "\t\t\t    native_reported_fsid(vp->v_mount).val[0]);\n",
+    )
+    return replace_once(
+        text,
+        "\tif (alp->forkattr & ATTR_CMNEXT_REALFSID) {\n"
+        "\t\tif (mp) {\n"
+        "\t\t\tATTR_PACK8((*abp),\n"
+        "\t\t\t    mp->mnt_vfsstat.f_fsid);\n"
+        "\t\t\tabp->actual.forkattr |= ATTR_CMNEXT_REALFSID;\n"
+        "\t\t} else if (vp) {\n"
+        "\t\t\tATTR_PACK8((*abp),\n"
+        "\t\t\t    vp->v_mount->mnt_vfsstat.f_fsid);\n",
+        "\tif (alp->forkattr & ATTR_CMNEXT_REALFSID) {\n"
+        "\t\tif (mp) {\n"
+        "\t\t\tfsid_t _rfsid = native_reported_fsid(mp);\n"
+        "\t\t\tATTR_PACK8((*abp), _rfsid);\n"
+        "\t\t\tabp->actual.forkattr |= ATTR_CMNEXT_REALFSID;\n"
+        "\t\t} else if (vp) {\n"
+        "\t\t\tfsid_t _rfsid = native_reported_fsid(vp->v_mount);\n"
+        "\t\t\tATTR_PACK8((*abp), _rfsid);\n",
+    )
 
 
 def build(headers, output):

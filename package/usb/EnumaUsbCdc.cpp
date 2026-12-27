@@ -116,6 +116,7 @@ extern "C" int enuma_audio_test_pcm_only(uint32_t freq_hz, uint32_t duration_ms,
 extern "C" int enuma_audio_mic_test(uint32_t dmic_idx, uint32_t duration_ms) __attribute__((weak_import));
 extern volatile uint32_t enuma_audio_mic_diag[16] __attribute__((weak_import));
 extern "C" void enuma_audio_get_pil_diag(uint32_t out_pil[4]) __attribute__((weak_import));
+extern "C" void enuma_audio_get_spin_diag(uint32_t out_spin[6]) __attribute__((weak_import));
 extern "C" void enuma_audio_get_apr_diag(uint32_t out_apr[6]) __attribute__((weak_import));
 extern "C" void enuma_audio_get_glink_diag(uint32_t out_glink[11]) __attribute__((weak_import));
 extern "C" char enuma_audio_adsp_crash[128] __attribute__((weak_import));
@@ -2478,6 +2479,23 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                          __atomic_load_n(&enuma_audio_halo_diag[1], __ATOMIC_RELAXED),
                          static_cast<int>(__atomic_load_n(&enuma_audio_halo_diag[2], __ATOMIC_RELAXED)),
                          __atomic_load_n(&enuma_audio_halo_diag[3], __ATOMIC_RELAXED));
+                tx_enqueue_str(c, line);
+            }
+            if (&enuma_audio_get_spin_diag) {
+                uint32_t sp[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+                enuma_audio_get_spin_diag(sp);
+                const uint32_t rm = sp[2];
+                snprintf(line, sizeof(line),
+                         "AUDIO_SPIN mode=%u ovr=%u orient=%u rmask=0x%02x sw=%u xfade=%u map=BRH:%c,BLH:%c,BRL:%c,BLL:%c,TRH:%c,TLH:%c,TLL:%c,TRL:%c\r\n",
+                         sp[0], sp[4], sp[1], rm, sp[3], sp[5],
+                         (rm & (1u << 0)) ? 'R' : 'L',
+                         (rm & (1u << 1)) ? 'R' : 'L',
+                         (rm & (1u << 2)) ? 'R' : 'L',
+                         (rm & (1u << 3)) ? 'R' : 'L',
+                         (rm & (1u << 4)) ? 'R' : 'L',
+                         (rm & (1u << 5)) ? 'R' : 'L',
+                         (rm & (1u << 6)) ? 'R' : 'L',
+                         (rm & (1u << 7)) ? 'R' : 'L');
                 tx_enqueue_str(c, line);
             }
             if (&enuma_audio_get_pil_diag) {

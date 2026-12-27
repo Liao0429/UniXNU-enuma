@@ -28,13 +28,11 @@ EXPECTED_ICLOUD_MACHOS = [
     "icloud-pfw/FamilyCircle.framework/familycircled",
     "icloud-pfw/CloudServices.framework/Helpers/com.apple.sbd",
     "icloud-accounts/accountsd",
-    "icloud-apps/Preferences.app/Preferences",
     "appsync-lib/libredwood_fp.dylib",
     "wifi-bin/redwood_fpdec",
     "icloud-pfw/AppStoreDaemon.framework/Support/appstored",
     "icloud-pfw/AppleMediaServices.framework/amsaccountsd",
     "icloud-pfw/iTunesStore.framework/Support/itunesstored",
-    "icloud-apps/AppStore.app/AppStore",
 ]
 
 EXPECTED_PRESERVED_ENTRIES = [
@@ -89,6 +87,13 @@ class EnumaIcloudStage1Tests(unittest.TestCase):
             any(k.startswith("appsync-appdir/IPAInstaller.app/") for k in by_rel),
             "IPAInstaller.app entries should be stripped!",
         )
+        self.assertFalse(
+            any("AppSyncTest" in k for k in by_rel),
+            "AppSyncTest entries should be stripped!",
+        )
+        self.assertNotIn("appsync-coreservices/SpringBoard.app/SpringBoard", by_rel)
+        self.assertNotIn("icloud-apps/Preferences.app/Preferences", by_rel)
+        self.assertNotIn("icloud-apps/AppStore.app/AppStore", by_rel)
 
         self.assertIn("daemons/com.redwood.anisetted.plist", by_rel)
         tc_cdhashes = _collect_bundle_cdhashes(trust)
@@ -109,17 +114,21 @@ class EnumaIcloudStage1Tests(unittest.TestCase):
         sig_cdh = repack.cdhash_from_superblob(by_rel["xpc/launchd.plist.sig"][1])
         self.assertIn(sig_cdh, tc_cdhashes)
 
-    def test_arkv_objects_has_icloud_union_mounts(self) -> None:
+    def test_arkv_objects_has_icloud_union_mounts_and_kernel_inject(self) -> None:
         text = (DEVICE / "profiles/enuma/arkv-objects.py").read_text(encoding="utf-8")
         for needle in (
             "/private/var/ngpu/icloud-pfw",
             "/System/Library/PrivateFrameworks",
             "/private/var/ngpu/icloud-accounts",
             "/System/Library/Frameworks/Accounts.framework",
-            "/private/var/ngpu/icloud-apps",
-            "/Applications",
+            r'\"/Preferences.app/Preferences\"',
+            r'\"/AppStore.app/AppStore\"',
+            "/System/Library/CoreServices/SpringBoard.app/SpringBoard",
+            "/usr/lib/UniXNUAppSync.dylib",
         ):
             self.assertIn(needle, text)
+        self.assertNotIn("/private/var/ngpu/icloud-apps", text)
+        self.assertNotIn("/private/var/ngpu/appsync-coreservices", text)
 
 
 if __name__ == "__main__":

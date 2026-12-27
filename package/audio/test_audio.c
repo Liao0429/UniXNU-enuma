@@ -2,7 +2,10 @@
 // Host unit tests for enuma CS35L41 octa-amp driver and SM8250 SMEM/GLINK/PIL/APR/Q6AFE/Q6ASM layer.
 #include "BoleroTxMacro.h"
 #include "Cs35l41Amp.h"
+#include "EnumaAudioGuard.h"
+#include "EnumaAudioSpin.h"
 #include "Sm8250LpassAudio.h"
+#include <math.h>
 #include "hal/EnumaAudioVolume.h"
 #include <assert.h>
 #include <stdio.h>
@@ -2463,6 +2466,250 @@ static void test_stage_a_volume_limiter_and_cs35l41_headroom(void)
     printf("PASS: test_stage_a_volume_limiter_and_cs35l41_headroom\n");
 }
 
+static double measure_sine_rms_q30(uint32_t hpf_hz, double freq_hz, double amp, double *out_thdn_db)
+{
+    struct enuma_audio_guard g;
+    enuma_audio_guard_init(&g, hpf_hz);
+    const double fs = 48000.0;
+    const double w = 2.0 * 3.14159265358979323846 * freq_hz / fs;
+    /* Settle for 24000 samples (0.5 s), then measure 4800 samples (0.1 s). */
+    for (int n = 0; n < 24000; ++n) {
+        int32_t x = (int32_t)llround(amp * sin(w * n));
+        int64_t gl = 0, gr = 0;
+        enuma_audio_guard_step_q12(&g, x, x, -12 * 256, &gl, &gr);
+    }
+    double sum_sq = 0.0;
+    double sum_cos = 0.0, sum_sin = 0.0;
+    const int N = 4800;
+    double ys[4800];
+    for (int n = 0; n < N; ++n) {
+        int idx = 24000 + n;
+        int32_t x = (int32_t)llround(amp * sin(w * idx));
+        int64_t gl = 0, gr = 0;
+        enuma_audio_guard_step_q12(&g, x, x, -12 * 256, &gl, &gr);
+        double y = (double)enuma_guard_q12_to_s16(gl);
+        ys[n] = y;
+        sum_sq += y * y;
+        sum_cos += y * cos(w * idx);
+        sum_sin += y * sin(w * idx);
+    }
+    if (out_thdn_db) {
+        double c = 2.0 * sum_cos / N;
+        double s = 2.0 * sum_sin / N;
+        double fund_sq = 0.5 * (c * c + s * s) * N;
+        double err_sq = 0.0;
+        for (int n = 0; n < N; ++n) {
+            int idx = 24000 + n;
+            double fit = c * cos(w * idx) + s * sin(w * idx);
+            double e = ys[n] - fit;
+            err_sq += e * e;
+        }
+        *out_thdn_db = 10.0 * log10((err_sq + 1e-12) / (fund_sq + 1e-12));
+    }
+    return sqrt(sum_sq / N);
+}
+
+static void test_wave2a_audio_guard_and_q30_crossover(void)
+{
+    const double amp_m6 = 16384.0;
+    const double amp_m30 = 1034.0;
+
+    /* 1. HPF frequency response (120 Hz & 200 Hz & bypass=0). */
+    double r120_40 = measure_sine_rms_q30(120u, 40.0, amp_m6, NULL);
+    double r120_120 = measure_sine_rms_q30(120u, 120.0, amp_m6, NULL);
+    double r120_1k = measure_sine_rms_q30(120u, 1000.0, amp_m6, NULL);
+    double ref_m6 = amp_m6 / sqrt(2.0);
+    assert(20.0 * log10(r120_40 / ref_m6) <= -18.5);
+    assert(fabs(20.0 * log10(r120_120 / ref_m6) - (-3.0)) <= 0.3);
+    assert(fabs(20.0 * log10(r120_1k / ref_m6)) <= 0.1);
+
+    double r200_100 = measure_sine_rms_q30(200u, 100.0, amp_m6, NULL);
+    double r200_200 = measure_sine_rms_q30(200u, 200.0, amp_m6, NULL);
+    double r200_1k = measure_sine_rms_q30(200u, 1000.0, amp_m6, NULL);
+    assert(20.0 * log10(r200_100 / ref_m6) <= -12.0);
+    assert(fabs(20.0 * log10(r200_200 / ref_m6) - (-3.0)) <= 0.3);
+    assert(fabs(20.0 * log10(r200_1k / ref_m6)) <= 0.1);
+
+    /* Bypass=0 is bit-exact pass-through for signals <= -6 dBFS. */
+    struct enuma_audio_guard gb;
+    enuma_audio_guard_init(&gb, 0u);
+    for (int i = -1000; i <= 1000; i += 137) {
+        int64_t gl = 0, gr = 0;
+        enuma_audio_guard_step_q12(&gb, i, -i, -12 * 256, &gl, &gr);
+        assert(enuma_guard_q12_to_s16(gl) == i);
+        assert(enuma_guard_q12_to_s16(gr) == -i);
+    }
+
+    /* 2. Zero limit-cycle DC offset after impulse + 1s silence (old Q14 locked at -1316 LSB). */
+    for (int m = 0; m < 2; ++m) {
+        struct enuma_audio_guard gi;
+        enuma_audio_guard_init(&gi, m == 0 ? 120u : 200u);
+        int64_t gl = 0, gr = 0;
+        for (int n = 0; n < 10; ++n) {
+            enuma_audio_guard_step_q12(&gi, 16384, -16384, -12 * 256, &gl, &gr);
+        }
+        for (int n = 0; n < 48000; ++n) {
+            enuma_audio_guard_step_q12(&gi, 0, 0, -12 * 256, &gl, &gr);
+        }
+        assert(enuma_guard_q12_to_s16(gl) == 0);
+        assert(enuma_guard_q12_to_s16(gr) == 0);
+    }
+
+    /* 3. THD+N < -60 dB at -6 dBFS and -30 dBFS (old Q14 was -21.5 dB / +5.7 dB). */
+    double thd = 0.0;
+    (void)measure_sine_rms_q30(120u, 200.0, amp_m6, &thd);
+    assert(thd < -60.0);
+    (void)measure_sine_rms_q30(120u, 1000.0, amp_m6, &thd);
+    assert(thd < -60.0);
+    (void)measure_sine_rms_q30(120u, 200.0, amp_m30, &thd);
+    assert(thd < -60.0);
+    (void)measure_sine_rms_q30(200u, 1000.0, amp_m30, &thd);
+    assert(thd < -60.0);
+
+    /* 4. Low-volume transparency: DRC & limiter stay locked at 65536 (0 dB attenuation). */
+    const int32_t vols[3] = {-25 * 256, -12 * 256, 0};
+    const double test_amps[2] = {4118.0, 8216.0};
+    for (int vi = 0; vi < 3; ++vi) {
+        for (int ai = 0; ai < 2; ++ai) {
+            struct enuma_audio_guard gt;
+            enuma_audio_guard_init(&gt, 120u);
+            double sum = 0.0;
+            const double w = 2.0 * 3.14159265358979323846 * 1000.0 / 48000.0;
+            for (int n = 0; n < 4800; ++n) {
+                int32_t x = (int32_t)llround(test_amps[ai] * sin(w * n));
+                int64_t gl = 0, gr = 0;
+                enuma_audio_guard_step_q12(&gt, x, x, vols[vi], &gl, &gr);
+                assert(gt.drc_gain_q16 == ENUMA_GUARD_GAIN_ONE_Q16);
+                assert(gt.lim_gain_q16 == ENUMA_GUARD_GAIN_ONE_Q16);
+                if (n >= 2400) {
+                    double y = (double)enuma_guard_q12_to_s16(gl);
+                    sum += y * y;
+                }
+            }
+            double rms_db = 20.0 * log10(sqrt(sum / 2400.0) / (test_amps[ai] / sqrt(2.0)));
+            assert(fabs(rms_db) <= 0.1);
+        }
+    }
+
+    /* 5. -6 dBFS soft limiter ceiling & stereo-link balance preservation. */
+    struct enuma_audio_guard glim;
+    enuma_audio_guard_init(&glim, 0u);
+    for (int n = 0; n < 200; ++n) {
+        int64_t gl = 0, gr = 0;
+        enuma_audio_guard_step_q12(&glim, 32767, 8192, 0, &gl, &gr);
+        int32_t sl = enuma_guard_q12_to_s16(gl);
+        int32_t sr = enuma_guard_q12_to_s16(gr);
+        assert(abs(sl) <= 16384 && abs(sr) <= 16384);
+        assert(fabs(((double)sl / (double)(sr ? sr : 1)) - 4.0) <= 0.05);
+    }
+    uint32_t prev_g = glim.lim_gain_q16;
+    for (int n = 0; n < 3000; ++n) {
+        int64_t gl = 0, gr = 0;
+        enuma_audio_guard_step_q12(&glim, 0, 0, 0, &gl, &gr);
+        assert(glim.lim_gain_q16 >= prev_g);
+        prev_g = glim.lim_gain_q16;
+    }
+    assert(glim.lim_gain_q16 == ENUMA_GUARD_GAIN_ONE_Q16);
+
+    /* 6. Q30/Q12 2-way crossover isolation + extreme boundary safety (no UB). */
+    struct enuma_audio_guard gx;
+    enuma_audio_guard_init(&gx, 120u);
+    int16_t max_tw_low = 0;
+    const double w100 = 2.0 * 3.14159265358979323846 * 100.0 / 48000.0;
+    for (int n = 0; n < 9600; ++n) {
+        int32_t x = (int32_t)llround(16384.0 * sin(w100 * n));
+        int16_t wl = 0, wr = 0, yl = 0, yr = 0;
+        enuma_audio_guard_process_frame(&gx, x, x, -12 * 256, &wl, &wr, &yl, &yr);
+        if (n >= 4800 && abs(yl) > max_tw_low) max_tw_low = (int16_t)abs(yl);
+    }
+    assert(max_tw_low < 82); /* < 0.5% (-46 dB) leakage into tweeter @ 100 Hz */
+
+    enuma_audio_guard_set_hpf(&gx, 200u);
+    for (int n = 0; n < 512; ++n) {
+        int16_t wl = 0, wr = 0, yl = 0, yr = 0;
+        int32_t x = (n & 1) ? 32767 : -32768;
+        enuma_audio_guard_process_frame(&gx, x, -32768, 0, &wl, &wr, &yl, &yr);
+    }
+    enuma_audio_guard_init(NULL, 120u);
+    enuma_audio_guard_reset(NULL);
+    enuma_audio_guard_set_hpf(NULL, 200u);
+
+    printf("PASS: test_wave2a_audio_guard_and_q30_crossover\n");
+}
+
+static void test_audio_spin_octa_rotation(void)
+{
+    static const uint32_t kOr[4] = {1u, 2u, 3u, 4u};
+    static const uint32_t kMask[4] = {0x95u, 0x6Au, 0x0Fu, 0xF0u};
+
+    /* 1. 4-way masks & 2-tweeter / 2-woofer balance. */
+    for (int i = 0; i < 4; ++i) {
+        uint32_t m = enuma_audio_spin_right_mask(kOr[i], 1u);
+        assert(m == kMask[i]);
+        assert(__builtin_popcount(m) == 4);
+        assert(__builtin_popcount(m & ENUMA_AUDIO_SPIN_TWEETER_MASK) == 2);
+        assert(__builtin_popcount(m & ENUMA_AUDIO_SPIN_WOOFER_MASK) == 2);
+    }
+    assert((enuma_audio_spin_right_mask(1u, 1u) ^ enuma_audio_spin_right_mask(2u, 1u)) == 0xFFu);
+    assert((enuma_audio_spin_right_mask(3u, 1u) ^ enuma_audio_spin_right_mask(4u, 1u)) == 0xFFu);
+
+    /* 2. Latch on ambiguous / face-up / face-down / invalid. */
+    struct enuma_audio_spin_state st;
+    enuma_audio_spin_init(&st, 1u);
+    enuma_audio_spin_update_orient(&st, 3u);
+    assert(st.eff_orient == 3u && st.right_mask == 0x0Fu);
+    uint32_t sw_before = st.switches;
+    enuma_audio_spin_update_orient(&st, 5u);
+    enuma_audio_spin_update_orient(&st, 6u);
+    enuma_audio_spin_update_orient(&st, 0u);
+    enuma_audio_spin_update_orient(&st, 99u);
+    assert(st.eff_orient == 3u && st.right_mask == 0x0Fu && st.switches == sw_before);
+
+    /* 3. Tweeter/woofer isolation + exact bit mapping across all 4 orientations. */
+    for (int i = 0; i < 4; ++i) {
+        enuma_audio_spin_init(&st, 1u);
+        enuma_audio_spin_update_orient(&st, kOr[i]);
+        st.xfade_rem = 0u;
+        int16_t out8[8] = {0};
+        enuma_audio_spin_pack_tdm8(&st, 1000, -2000, 3000, -4000, out8);
+        for (uint32_t s = 0u; s < 8u; ++s) {
+            int is_tw = ((ENUMA_AUDIO_SPIN_TWEETER_MASK >> s) & 1u) != 0u;
+            int is_r = ((kMask[i] >> s) & 1u) != 0u;
+            int16_t expect = is_tw ? (is_r ? -4000 : 3000) : (is_r ? -2000 : 1000);
+            assert(out8[s] == expect);
+        }
+    }
+
+    /* 4. Mode 0 (legacy locked 0xF0) and Mode 2 (swap 1<->2 only). */
+    assert(enuma_audio_spin_right_mask(1u, 0u) == 0xF0u);
+    assert(enuma_audio_spin_right_mask(3u, 0u) == 0xF0u);
+    assert(enuma_audio_spin_right_mask(1u, 2u) == 0x6Au);
+    assert(enuma_audio_spin_right_mask(2u, 2u) == 0x95u);
+    assert(enuma_audio_spin_right_mask(3u, 2u) == 0x0Fu);
+    assert(enuma_audio_spin_right_mask(4u, 2u) == 0xF0u);
+
+    /* 5. 480-frame crossfade convergence at INT16_MIN/MAX + mid-fade re-switch. */
+    enuma_audio_spin_init(&st, 1u);
+    enuma_audio_spin_update_orient(&st, 4u);
+    st.xfade_rem = 0u;
+    enuma_audio_spin_update_orient(&st, 3u); /* 0xF0 -> 0x0F */
+    assert(st.xfade_rem == ENUMA_AUDIO_SPIN_XFADE_FRAMES);
+    int16_t out8[8] = {0};
+    for (uint32_t f = 0u; f < 100u; ++f) {
+        enuma_audio_spin_pack_tdm8(&st, INT16_MAX, INT16_MIN, INT16_MIN, INT16_MAX, out8);
+    }
+    enuma_audio_spin_update_orient(&st, 1u); /* Mid-fade re-switch to 0x95 */
+    for (uint32_t f = 0u; f < ENUMA_AUDIO_SPIN_XFADE_FRAMES; ++f) {
+        enuma_audio_spin_pack_tdm8(&st, INT16_MAX, INT16_MIN, INT16_MIN, INT16_MAX, out8);
+    }
+    assert(st.xfade_rem == 0u && st.right_mask == 0x95u);
+    enuma_audio_spin_pack_tdm8(&st, 1000, -2000, 3000, -4000, out8);
+    assert(out8[0] == -4000 && out8[1] == 3000 && out8[2] == -2000 && out8[3] == 1000);
+    assert(out8[4] == -4000 && out8[5] == 3000 && out8[6] == 1000 && out8[7] == -2000);
+
+    printf("PASS: test_audio_spin_octa_rotation\n");
+}
+
 int main(void)
 {
     test_cs35l41_octa_probe_and_config();
@@ -2481,6 +2728,8 @@ int main(void)
     test_linux618_audio_equivalence();
     test_target3_audio_hal_and_uc_regression();
     test_stage_a_volume_limiter_and_cs35l41_headroom();
+    test_wave2a_audio_guard_and_q30_crossover();
+    test_audio_spin_octa_rotation();
     printf("ALL ENUMA AUDIO HOST TESTS PASSED\n");
     return 0;
 }

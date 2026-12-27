@@ -248,23 +248,12 @@
           "expect_macho": true
         },
         {
-          "path": "appsync-coreservices/SpringBoard.app/SpringBoard",
-          "mode": "0755",
-          "required": true,
-          "expect_macho": true
-        },
-        {
           "path": "appsync-helper/Info.plist",
           "mode": "0644",
           "required": true
         },
         {
           "path": "appsync-helper/_CodeSignature/CodeResources",
-          "mode": "0644",
-          "required": true
-        },
-        {
-          "path": "appsync-coreservices/SpringBoard.app/_CodeSignature/CodeResources",
           "mode": "0644",
           "required": true
         },
@@ -328,12 +317,6 @@
           "expect_macho": true
         },
         {
-          "path": "icloud-apps/Preferences.app/Preferences",
-          "mode": "0755",
-          "required": true,
-          "expect_macho": true
-        },
-        {
           "path": "appsync-lib/libunixnu-ldid.dylib",
           "mode": "0755",
           "required": true,
@@ -383,12 +366,6 @@
         },
         {
           "path": "icloud-pfw/iTunesStore.framework/Support/itunesstored",
-          "mode": "0755",
-          "required": true,
-          "expect_macho": true
-        },
-        {
-          "path": "icloud-apps/AppStore.app/AppStore",
           "mode": "0755",
           "required": true,
           "expect_macho": true
