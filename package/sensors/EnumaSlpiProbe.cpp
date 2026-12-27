@@ -803,6 +803,7 @@ struct KnownSensor {
     bool found;
     EnumaSnsSuid suid;
     uint32_t count;
+    volatile bool streaming;
 };
 
 struct PendingResume {
@@ -887,10 +888,10 @@ struct SlpiState {
     uint32_t qmiIndRx = 0u;
 
     KnownSensor sensors[4] = {
-        {ENUMA_SNS_DATA_TYPE_ACCEL,  false, {0u, 0u}, 0u},
-        {ENUMA_SNS_DATA_TYPE_GYRO,   false, {0u, 0u}, 0u},
-        {ENUMA_SNS_DATA_TYPE_ALS,    false, {0u, 0u}, 0u},
-        {ENUMA_SNS_DATA_TYPE_ORIENT, false, {0u, 0u}, 0u},
+        {ENUMA_SNS_DATA_TYPE_ACCEL,  false, {0u, 0u}, 0u, false},
+        {ENUMA_SNS_DATA_TYPE_GYRO,   false, {0u, 0u}, 0u, false},
+        {ENUMA_SNS_DATA_TYPE_ALS,    false, {0u, 0u}, 0u, false},
+        {ENUMA_SNS_DATA_TYPE_ORIENT, false, {0u, 0u}, 0u, false},
     };
 
     EnumaOrientFilter orientFilter = {};
@@ -2269,8 +2270,11 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                 if (mapped != ENUMA_ORIENT_AMBIGUOUS) {
                     if (g.telemLock) IOLockLock(g.telemLock);
                     g.seeOrient = mapped;
-                    if (!g.orientFilterInited && mapped != g.orient) {
+                    if ((!g.orientFilterInited || !g.sensors[0].streaming) &&
+                        __atomic_load_n(&gOrientOverride, __ATOMIC_ACQUIRE) < 0 &&
+                        mapped != g.orient) {
                         g.orient = mapped;
+                        g.orientFilter.current = mapped;
                         __atomic_store_n(&gHidPendingOrient, mapped, __ATOMIC_RELEASE);
                     }
                     if (g.telemLock) IOLockUnlock(g.telemLock);
@@ -2288,8 +2292,11 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
             if (mapped != ENUMA_ORIENT_AMBIGUOUS) {
                 if (g.telemLock) IOLockLock(g.telemLock);
                 g.seeOrient = mapped;
-                if (!g.orientFilterInited && mapped != g.orient) {
+                if ((!g.orientFilterInited || !g.sensors[0].streaming) &&
+                    __atomic_load_n(&gOrientOverride, __ATOMIC_ACQUIRE) < 0 &&
+                    mapped != g.orient) {
                     g.orient = mapped;
+                    g.orientFilter.current = mapped;
                     __atomic_store_n(&gHidPendingOrient, mapped, __ATOMIC_RELEASE);
                 }
                 if (g.telemLock) IOLockUnlock(g.telemLock);
@@ -2520,12 +2527,87 @@ void pumpHidDeliver() {
     }
 }
 
+extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
+extern "C" IOReturn armcpu_spi_share(uint32_t intid, void (*handler)(void *), void *context) __attribute__((weak_import));
+
+static volatile uint32_t g_slpi_rx_wake = 0u;
+static volatile uint32_t g_slpi_ipcc_irqs = 0u;
+static constexpr uint32_t kIpccGicIntid = 261u; // SPI 229 -> INTID 261 (level-high)
+static constexpr uint32_t kIpccRecvIdOff = 0x10u;
+static constexpr uint32_t kIpccRecvEnableOff = 0x14u;
+static constexpr uint32_t kIpccRecvClearOff = 0x1Cu;
+
+static void ipccSlpiIsr(void *) {
+    volatile uint32_t *ipcc = reinterpret_cast<volatile uint32_t *>(g.ipccW.va);
+    if (!ipcc) return;
+    uint32_t drained = 0u;
+    for (unsigned i = 0u; i < 32u; ++i) {
+        const uint32_t id = ipcc[kIpccRecvIdOff / 4u];
+        if (id == 0xFFFFFFFFu) break;
+        const uint32_t client = id >> 16;
+        const uint32_t sig = id & 0xFFFFu;
+        ipcc[kIpccRecvClearOff / 4u] = id;
+        __asm__ volatile("dsb sy" ::: "memory");
+        if (client == ENUMA_SLPI_IPCC_CLIENT_SLPI &&
+            (sig == ENUMA_SLPI_IPCC_SIGNAL_GLINK || sig == ENUMA_SLPI_IPCC_SIGNAL_SMP2P)) {
+            ++drained;
+        }
+    }
+    if (drained) {
+        __atomic_fetch_add(&g_slpi_ipcc_irqs, drained, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_slpi_rx_wake, 1u, __ATOMIC_RELEASE);
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_slpi_rx_wake)));
+    }
+}
+
+extern "C" void enuma_slpi_standby_notify(bool standby) {
+    if (g.smp2pOut && g.sleepEntryIdx >= 0) {
+        const uint32_t val = standby ? 0x1000u : 0x1001u;
+        g.smp2pOut[5u + 5u * static_cast<uint32_t>(g.sleepEntryIdx) + 4u] = val;
+        __asm__ volatile("dsb sy" ::: "memory");
+        smp2pKick();
+    }
+    if (standby) {
+        __atomic_store_n(&g.sensors[0].streaming, false, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&g.sensors[0].streaming, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_slpi_rx_wake, 1u, __ATOMIC_RELEASE);
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_slpi_rx_wake)));
+    }
+}
+
 void slpiBackgroundLoop(void *, wait_result_t) {
+    bool irq_mode = false;
+    if (g.ipccW.va && &armcpu_spi_share) {
+        volatile uint32_t *ipcc = reinterpret_cast<volatile uint32_t *>(g.ipccW.va);
+        // Enable ONLY SLPI GLINK (client 4, sig 0) and SMP2P (client 4, sig 2).
+        const uint32_t glink_id = (ENUMA_SLPI_IPCC_CLIENT_SLPI << 16) | ENUMA_SLPI_IPCC_SIGNAL_GLINK;
+        const uint32_t smp2p_id = (ENUMA_SLPI_IPCC_CLIENT_SLPI << 16) | ENUMA_SLPI_IPCC_SIGNAL_SMP2P;
+        if (armcpu_spi_share(kIpccGicIntid, ipccSlpiIsr, nullptr) == kIOReturnSuccess) {
+            ipcc[kIpccRecvEnableOff / 4u] = glink_id;
+            ipcc[kIpccRecvEnableOff / 4u] = smp2p_id;
+            __asm__ volatile("dsb sy" ::: "memory");
+            irq_mode = true;
+            IOLog("[enuma slpi] IPCC IRQ enabled intid=%u\n", kIpccGicIntid);
+        }
+    }
     while (g.glinkRunning) {
         serviceSmp2p();
         serviceGlink();
         pumpHidDeliver();
-        IOSleep((g.stage < kStStreaming) ? 1u : 4u);
+        if (irq_mode) {
+            const uint32_t wait_ms = (g.stage < kStStreaming) ? 2u : 5000u;
+            assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_slpi_rx_wake)),
+                                THREAD_UNINT, wait_ms, NSEC_PER_MSEC);
+            if (__atomic_exchange_n(&g_slpi_rx_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                clear_wait(current_thread(), THREAD_AWAKENED);
+            } else {
+                thread_block(THREAD_CONTINUE_NULL);
+                __atomic_store_n(&g_slpi_rx_wake, 0u, __ATOMIC_RELEASE);
+            }
+        } else {
+            IOSleep((g.stage < kStStreaming) ? 1u : 4u);
+        }
     }
 }
 
@@ -3278,7 +3360,10 @@ int startStreamLocked() {
             ++sent;
         }
     }
-    if (sent > 0) g.stage = kStStreaming;
+    if (sent > 0) {
+        g.stage = kStStreaming;
+        g.sensors[0].streaming = true;
+    }
     return sent > 0 ? 0 : -2;
 }
 

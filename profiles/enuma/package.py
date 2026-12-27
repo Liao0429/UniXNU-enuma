@@ -246,7 +246,7 @@ def payload_step(out, kernel, audit, random_file, random_sha256, diag_level=2):
         kernel_args.append("sheng-gpu-addon=1")
     ctx.board["payload"]["kernel_args"] = kernel_args
     text_fixups = list(ctx.board["payload"].get("text_fixups", ()))
-    for fixup in (LS_PREFS_TEXT_FIXUP, LS_CONTAINER_WAIT_TEXT_FIXUP,
+    for fixup in (LS_PREFS_TEXT_FIXUP,
                   BB_COREACC_TEXT_FIXUP, CB_SLIDER_TELEMETRY_TEXT_FIXUP,
                   UIKB_TRAITS_800PT_TEXT_FIXUP, *UIKB_RIVEN_1280PT_TEXT_FIXUPS,
                   PUI_LOCATION_AVAIL_TEXT_FIXUP,

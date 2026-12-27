@@ -692,6 +692,11 @@ static inline uint32_t enuma_sns_encode_client_req(uint8_t *out, size_t cap,
     return w.err ? 0u : (uint32_t)w.pos;
 }
 
+static inline uint32_t enuma_sns_build_disable_req_pb(uint8_t *out, size_t cap, EnumaSnsSuid suid) {
+    /* SNS_CLIENT_MSGID_SNS_CLIENT_DISABLE_REQ = 10 (empty inner payload). */
+    return enuma_sns_encode_client_req(out, cap, suid, 10u, NULL, 0u);
+}
+
 static inline uint32_t enuma_sns_build_suid_lookup_pb(uint8_t *out, size_t cap, const char *data_type) {
     if (!out || !data_type || !data_type[0]) return 0u;
     const size_t slen = strlen(data_type);

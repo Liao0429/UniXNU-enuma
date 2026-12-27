@@ -36,8 +36,34 @@ extern "C" {
 #define ENUMA_SPI_SCLK_HZ           19200000u
 #define ENUMA_TOUCH_POLL_ACTIVE_MS  4u    // 250Hz while finger down or within release tail
 #define ENUMA_TOUCH_POLL_IDLE_MS    8u    // 125Hz while screen on & idle
-#define ENUMA_TOUCH_POLL_OFF_MS     200u  // 5Hz while screen off (wakes immediately on goal > 0)
+#define ENUMA_TOUCH_POLL_OFF_MS     200u  // fallback only if IRQ unavailable
 #define ENUMA_TOUCH_ACTIVE_TAIL_NS  (250ULL * 1000000ULL)
+#define ENUMA_PDC_PHYS              0x0B220000ULL
+#define ENUMA_PDC_SIZE              0x00002000ULL
+#define ENUMA_PDC_ENABLE_BANK       0x0010u
+#define ENUMA_PDC_IRQ_CFG           0x0110u
+#define ENUMA_PDC_TOUCH_PIN         73u          // live.dts gpio39 -> PDC pin 0x49 (73)
+#define ENUMA_TOUCH_GIC_INTID       (32u + 553u) // SPI 0x1e0 + 73 = 553 -> INTID 585
+
+extern "C" IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context,
+                                      uint32_t *rb, uint64_t *router) __attribute__((weak_import));
+extern "C" IOReturn armcpu_spi_mask(uint32_t intid, bool masked) __attribute__((weak_import));
+
+static volatile uint32_t g_touch_wake = 0u;
+static volatile uint32_t g_touch_irqs = 0u;
+
+static void touch_gpio_isr(void *)
+{
+    __atomic_fetch_add(&g_touch_irqs, 1u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_touch_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_touch_wake)));
+}
+
+extern "C" void enuma_touch_wake(void)
+{
+    __atomic_store_n(&g_touch_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_touch_wake)));
+}
 
 static constexpr int kHidMaxX = NVT36523_HID_X_MAX - 1;
 static constexpr int kHidMaxY = NVT36523_HID_Y_MAX - 1;
@@ -401,9 +427,34 @@ static void touch_worker(void *, wait_result_t)
     void *irqReg = irqMap ? reinterpret_cast<void *>(irqMap->getVirtualAddress()) : nullptr;
     if (irqReg) {
         mmio_wr(irqReg, 0x0u, 0x1c1u); // input, pull-down, 16 mA
-        mmio_wr(irqReg, 0x8u, 0x16u);  // rising edge latched in RAW_STATUS, no CPU IRQ
+        mmio_wr(irqReg, 0x8u, 0x16u);  // rising edge latched in RAW_STATUS, no TLMM summary IRQ
         mmio_wr(irqReg, 0xcu, 0u);
     }
+
+    // Configure PDC pin 73 (GPIO 39) -> GIC INTID 585 (rising-edge) for zero-polling sleep/idle.
+    bool touch_irq_ok = false;
+    IOMemoryDescriptor *pdcDesc = IOMemoryDescriptor::withPhysicalAddress(
+        ENUMA_PDC_PHYS, ENUMA_PDC_SIZE, kIODirectionInOut);
+    IOMemoryMap *pdcMap = pdcDesc ? pdcDesc->map(kIOMapInhibitCache) : nullptr;
+    void *pdcReg = pdcMap ? reinterpret_cast<void *>(pdcMap->getVirtualAddress()) : nullptr;
+    if (pdcReg && &armcpu_spi_attach) {
+        const uint32_t pdc_ver = mmio_rd(pdcReg, 0x1000u);
+        if (pdc_ver < 0x00030200u) {
+            mmio_wr(pdcReg, ENUMA_PDC_IRQ_CFG + 4u * ENUMA_PDC_TOUCH_PIN, 1u); // rising edge
+            const uint32_t bank_off = ENUMA_PDC_ENABLE_BANK + 4u * (ENUMA_PDC_TOUCH_PIN / 32u);
+            mmio_wr(pdcReg, bank_off, mmio_rd(pdcReg, bank_off) | (1u << (ENUMA_PDC_TOUCH_PIN % 32u)));
+        } else {
+            mmio_wr(pdcReg, ENUMA_PDC_IRQ_CFG + 4u * ENUMA_PDC_TOUCH_PIN, (1u << 3) | 1u);
+        }
+        uint32_t rb = 0u;
+        uint64_t router = 0u;
+        if (armcpu_spi_attach(ENUMA_TOUCH_GIC_INTID, true, touch_gpio_isr, nullptr, &rb, &router) == kIOReturnSuccess) {
+            touch_irq_ok = true;
+            printf("enuma touch: GPIO39 PDC pin=%u intid=%u IRQ armed\n",
+                   ENUMA_PDC_TOUCH_PIN, ENUMA_TOUCH_GIC_INTID);
+        }
+    }
+    bool irq_masked_off = false;
 
     uint8_t pt[NVT36523_POINT_DATA_LEN];
     struct nvt36523_contact prev[NVT36523_MAX_FINGERS];
@@ -419,6 +470,30 @@ static void touch_worker(void *, wait_result_t)
         const bool display_off = (&enuma_bl_diag != nullptr) &&
             (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
             (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+        if (display_off) {
+            if (prev_count > 0u) {
+                publish_contacts(nullptr, 0u);
+                prev_count = 0u;
+            }
+            if (touch_irq_ok && !irq_masked_off && &armcpu_spi_mask) {
+                (void)armcpu_spi_mask(ENUMA_TOUCH_GIC_INTID, true);
+                irq_masked_off = true;
+            }
+            // True 0 Hz while screen is off (no SPI transactions, no firmware deep-sleep so SRAM survives).
+            // Woken immediately by enuma_touch_wake() from EnumaBacklight / sheng_display_standby_notify.
+            assert_wait(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_touch_wake)), THREAD_UNINT);
+            if (__atomic_exchange_n(&g_touch_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                clear_wait(current_thread(), THREAD_AWAKENED);
+            } else {
+                thread_block(THREAD_CONTINUE_NULL);
+                __atomic_store_n(&g_touch_wake, 0u, __ATOMIC_RELEASE);
+            }
+            continue;
+        }
+        if (irq_masked_off && touch_irq_ok && &armcpu_spi_mask) {
+            (void)armcpu_spi_mask(ENUMA_TOUCH_GIC_INTID, false);
+            irq_masked_off = false;
+        }
         if (irqReg && (mmio_rd(irqReg, 0xcu) & 1u)) {
             mmio_wr(irqReg, 0xcu, 0u);
             ++irq_latches;
@@ -481,9 +556,7 @@ static void touch_worker(void *, wait_result_t)
         }
 
         unsigned sleep_ms = ENUMA_TOUCH_POLL_IDLE_MS;
-        if (display_off) {
-            sleep_ms = ENUMA_TOUCH_POLL_OFF_MS;
-        } else if (cur_count > 0u) {
+        if (cur_count > 0u) {
             sleep_ms = ENUMA_TOUCH_POLL_ACTIVE_MS;
         } else if (last_active_ns != 0ULL) {
             const uint64_t now_ns = touch_now_ns();
@@ -492,7 +565,19 @@ static void touch_worker(void *, wait_result_t)
                 sleep_ms = ENUMA_TOUCH_POLL_ACTIVE_MS;
             }
         }
-        IOSleep(sleep_ms);
+        if (touch_irq_ok && cur_count == 0u && sleep_ms == ENUMA_TOUCH_POLL_IDLE_MS) {
+            // Screen on & idle: wait for GPIO 39 rising-edge IRQ with 500ms WDT fallback.
+            assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_touch_wake)),
+                                THREAD_UNINT, 500u, NSEC_PER_MSEC);
+            if (__atomic_exchange_n(&g_touch_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                clear_wait(current_thread(), THREAD_AWAKENED);
+            } else {
+                thread_block(THREAD_CONTINUE_NULL);
+                __atomic_store_n(&g_touch_wake, 0u, __ATOMIC_RELEASE);
+            }
+        } else {
+            IOSleep(sleep_ms);
+        }
     }
 }
 

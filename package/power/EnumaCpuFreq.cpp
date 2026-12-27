@@ -610,7 +610,7 @@ static void cpufreq_worker(void *, wait_result_t)
             }
         }
 
-        const uint32_t poll_ms = screen_off ? 250u : (bright_idle_drop ? 32u : EPSS_POLL_MS);
+        const uint32_t poll_ms = screen_off ? 5000u : (bright_idle_drop ? 32u : EPSS_POLL_MS);
         assert_wait_timeout((event_t)&g_cpufreq_wait_evt, THREAD_UNINT, poll_ms, kMillisecondScale);
         thread_block(THREAD_CONTINUE_NULL);
     }

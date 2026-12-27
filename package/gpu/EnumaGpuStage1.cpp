@@ -75,6 +75,7 @@ extern "C" __attribute__((weak)) void sheng_sched_note_gpu_client_thread(void) {
 extern "C" __attribute__((weak)) void sheng_gpu_note_display_wait(void) {}
 extern "C" __attribute__((weak)) void sheng_display_standby_notify(bool) {}
 extern "C" __attribute__((weak)) void sheng_display_standby_wait_awake(void) {}
+extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 // Strong board implementation overriding ArmCpu@d606344 weak stub so PSCI idle
 // will not power down cores while GPU renders are actively inflight.
 extern "C" bool sheng_sched_has_active_gpu_render(void) {
@@ -2054,8 +2055,14 @@ void gpu_stage1_thread(void *, wait_result_t) {
                             native_gpu_dcvs[2] = busy_permille;
                             native_gpu_dcvs[3] = switches_ok;
                             native_gpu_dcvs[4] = switches_err;
-                            sleep_ms = (cur_perf > effective_min || busy_permille >= 20u || inflight > 0u) ? 8u : 50u;
+                            const bool gpu_screen_off = (&enuma_bl_diag != nullptr) &&
+                                (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+                                (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+                            sleep_ms = (gpu_screen_off && inflight == 0u)
+                                ? 2000u
+                                : ((cur_perf > effective_min || busy_permille >= 20u || inflight > 0u) ? 8u : 50u);
 
+                            if (gpu_screen_off && inflight == 0u) continue;
                             if (cur_ns <= last_diag_ns || (cur_ns - last_diag_ns) < 1000000000ULL) continue;
                             last_diag_ns = cur_ns;
                             const uint32_t mt = native_adreno_metal_diag.marks_total;

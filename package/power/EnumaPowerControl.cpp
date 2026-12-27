@@ -39,10 +39,16 @@ struct armcpu_sleep_board {
     uint32_t tick_s;
 };
 extern int armcpu_sleep_register(const struct armcpu_sleep_board *board) __attribute__((weak_import));
+extern IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context,
+                                  uint32_t *rb, uint64_t *router) __attribute__((weak_import));
+extern IOReturn armcpu_spi_mask(uint32_t intid, bool masked) __attribute__((weak_import));
 
 // [0]=ready, [1]=pon_apid, [2]=psci_off_avail, [3]=psci_rst_avail,
 // [4]=sleep_reg_ok, [5]=pdc_ver, [6]=pe_hooked, [7]=wake_cnt
 volatile uint32_t enuma_pwrctl_diag[8] = {};
+// [0]=pic_ready, [1]=pic_irqs, [2]=pic_dispatched, [3]=pic_spurious
+volatile uint32_t enuma_spmi_irq_diag[4] = {};
+extern volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 }
 
 namespace {
@@ -50,6 +56,8 @@ namespace {
 constexpr uint64_t kSpmiCoreBase   = 0x0C440000ULL;
 constexpr uint64_t kSpmiChnlsBase  = 0x0C600000ULL;
 constexpr uint64_t kSpmiObsrvrBase = 0x0E600000ULL;
+constexpr uint64_t kSpmiIntrBase   = 0x0E700000ULL; // SPMI PIC EE0 summary bitmap
+constexpr uint32_t kSpmiApidMax    = 512u;
 constexpr uint64_t kSpmiCnfgBase   = 0x0C40A000ULL;
 constexpr uint64_t kPdcBase        = 0x0B220000ULL;
 constexpr uint64_t kImemBase       = 0x146BF000ULL;
@@ -66,6 +74,7 @@ constexpr uint32_t kWdtSleepClkHz  = 32768u;
 constexpr uint32_t kWdtBarkSec     = 20u;
 constexpr uint32_t kWdtBiteSec     = 25u;
 constexpr uint32_t kWdtPetMs       = 2000u;
+constexpr uint32_t kWdtPetOffMs    = 8000u;
 constexpr uint32_t kWdtUsbStallMax = 6u; // 6 * 2s = 12s stall -> withhold pet -> bite at +25s
 
 constexpr uint32_t kSpmiFeaturesOff = 0x0004u;
@@ -135,6 +144,7 @@ struct MmioMap {
 struct PowerCtx {
     MmioMap obs;
     MmioMap chnl;
+    MmioMap intr;
     MmioMap imem;
     MmioMap pshold;
     MmioMap pdc;
@@ -143,6 +153,7 @@ struct PowerCtx {
     uint32_t pon_apid = 0xFFFFu;
     uint32_t pdc_ver = 0u;
     bool spmi_ok = false;
+    bool pic_ok = false;
     bool psci_off_ok = false;
     bool psci_rst_ok = false;
     volatile int panicking = 0;
@@ -154,6 +165,88 @@ PowerCtx g_pwr;
 const uint32_t g_wake_spis[1] = { kPowerWakeIntid };
 int (*g_prev_halt_restart)(unsigned int type) = nullptr;
 static IOLock *g_spmi_bus_lock = nullptr;
+
+// Shared SPMI v5 PIC dispatcher (INTID 513, level-high).
+// Handlers run in primary IRQ context: MUST NOT take IOLock or do SPMI bus I/O.
+struct SpmiIrqSlot {
+    void (*cb)(uint32_t st);
+    MmioMap chnl;
+    volatile uint32_t active;
+};
+static uint32_t g_ee0_owned[kSpmiApidMax / 32u] = {};
+static uint32_t g_pic_max_apids = 0u;
+static volatile uint32_t g_spmi_spurious_streak = 0u;
+static SpmiIrqSlot g_spmi_irq_slots[kSpmiApidMax] = {};
+
+static inline bool is_ee0_owned(uint32_t apid) {
+    if (apid >= kSpmiApidMax) return false;
+    return (g_ee0_owned[apid / 32u] & (1u << (apid % 32u))) != 0u;
+}
+
+static void spmi_pic_isr(void *) {
+    __atomic_fetch_add(&enuma_spmi_irq_diag[1], 1u, __ATOMIC_RELAXED);
+    if (!g_pwr.intr.base) return;
+    const uint32_t words = (g_pic_max_apids + 31u) / 32u;
+    uint32_t handled = 0u;
+    for (uint32_t w = 0u; w < words && w < (kSpmiApidMax / 32u); ++w) {
+        // SPMI v5 PIC EE0 summary word offset: 0x0004 * w + 0x0800 (per-APID) or raw bitmap at +0.
+        uint32_t bits = g_pwr.intr.rd32(w * 4u) & g_ee0_owned[w];
+        while (bits) {
+            const uint32_t b = static_cast<uint32_t>(__builtin_ctz(bits));
+            bits &= ~(1u << b);
+            const uint32_t apid = w * 32u + b;
+            if (apid >= kSpmiApidMax) break;
+            SpmiIrqSlot *slot = &g_spmi_irq_slots[apid];
+            if (__atomic_load_n(&slot->active, __ATOMIC_ACQUIRE) && slot->chnl.base) {
+                const uint32_t st = slot->chnl.rd32(kSpmiPicIrqSt);
+                if (st) {
+                    slot->chnl.wr32(kSpmiPicIrqClr, st);
+                    ++handled;
+                    if (slot->cb) slot->cb(st);
+                }
+            }
+        }
+    }
+    if (handled) {
+        __atomic_fetch_add(&enuma_spmi_irq_diag[2], handled, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_spmi_spurious_streak, 0u, __ATOMIC_RELAXED);
+    } else {
+        __atomic_fetch_add(&enuma_spmi_irq_diag[3], 1u, __ATOMIC_RELAXED);
+        if (__atomic_add_fetch(&g_spmi_spurious_streak, 1u, __ATOMIC_RELAXED) >= 64u) {
+            if (&armcpu_spi_mask) {
+                (void)armcpu_spi_mask(kPowerWakeIntid, true);
+            }
+            if (g_pwr.pdc.base) {
+                const uint32_t bank_off = kPdcEnableBank + 4u * (kPdcPin / 32u);
+                const uint32_t bank = g_pwr.pdc.rd32(bank_off);
+                g_pwr.pdc.wr32(bank_off, bank & ~(1u << (kPdcPin % 32u)));
+            }
+            __atomic_store_n(&enuma_spmi_irq_diag[0], 0x80000000u, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+extern "C" int enuma_spmi_irq_register(uint32_t apid, void (*cb)(uint32_t st)) {
+    if (apid >= kSpmiApidMax || !is_ee0_owned(apid)) return -1;
+    SpmiIrqSlot *slot = &g_spmi_irq_slots[apid];
+    if (!slot->chnl.base) {
+        const uint64_t chnl_phys = kSpmiChnlsBase + static_cast<uint64_t>(apid) * kSpmiChnlStride;
+        if (!slot->chnl.init(chnl_phys, 0x1000u)) return -12;
+    }
+    slot->chnl.wr32(kSpmiPicIrqClr, 0xFFu);
+    slot->chnl.wr32(kSpmiPicAccEn, 1u);
+    slot->cb = cb;
+    __atomic_store_n(&slot->active, 1u, __ATOMIC_RELEASE);
+    return 0;
+}
+
+extern "C" void enuma_spmi_irq_enable(uint32_t apid, bool enable) {
+    if (apid >= kSpmiApidMax) return;
+    SpmiIrqSlot *slot = &g_spmi_irq_slots[apid];
+    if (!slot->chnl.base) return;
+    if (enable) slot->chnl.wr32(kSpmiPicIrqClr, 0xFFu);
+    slot->chnl.wr32(kSpmiPicAccEn, enable ? 1u : 0u);
+}
 
 extern "C" bool enuma_spmi_bus_lock(void) {
     if (__atomic_load_n(&g_pwr.panicking, __ATOMIC_ACQUIRE) || !ml_get_interrupts_enabled()) {
@@ -414,11 +507,17 @@ void find_pon_apid() {
     }
     uint32_t ver = core.rd32(0u);
     uint32_t apids = core.rd32(kSpmiFeaturesOff) & 0x7FFu;
+    if (apids > kSpmiApidMax) apids = kSpmiApidMax;
+    g_pic_max_apids = apids;
     int matched = -1;
-    if (ver >= 0x50000000u && ver < 0x70000000u && apids > 0u && apids <= 512u) {
+    if (ver >= 0x50000000u && ver < 0x70000000u && apids > 0u) {
         for (uint32_t i = 0u; i < apids; ++i) {
             uint32_t m = core.rd32(kSpmiApidMapOff + 4u * i);
-            if (m == 0u || ((m >> 8) & 0xFFFu) != kPonPpid) continue;
+            if (m == 0u) continue;
+            if ((cnfg.rd32(kSpmiCnfgOwnOff + 4u * i) & 7u) == 0u) {
+                g_ee0_owned[i / 32u] |= (1u << (i % 32u));
+            }
+            if (((m >> 8) & 0xFFFu) != kPonPpid) continue;
             if (matched < 0 || (cnfg.rd32(kSpmiCnfgOwnOff + 4u * i) & 7u) == 0u) {
                 matched = static_cast<int>(i);
             }
@@ -501,7 +600,13 @@ static void hw_wdog_worker(void *, wait_result_t) {
     bool boot_to_logged = false;
 
     for (;;) {
-        IOSleep(kWdtPetMs);
+        const bool disp_off = (&enuma_bl_diag != nullptr) &&
+            (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+            (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+        const uint32_t usb_st_now = (usb_cdc_mode >= 1u && &enuma_usb_diag != nullptr)
+            ? __atomic_load_n(&enuma_usb_diag[0], __ATOMIC_ACQUIRE) : 0u;
+        const uint32_t pet_ms = (disp_off && usb_st_now <= 3u) ? kWdtPetOffMs : kWdtPetMs;
+        IOSleep(pet_ms);
         if (!__atomic_load_n(&g_pwr.wdog_armed, __ATOMIC_ACQUIRE) ||
             __atomic_load_n(&g_pwr.wdog_disarmed, __ATOMIC_ACQUIRE)) {
             return;
@@ -567,6 +672,29 @@ static void pwrctl_init_worker(void *, wait_result_t) {
     (void)g_pwr.pshold.init(kMpmPsHoldBase, 0x1000u);
     if (g_pwr.pdc.init(kPdcBase, 0x2000u)) {
         g_pwr.pdc_ver = g_pwr.pdc.rd32(kPdcVersionOff);
+    }
+
+    // Initialize shared SPMI v5 PIC dispatcher on INTID 513 (PDC pin 1, level-high).
+    // This also satisfies ArmCpuSleep GICD wakeup enable precondition for platform-sleep.
+    if (g_pwr.spmi_ok && g_pwr.intr.init(kSpmiIntrBase, 0x1000u) && &armcpu_spi_attach) {
+        if (g_pwr.pdc.base) {
+            if (g_pwr.pdc_ver < kPdcV32) {
+                g_pwr.pdc.wr32(kPdcIrqCfg + 4u * kPdcPin, 4u); // level high
+                uint32_t bank = g_pwr.pdc.rd32(kPdcEnableBank + 4u * (kPdcPin / 32u));
+                g_pwr.pdc.wr32(kPdcEnableBank + 4u * (kPdcPin / 32u), bank | (1u << (kPdcPin % 32u)));
+            } else {
+                g_pwr.pdc.wr32(kPdcIrqCfg + 4u * kPdcPin, (1u << 3) | 4u);
+            }
+        }
+        uint32_t rb = 0u;
+        uint64_t router = 0u;
+        IOReturn irc = armcpu_spi_attach(kPowerWakeIntid, false, spmi_pic_isr, nullptr, &rb, &router);
+        if (irc == kIOReturnSuccess) {
+            g_pwr.pic_ok = true;
+            __atomic_store_n(&enuma_spmi_irq_diag[0], 1u, __ATOMIC_RELEASE);
+        }
+        printf("enuma spmi-pic: intid=%u rc=0x%x rb=0x%x router=0x%llx\n",
+               kPowerWakeIntid, irc, rb, static_cast<unsigned long long>(router));
     }
 
     g_pwr.psci_off_ok = (smc_call(kPsciFeatures, kPsciSystemOff) >= 0);

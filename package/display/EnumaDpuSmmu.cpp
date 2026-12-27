@@ -778,6 +778,8 @@ extern "C" void enuma_display_early_wake_vblank(void) {
 // Stops DPU VBlank IRQ, sets native_legacy_panel_off=1 (enabling ArmCpu PSCI idle),
 // and issues MIPI DCS 0x28/0x29 on active DSI links. Serialized with IOLock because
 // EnumaBacklight::workerLoop and NativeLegacyDisplay can call this concurrently.
+extern "C" void enuma_touch_wake(void) __attribute__((weak_import));
+extern "C" void enuma_slpi_standby_notify(bool standby) __attribute__((weak_import));
 extern "C" void sheng_display_standby_notify(bool standby) {
     if (!g_vb.registered) return;
     IOLock *lock = get_standby_lock();
@@ -804,6 +806,9 @@ extern "C" void sheng_display_standby_notify(bool standby) {
             IOSleep(32u);
             enuma_standby_diag[6] = static_cast<uint32_t>((rc0 | rc1) ? 1u : 0u);
         }
+        if (&enuma_slpi_standby_notify) {
+            enuma_slpi_standby_notify(true);
+        }
     } else {
         __atomic_fetch_add(&enuma_standby_diag[2], 1u, __ATOMIC_RELAXED);
         if (&native_legacy_panel_off) {
@@ -815,6 +820,12 @@ extern "C" void sheng_display_standby_notify(bool standby) {
             int rc1 = dsi_send_dcs_short0_hs(g_dsi1, 0x29u);
             IOSleep(20u);
             enuma_standby_diag[6] = static_cast<uint32_t>((rc0 | rc1) ? 2u : 0u);
+        }
+        if (&enuma_touch_wake) {
+            enuma_touch_wake();
+        }
+        if (&enuma_slpi_standby_notify) {
+            enuma_slpi_standby_notify(false);
         }
     }
     if (lock) IOLockUnlock(lock);

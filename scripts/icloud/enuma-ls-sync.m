@@ -231,20 +231,28 @@ int main(void) {
             return 1;
         }
 
-        static const unsigned int kWaits[] = {20, 25, 30, 30, 45, 60};
+        // Short probe until lsd finishes system registration instead of blind sleep(20).
+        if (hasIsInstalled) {
+            for (int w = 0; w < 30; ++w) {
+                if ([ws applicationIsInstalled:@"com.apple.Preferences"]) {
+                    break;
+                }
+                sleep(1);
+            }
+        }
+
+        static const unsigned int kWaits[] = {2, 2, 3, 5, 8, 12};
         const size_t nPasses = sizeof(kWaits) / sizeof(kWaits[0]);
         NSFileManager *fm = [NSFileManager defaultManager];
 
         for (size_t pass = 0; pass < nPasses; ++pass) {
-            sleep(kWaits[pass]);
+            if (pass > 0) {
+                sleep(kWaits[pass]);
+            }
             @autoreleasepool {
                 unsigned int found = 0, installed = 0, registered = 0, pending = 0;
-                unsigned int dcDirs = 0, dcOk = 0, dcFail = 0;
-                NSDictionary<NSString *, NSString *> *dataContainers =
-                    buildDataContainerMap(fm, &dcDirs, &dcOk, &dcFail);
-                logLine("pass %zu/%zu: dataContainers dirs=%u meta_ok=%u meta_fail=%u map=%lu",
-                        pass + 1, nPasses, dcDirs, dcOk, dcFail,
-                        (unsigned long)dataContainers.count);
+                logLine("pass %zu/%zu: scanning %s (direct MCM lookup)",
+                        pass + 1, nPasses, kAppsRoot.UTF8String);
                 NSArray<NSString *> *uuids = [fm contentsOfDirectoryAtPath:kAppsRoot error:nil];
                 for (NSString *uuid in uuids) {
                     if ([uuid hasPrefix:@"."]) {
@@ -272,10 +280,7 @@ int main(void) {
                             ++installed;
                             continue;
                         }
-                        NSString *containerPath = dataContainers[bid];
-                        if (containerPath.length == 0) {
-                            containerPath = resolveDataContainerViaMCM(bid);
-                        }
+                        NSString *containerPath = resolveDataContainerViaMCM(bid);
                         BOOL hasContainer = (containerPath.length > 0);
                         BOOL ok = NO;
                         if (hasRegDict) {
@@ -292,6 +297,11 @@ int main(void) {
                                 @"SignerIdentity": @"Apple iPhone OS Application Signing",
                                 @"SignerOrganization": @"Apple Inc.",
                             } mutableCopy];
+                            NSString *itunesMetaPath = [container stringByAppendingPathComponent:@"iTunesMetadata.plist"];
+                            NSDictionary *itunesMeta = [NSDictionary dictionaryWithContentsOfFile:itunesMetaPath];
+                            if ([itunesMeta isKindOfClass:[NSDictionary class]] && itunesMeta.count > 0) {
+                                dict[@"iTunesMetadata"] = itunesMeta;
+                            }
                             if (hasContainer) {
                                 dict[@"Container"] = containerPath;
                                 dict[@"EnvironmentVariables"] = @{

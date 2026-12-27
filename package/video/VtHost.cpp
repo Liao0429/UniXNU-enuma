@@ -134,15 +134,14 @@ struct V4l2Format {   // struct v4l2_format with v4l2_pix_format_mplane
 };
 static_assert(sizeof(V4l2Format) == 208, "v4l2_format");
 
-constexpr unsigned OutputBuffers = 4, MaxCaptureBuffers = 32, MaxInputs = 4096;
-// CAPTURE buffers queued at once. the reference decoder asks for 12 (MIN_BUFFERS_FOR_CAPTURE) and is given 14, but decodes the aerials with
-// 6 queued (5 with layers 0-1; none with 4). Direct, each held a 4K P010 pool surface
-// (26.7 MB) of the player's: four sessions' 14 were the aerials' 1.49 GB, killed at its memory limit (11-04 on the reference device).
-constexpr unsigned CaptureInFlight = 20;
+constexpr unsigned OutputBuffers = 8, MaxCaptureBuffers = 32, MaxInputs = 4096;
+// CAPTURE buffers queued at once. Capped dynamically for >1080p (4K) to stay within memory & CB8 IOVA limits.
+constexpr unsigned CaptureInFlight = 16;
+constexpr unsigned CaptureInFlight4K = 8;
 // Synchronous dfrms waiting for their frame (the guest sends the next only once one is answered: one at a time per thread).
-constexpr unsigned MaxSyncReplies = 8;
-// Asynchronous frames given and not handed over before a dfrm's reply waits (Apple's host: at most 3 in flight).
-constexpr unsigned AsyncInFlight = 3;
+constexpr unsigned MaxSyncReplies = 16;
+// Asynchronous frames given and not handed over before a dfrm's reply waits.
+constexpr unsigned AsyncInFlight = 6;
 constexpr uint32_t AsyncDemtMs = 2000;
 constexpr uint32_t IdleCloseMs = 1000;   // workerMain: the lock screen's player opens a new session every 3 s or so
 constexpr uint32_t FinishMs = 2000;   // a dfin with no frame coming out for this long drops what is left (answerFinish)
@@ -879,8 +878,9 @@ bool setUpCapture(Session *s) {
     uint32_t request[5] = {count, TypeCaptureMplane, MemoryUserPtr, 0, 0};
     r = ioctl(s, IocReqbufs, request, sizeof request, sizeof request);
     if (r || !request[0]) { failed(51, r); return false; }
-    // Only CaptureInFlight of them used: the rest never queued, never given memory.
-    s->captureCount = request[0] < CaptureInFlight ? request[0] : CaptureInFlight;
+    // Only CaptureInFlight of them used: cap to 8 for >1080p (4K) to stay within memory & IOVA pool.
+    const unsigned capLimit = (s->width > 1920u || s->height > 1080u) ? CaptureInFlight4K : CaptureInFlight;
+    s->captureCount = request[0] < capLimit ? request[0] : capLimit;
     const bool direct = setUpDirect(s);
     for (unsigned i = 0; i < s->captureCount; ++i) {
         if (!direct && !mapBuffer(s, TypeCaptureMplane, i, s->capture[i])) return false;

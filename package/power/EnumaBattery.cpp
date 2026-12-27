@@ -956,6 +956,30 @@ void EnumaBattery::stopFastchgThread()
     m_fastchgThreadRunning = false;
 }
 
+extern "C" int enuma_spmi_irq_register(uint32_t apid, void (*cb)(uint32_t st)) __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_spmi_irq_diag[4] __attribute__((weak_import));
+static volatile uint32_t g_fastchg_wake = 0u;
+static void fastchg_spmi_irq_cb(uint32_t)
+{
+    __atomic_store_n(&g_fastchg_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_fastchg_wake)));
+}
+static void fastchg_wait_idle(bool irq_mode, uint32_t unplug_streak)
+{
+    if (!irq_mode || unplug_streak > 0u) {
+        IOSleep(ENUMA_FASTCHG_IDLE_MS);
+        return;
+    }
+    assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_fastchg_wake)),
+                        THREAD_UNINT, 30000u, NSEC_PER_MSEC);
+    if (__atomic_exchange_n(&g_fastchg_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+        clear_wait(current_thread(), THREAD_AWAKENED);
+    } else {
+        thread_block(THREAD_CONTINUE_NULL);
+        __atomic_store_n(&g_fastchg_wake, 0u, __ATOMIC_RELEASE);
+    }
+}
+
 void EnumaBattery::fastchgThreadLoop()
 {
     bool discover_done = false;
@@ -965,6 +989,22 @@ void EnumaBattery::fastchgThreadLoop()
     bool prev_raw_usbin_valid = false;
     bool prev_raw_usbin = false;
     uint32_t raw_unplug_streak = 0u;
+    bool irq_mode = false;
+    if (&enuma_spmi_irq_register && &enuma_spmi_irq_diag != nullptr) {
+        for (unsigned wait = 0u; wait < 80u; ++wait) {
+            if (__atomic_load_n(&enuma_spmi_irq_diag[0], __ATOMIC_ACQUIRE) != 0u) break;
+            IOSleep(100u);
+        }
+        if (__atomic_load_n(&enuma_spmi_irq_diag[0], __ATOMIC_ACQUIRE) == 1u) {
+            if (m_usbinApid >= 0 && enuma_spmi_irq_register(static_cast<uint32_t>(m_usbinApid), fastchg_spmi_irq_cb) == 0)
+                irq_mode = true;
+            if (m_typecApid >= 0 && enuma_spmi_irq_register(static_cast<uint32_t>(m_typecApid), fastchg_spmi_irq_cb) == 0)
+                irq_mode = true;
+            if (m_pdphyApid >= 0 && enuma_spmi_irq_register(static_cast<uint32_t>(m_pdphyApid), fastchg_spmi_irq_cb) == 0)
+                irq_mode = true;
+        }
+    }
+    printf("enuma battery: fastchg irq_mode=%d\n", irq_mode ? 1 : 0);
 
     while (!m_fastchgStop) {
         // Fast 500 ms raw PM8150B USBIN edge detector (2-tick / ~1s unplug debounce,
@@ -1254,7 +1294,7 @@ void EnumaBattery::fastchgThreadLoop()
         if (snap.pps_active || snap.pps_pumps_switching || m_pdPe.in_pps_contract) {
             shutdownPpsOnThread(true, false, PPS_FAULT_NONE);
         }
-        IOSleep(ENUMA_FASTCHG_IDLE_MS);
+        fastchg_wait_idle(irq_mode, raw_unplug_streak);
     }
 
     // Thread teardown: always ensure pumps and PDPHY are safely disabled.
@@ -2533,11 +2573,7 @@ void EnumaBattery::pollBattery()
     const bool important_changed = ext_changed || chg_changed || full_changed || soc_changed || adapter_changed;
     bool should_update = true;
     if (screen_off && !important_changed) {
-        if (++m_screenOffSkipTicks < ENUMA_BAT_SCREENOFF_TICKS) {
-            should_update = false;
-        } else {
-            m_screenOffSkipTicks = 0u;
-        }
+        should_update = false;
     } else {
         m_screenOffSkipTicks = 0u;
     }
@@ -2567,8 +2603,16 @@ void EnumaBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
     EnumaBattery *self = OSDynamicCast(EnumaBattery, owner);
     if (!self) return;
     self->pollBattery();
-    if (sender)
-        sender->setTimeoutMS(self->m_plugSettlePolls > 0u ? 1000u : ENUMA_BAT_POLL_MS);
+    if (sender) {
+        const bool screen_off = (&enuma_bl_diag != nullptr) &&
+                                (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+                                (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+        uint32_t next_ms = (self->m_plugSettlePolls > 0u) ? 1000u : ENUMA_BAT_POLL_MS;
+        if (screen_off && self->m_plugSettlePolls == 0u && !self->m_pubChg && self->m_pubSocPct > 20u) {
+            next_ms = 60000u;
+        }
+        sender->setTimeoutMS(next_ms);
+    }
 }
 
 extern "C" void enuma_torch_service_start(IOService *provider) __attribute__((weak_import));

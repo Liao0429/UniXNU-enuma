@@ -84,8 +84,8 @@
     },
     {
       "path": "package/gpu/EnumaGpuStage1.cpp",
-      "sha256": "b86f1de1b6772ca5ee50e06b5bc88d369a99d1d8bc30abf7c5142491a203984c",
-      "bytes": 109757
+      "sha256": "4f7f1e3fbf2ef7cfc7736b6ebd421b00384b423e98872694e512dd609cb7b08c",
+      "bytes": 117043
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
@@ -4268,7 +4268,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
+          "sha256": "46abf3ac4adc50ac6421ae395217c5e15641b701070d082982f5b29047b87a67"
         },
         {
           "path": "scripts/validate_enuma_adt_gate.py",
@@ -4370,7 +4370,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
+          "sha256": "46abf3ac4adc50ac6421ae395217c5e15641b701070d082982f5b29047b87a67"
         }
       ],
       "outputs": [
@@ -4397,7 +4397,7 @@
         {
           "path": "profiles/enuma/package.py",
           "kind": "source",
-          "sha256": "ab40e7b587e0ed77b0cc7c6e9783865e4af2a4a968b9f785c55d70ca9f213b66"
+          "sha256": "46abf3ac4adc50ac6421ae395217c5e15641b701070d082982f5b29047b87a67"
         },
         {
           "path": "configs/enuma_ufs_boot.toml",
@@ -4825,7 +4825,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "6b444c07723f098198e24cc5b67958fe68004a834434f7f4920232661f3dc35a"
+          "sha256": "a2fd2763c9c16f32ac37490a65f65aa43ec48e08e1e00c559ddb08800819b3a6"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

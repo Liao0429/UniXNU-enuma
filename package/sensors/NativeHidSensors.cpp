@@ -3,14 +3,19 @@
 // Orientation, Ambient Light) kept strictly separate from the v129 NativeHidInput touch driver.
 #include "OriginalHidDeviceABI.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOUserClient.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSString.h>
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+
+extern "C" void proc_selfname(char *buf, int size);
+extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 
 extern "C" {
 extern void native_sensor_set_sink(void (*)(void *, int32_t, int32_t, int32_t, uint32_t), void *) __attribute__((weak_import));
@@ -98,15 +103,72 @@ static VendorTsEventData gOrientTsRing[16];
 static uint32_t gOrientTsRingIdx = 0;
 static uint64_t gLastOrientTs = 0;
 
+// Shared AppleSPULib ('ashd') orientation cache (even/odd seqlock).
+// 21H461 CoreMotion (sub_193e98f60) and attachOrientTimestampChild BOTH expect
+// mach_absolute_time() ticks (19.2 MHz) — do NOT convert to microseconds.
+constexpr UInt32 kSpuUserClientType = 0x61736864u; /* 'ashd' */
+constexpr const char *kSpuPluginType = "7ACF5332-1A35-4893-87CB-BA64E1887FAE";
+constexpr const char *kSpuPluginPath = "AppleSPU.kext/PlugIns/AppleSPULib.plugin";
+
+struct OrientCache {
+    volatile uint32_t seq;
+    uint8_t valid;
+    uint8_t orient;
+    uint64_t tsTicks;
+};
+static OrientCache gOrientCache = {};
+static volatile uint32_t gSpuLogCount = 0;
+
+static uint64_t nextOrientTsTicks(uint64_t hint) {
+    uint64_t ts = hint ? hint : mach_absolute_time();
+    uint64_t prev = __atomic_load_n(&gLastOrientTs, __ATOMIC_ACQUIRE);
+    for (;;) {
+        uint64_t next = (ts <= prev) ? (prev + 1u) : ts;
+        if (__atomic_compare_exchange_n(&gLastOrientTs, &prev, next, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return next;
+        }
+    }
+}
+
+static void writeOrientCache(uint8_t oidx, uint64_t tsTicks) {
+    uint32_t s = __atomic_load_n(&gOrientCache.seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&gOrientCache.seq, s + 1u, __ATOMIC_RELEASE);
+    gOrientCache.valid = 1u;
+    gOrientCache.orient = oidx;
+    gOrientCache.tsTicks = tsTicks;
+    __atomic_store_n(&gOrientCache.seq, s + 2u, __ATOMIC_RELEASE);
+}
+
+static bool readOrientCache(uint8_t *outOrient, uint64_t *outTs) {
+    for (int i = 0; i < 8; i++) {
+        uint32_t s1 = __atomic_load_n(&gOrientCache.seq, __ATOMIC_ACQUIRE);
+        if (s1 & 1u) continue;
+        uint8_t v = gOrientCache.valid;
+        uint8_t o = gOrientCache.orient;
+        uint64_t ts = gOrientCache.tsTicks;
+        uint32_t s2 = __atomic_load_n(&gOrientCache.seq, __ATOMIC_ACQUIRE);
+        if (s1 == s2) {
+            if (!v) return false;
+            if (outOrient) *outOrient = o;
+            if (outTs) *outTs = ts;
+            return true;
+        }
+    }
+    return false;
+}
+
 static void attachOrientTimestampChild(OSObject *event) {
     if (!event) return;
     OSArray *existing = *reinterpret_cast<OSArray **>(reinterpret_cast<uint8_t *>(event) + 24);
     if (existing) return;
     OSObject *child = OSMetaClass::allocClassWithName("IOHIDEvent");
     if (!child) return;
-    uint64_t ts = *reinterpret_cast<const uint64_t *>(reinterpret_cast<const uint8_t *>(event) + 48);
-    if (ts <= gLastOrientTs) ts = gLastOrientTs + 1;
-    gLastOrientTs = ts;
+    uint64_t rawTs = *reinterpret_cast<const uint64_t *>(reinterpret_cast<const uint8_t *>(event) + 48);
+    uint64_t ts = nextOrientTsTicks(rawTs);
+    if (gOrientCache.valid) {
+        writeOrientCache(gOrientCache.orient, ts);
+    }
     VendorTsEventData *slot = &gOrientTsRing[(gOrientTsRingIdx++) & 15u];
     slot->size = sizeof(VendorTsEventData);
     slot->type = 1u;
@@ -194,7 +256,7 @@ static OSObject *makeAlsEvent(uint32_t lux, uint32_t mlux) {
     uint64_t ts = mach_absolute_time();
     if (ts <= gLastAlsTs) ts = gLastAlsTs + 1;
     gLastAlsTs = ts;
-    AlsEventData *slot = &gAlsDataRing[(gAlsDataRingIdx++) & 15u];
+    AlsEventData *slot = &gAlsDataRing[__atomic_fetch_add(&gAlsDataRingIdx, 1u, __ATOMIC_RELAXED) & 15u];
     memset(slot, 0, sizeof(*slot));
     slot->size = sizeof(AlsEventData);
     slot->type = kAlsEventType;
@@ -261,6 +323,20 @@ static void dispatchAlsEvent(IORegistryEntry *driver, uint32_t lux, uint32_t mlu
 }
 } // namespace sensor_edge
 
+class EnumaSensorSpuClient : public IOUserClient {
+    OSDeclareDefaultStructors(EnumaSensorSpuClient)
+public:
+    IOReturn clientClose() override {
+        if (!isInactive()) terminate();
+        return kIOReturnSuccess;
+    }
+    IOReturn externalMethod(uint32_t selector,
+                            IOExternalMethodArguments *arguments,
+                            IOExternalMethodDispatch *dispatch = nullptr,
+                            OSObject *target = nullptr,
+                            void *reference = nullptr) override;
+};
+
 class NativeHidSensor : public IOHIDDevice {
     OSDeclareDefaultStructors(NativeHidSensor)
     IOWorkLoop *inputLoop = nullptr;
@@ -269,6 +345,11 @@ class NativeHidSensor : public IOHIDDevice {
     IORegistryEntry *alsDriver = nullptr;
     uint8_t sensorMode = 0; // 1=accel, 2=gyro, 3=orient, 4=als
     uint8_t lastOrientMask = 0;
+    int8_t lastOrient = -1;
+    bool hasOrient = false;
+    bool orientDelivered = false;
+    bool initialAlsPushed = false;
+    uint32_t lastPushedAlsLux = 0;
     bool eventDriverFound = false;
     bool hidStarted = false;
 
@@ -399,6 +480,41 @@ class NativeHidSensor : public IOHIDDevice {
         return kIOReturnSuccess;
     }
 
+    void sendOrientation(bool forceClear) {
+        if (sensorMode != 3 || !hasOrient || lastOrient < 0 || lastOrient > 6) return;
+        if (!hasEventDriverCached()) return; // keep orientDelivered == false until driver binds
+        const uint8_t oidx = static_cast<uint8_t>(lastOrient);
+        const uint8_t mask = static_cast<uint8_t>(1u << oidx);
+        if (forceClear || lastOrientMask == mask) {
+            unsigned char clr[2] = {5, 0};
+            IOBufferMemoryDescriptor *cb = IOBufferMemoryDescriptor::withBytes(clr, sizeof(clr), kIODirectionNone);
+            if (cb) {
+                (void)submitReport(cb);
+                OSSafeReleaseNULL(cb);
+            }
+            lastOrientMask = 0;
+        }
+        unsigned char r5[2] = {5, mask};
+        IOBufferMemoryDescriptor *ob = IOBufferMemoryDescriptor::withBytes(r5, sizeof(r5), kIODirectionNone);
+        IOReturn rc = ob ? submitReport(ob) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(ob);
+        if (rc == kIOReturnSuccess) {
+            lastOrientMask = mask;
+            orientDelivered = true;
+            native_orient_hid_reports[1] = native_orient_hid_reports[1] + 1;
+            native_orient_hid_reports[2] = oidx;
+        }
+        native_orient_hid_reports[3] = static_cast<uint32_t>(rc);
+    }
+
+    static IOReturn orientReplayAction(OSObject *owner, void *, void *, void *, void *) {
+        auto *self = OSDynamicCast(NativeHidSensor, owner);
+        if (self && self->sensorMode == 3 && self->hasOrient) {
+            self->sendOrientation(true);
+        }
+        return kIOReturnSuccess;
+    }
+
     static void orientNotify(void *ctx, uint32_t ocmd) {
         auto *self = static_cast<NativeHidSensor *>(ctx);
         if (self && self->inputLoop) {
@@ -408,27 +524,18 @@ class NativeHidSensor : public IOHIDDevice {
     }
     static IOReturn orientAction(OSObject *owner, void *p0, void *, void *, void *) {
         auto *self = OSDynamicCast(NativeHidSensor, owner);
-        if (!self || self->sensorMode != 3 || !self->hasEventDriverCached()) return kIOReturnSuccess;
+        if (!self || self->sensorMode != 3) return kIOReturnSuccess;
         const uint32_t ocmd = static_cast<uint32_t>(uintptr_t(p0));
         const bool forceOrient = (ocmd & 0x100u) != 0u;
         const uint32_t oidx = ocmd & 0xffu;
         if (oidx <= 6u) {
-            const uint8_t mask = static_cast<uint8_t>(1u << oidx);
-            if (forceOrient && self->lastOrientMask == mask) {
-                unsigned char clr[2] = {5, 0};
-                IOBufferMemoryDescriptor *cb = IOBufferMemoryDescriptor::withBytes(clr, sizeof(clr), kIODirectionNone);
-                if (cb) { (void)self->submitReport(cb); OSSafeReleaseNULL(cb); }
-                self->lastOrientMask = 0;
-            }
-            if (forceOrient || mask != self->lastOrientMask) {
-                unsigned char r5[2] = {5, mask};
-                IOBufferMemoryDescriptor *ob = IOBufferMemoryDescriptor::withBytes(r5, sizeof(r5), kIODirectionNone);
-                IOReturn rc = ob ? self->submitReport(ob) : kIOReturnNoMemory;
-                OSSafeReleaseNULL(ob);
-                self->lastOrientMask = mask;
-                native_orient_hid_reports[1] = native_orient_hid_reports[1] + 1;
-                native_orient_hid_reports[2] = oidx;
-                native_orient_hid_reports[3] = static_cast<uint32_t>(rc);
+            const bool changed = (!self->hasOrient || self->lastOrient != static_cast<int8_t>(oidx));
+            self->lastOrient = static_cast<int8_t>(oidx);
+            self->hasOrient = true;
+            if (changed || forceOrient) self->orientDelivered = false;
+            sensor_edge::writeOrientCache(static_cast<uint8_t>(oidx), sensor_edge::nextOrientTsTicks(0));
+            if (changed || forceOrient || !self->orientDelivered) {
+                self->sendOrientation(forceOrient);
             }
         }
         return kIOReturnSuccess;
@@ -459,10 +566,23 @@ class NativeHidSensor : public IOHIDDevice {
             }
         }
         if (self->hidStarted && self->hasEventDriverCached() && self->alsDriver) {
-            sensor_edge::dispatchAlsEvent(self->alsDriver, lux, mlux);
-            native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
-            native_als_hid_reports[2] = mlux;
-            native_als_hid_reports[3] = 0u;
+            const bool dispOff = (&enuma_bl_diag != nullptr) &&
+                (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+                (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+            if (!dispOff) {
+                const uint32_t prev = self->lastPushedAlsLux;
+                const uint32_t diff = (lux > prev) ? (lux - prev) : (prev - lux);
+                const uint32_t thresh = (prev / 10u > 2u) ? (prev / 10u) : 2u;
+                const bool zeroCross = ((prev == 0u) != (lux == 0u));
+                if (!self->initialAlsPushed || zeroCross || diff >= thresh) {
+                    sensor_edge::dispatchAlsEvent(self->alsDriver, lux, mlux);
+                    self->initialAlsPushed = true;
+                    self->lastPushedAlsLux = lux;
+                    native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
+                    native_als_hid_reports[2] = mlux;
+                    native_als_hid_reports[3] = 0u;
+                }
+            }
         }
         return kIOReturnSuccess;
     }
@@ -471,19 +591,71 @@ class NativeHidSensor : public IOHIDDevice {
         auto *self = OSDynamicCast(NativeHidSensor, owner);
         if (!self) return;
         const bool bound = self->hidStarted && self->hasEventDriverCached();
-        if (self->sensorMode == 4 && bound && self->alsDriver &&
-            __atomic_load_n(&sensor_edge::gLatestAlsValid, __ATOMIC_ACQUIRE) != 0u) {
-            sensor_edge::dispatchAlsEvent(
-                self->alsDriver,
-                __atomic_load_n(&sensor_edge::gLatestAlsLux, __ATOMIC_RELAXED),
-                __atomic_load_n(&sensor_edge::gLatestAlsMlux, __ATOMIC_RELAXED));
-            native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
+        if (self->sensorMode == 3) {
+            if (bound && self->hasOrient && !self->orientDelivered) {
+                self->sendOrientation(false);
+            }
+            if (!bound) source->setTimeoutMS(100);
+            return;
+        }
+        if (self->sensorMode == 1 || self->sensorMode == 2) {
+            if (!bound) source->setTimeoutMS(100);
+            return;
+        }
+        if (self->sensorMode == 4) {
+            if (bound && self->alsDriver) {
+                if (!self->initialAlsPushed &&
+                    __atomic_load_n(&sensor_edge::gLatestAlsValid, __ATOMIC_ACQUIRE) != 0u) {
+                    const uint32_t lux = __atomic_load_n(&sensor_edge::gLatestAlsLux, __ATOMIC_RELAXED);
+                    const uint32_t mlux = __atomic_load_n(&sensor_edge::gLatestAlsMlux, __ATOMIC_RELAXED);
+                    sensor_edge::dispatchAlsEvent(self->alsDriver, lux, mlux);
+                    self->initialAlsPushed = true;
+                    self->lastPushedAlsLux = lux;
+                    native_als_hid_reports[1] = native_als_hid_reports[1] + 1;
+                }
+                return; // 0 Hz once bound; future updates are threshold-driven by alsAction
+            }
+            source->setTimeoutMS(100);
+            return;
         }
         source->setTimeoutMS(bound ? 1000 : 100);
     }
 
 public:
     void setSensorMode(uint8_t m) { sensorMode = m; }
+    void replayOrientationNow() {
+        if (sensorMode != 3 || !inputLoop) return;
+        if (inputLoop->inGate()) {
+            if (hasOrient) sendOrientation(true);
+        } else {
+            inputLoop->runAction(&NativeHidSensor::orientReplayAction, this);
+        }
+    }
+    IOReturn newUserClient(task_t owner, void *security, UInt32 type,
+                           OSDictionary *properties, IOUserClient **handler) override {
+        if (sensorMode != 3 || type != sensor_edge::kSpuUserClientType || !handler) {
+            return IOHIDDevice::newUserClient(owner, security, type, properties, handler);
+        }
+        auto *client = new EnumaSensorSpuClient;
+        if (!client) return kIOReturnNoMemory;
+        if (!client->initWithTask(owner, security, type, properties) || !client->attach(this)) {
+            client->release();
+            return kIOReturnError;
+        }
+        if (!client->start(this)) {
+            client->detach(this);
+            client->release();
+            return kIOReturnError;
+        }
+        uint32_t cnt = __atomic_fetch_add(&sensor_edge::gSpuLogCount, 1u, __ATOMIC_RELAXED);
+        if (cnt < 24u) {
+            char name[32] = {};
+            proc_selfname(name, sizeof(name));
+            printf("[enuma-spu] open ('ashd') proc=%s\n", name);
+        }
+        *handler = client;
+        return kIOReturnSuccess;
+    }
     OSString *newTransportString() const override { return OSString::withCString("SLPI"); }
     OSString *newProductString() const override {
         return OSString::withCString(
@@ -507,7 +679,18 @@ public:
     bool start(IOService *provider) override {
         if (sensorMode == 1) { setProperty("Built-In", true); setProperty("SlpiMotionSensor", true); }
         else if (sensorMode == 2) { setProperty("Built-In", true); setProperty("SlpiGyroSensor", true); }
-        else if (sensorMode == 3) { setProperty("Built-In", true); setProperty("SlpiOrientSensor", true); }
+        else if (sensorMode == 3) {
+            setProperty("Built-In", true);
+            setProperty("SlpiOrientSensor", true);
+            OSDictionary *types = OSDictionary::withCapacity(1);
+            OSString *path = OSString::withCString(sensor_edge::kSpuPluginPath);
+            if (types && path && types->setObject(sensor_edge::kSpuPluginType, path)) {
+                setProperty("IOCFPlugInTypes", types);
+            }
+            OSSafeReleaseNULL(types);
+            OSSafeReleaseNULL(path);
+            setProperty("NativeSandboxGrantProcess", "*");
+        }
         else if (sensorMode == 4) {
             setProperty("Built-In", true);
             setProperty("SlpiAlsSensor", true);
@@ -561,6 +744,61 @@ public:
 };
 
 OSDefineMetaClassAndStructors(NativeHidSensor, IOHIDDevice)
+OSDefineMetaClassAndStructors(EnumaSensorSpuClient, IOUserClient)
+
+IOReturn EnumaSensorSpuClient::externalMethod(uint32_t selector,
+                                              IOExternalMethodArguments *arguments,
+                                              IOExternalMethodDispatch *,
+                                              OSObject *,
+                                              void *) {
+    if (!arguments) return kIOReturnBadArgument;
+    if (isInactive()) return kIOReturnNotAttached;
+    const uint32_t inSize = arguments->structureInputSize;
+    const uint32_t outRoom = arguments->structureOutput ? arguments->structureOutputSize : 0u;
+    if (arguments->structureOutput && outRoom) {
+        bzero(arguments->structureOutput, outRoom);
+    }
+    arguments->scalarOutputCount = 0;
+    arguments->structureOutputSize = 0;
+
+    if (selector == 4u || selector == 5u) {
+        uint32_t cnt = __atomic_fetch_add(&sensor_edge::gSpuLogCount, 1u, __ATOMIC_RELAXED);
+        if (cnt < 24u) {
+            printf("[enuma-spu] sel=%u %s\n", selector, selector == 4u ? "open" : "close");
+        }
+        return kIOReturnSuccess;
+    }
+
+    if (selector == 6u) {
+        uint32_t cnt = __atomic_fetch_add(&sensor_edge::gSpuLogCount, 1u, __ATOMIC_RELAXED);
+        if (inSize == 1u && outRoom >= 10u && arguments->structureInput && arguments->structureOutput) {
+            uint8_t orient = 0;
+            uint64_t tsTicks = 0;
+            const uint8_t cmd = static_cast<const uint8_t *>(arguments->structureInput)[0];
+            if (sensor_edge::readOrientCache(&orient, &tsTicks)) {
+                uint8_t *out = static_cast<uint8_t *>(arguments->structureOutput);
+                out[0] = cmd;
+                out[1] = orient;
+                memcpy(out + 2, &tsTicks, sizeof(tsTicks));
+                arguments->structureOutputSize = 10u;
+                if (cnt < 24u) {
+                    printf("[enuma-spu] sel=6 getLastOrient cmd=0x%02x orient=%u ts=%llu\n",
+                           cmd, orient, static_cast<unsigned long long>(tsTicks));
+                }
+            } else if (cnt < 24u) {
+                printf("[enuma-spu] sel=6 getLastOrient cmd=0x%02x empty\n", cmd);
+            }
+        } else if (cnt < 24u) {
+            printf("[enuma-spu] sel=6 cfg in=%u outRoom=%u\n", inSize, outRoom);
+        }
+        if (NativeHidSensor *dev = OSDynamicCast(NativeHidSensor, getProvider())) {
+            dev->replayOrientationNow();
+        }
+        return kIOReturnSuccess;
+    }
+
+    return kIOReturnUnsupported;
+}
 
 extern "C" IOService *native_hid_sensor_allocate(void) {
     auto *d = new NativeHidSensor; if (d) d->setSensorMode(1); return d;

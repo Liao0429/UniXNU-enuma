@@ -36,6 +36,9 @@ int enuma_venus_smmu_map_desc(void *iomem_desc, uint32_t size, uint32_t *out_iov
 void enuma_venus_smmu_unmap(uint32_t iova, uint32_t size);
 void enuma_venus_pause_rx(int pause);
 int enuma_venus_rx_paused(void);
+void enuma_venus_wait_rx(uint32_t timeout_ms);
+void enuma_venus_wake_rx(void);
+int enuma_venus_set_opp(uint32_t opp);
 
 #ifdef __cplusplus
 }

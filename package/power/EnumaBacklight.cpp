@@ -456,6 +456,15 @@ void EnumaBacklight::beginFade(uint32_t goal, uint32_t milliseconds)
     stepFade();
 }
 
+extern "C" void enuma_touch_wake(void) __attribute__((weak_import));
+static volatile uint32_t g_bl_wake = 0u;
+
+static inline void bl_kick_worker()
+{
+    __atomic_store_n(&g_bl_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_bl_wake)));
+}
+
 void EnumaBacklight::workerLoop(void *arg, wait_result_t)
 {
     EnumaBacklight *self = static_cast<EnumaBacklight *>(arg);
@@ -470,7 +479,18 @@ void EnumaBacklight::workerLoop(void *arg, wait_result_t)
         } else if (self->m_fading) {
             self->stepFade();
         }
-        IOSleep(ENUMA_BL_FADE_STEP_MS);
+        if (self->m_fading) {
+            IOSleep(ENUMA_BL_FADE_STEP_MS);
+        } else if (__atomic_load_n(&self->m_request, __ATOMIC_ACQUIRE) == 0ULL &&
+                   __atomic_load_n(&self->m_stopWorker, __ATOMIC_ACQUIRE) == 0u) {
+            assert_wait(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_bl_wake)), THREAD_UNINT);
+            if (__atomic_exchange_n(&g_bl_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                clear_wait(current_thread(), THREAD_AWAKENED);
+            } else {
+                thread_block(THREAD_CONTINUE_NULL);
+                __atomic_store_n(&g_bl_wake, 0u, __ATOMIC_RELEASE);
+            }
+        }
     }
 }
 
@@ -510,6 +530,7 @@ void EnumaBacklight::stop(IOService *provider)
     __atomic_compare_exchange_n(&gActiveBacklight, &expected, nullptr, false,
                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     __atomic_store_n(&m_stopWorker, 1u, __ATOMIC_RELEASE);
+    bl_kick_worker();
     IOSleep(ENUMA_BL_FADE_STEP_MS * 2u);
     OSSafeReleaseNULL(m_seMap);
     OSSafeReleaseNULL(m_seDesc);
@@ -539,6 +560,9 @@ void EnumaBacklight::scheduleLevel(uint32_t goal, uint32_t milliseconds)
     const uint64_t req = (1ULL << 63) | (static_cast<uint64_t>(goal) << 16) |
                          static_cast<uint64_t>(milliseconds);
     __atomic_store_n(&m_request, req, __ATOMIC_RELEASE);
+    bl_kick_worker();
+    if (goal > 0u && &enuma_touch_wake)
+        enuma_touch_wake();
 }
 
 void EnumaBacklight::setPower(bool on, uint32_t milliseconds)
@@ -554,6 +578,9 @@ void EnumaBacklight::setPower(bool on, uint32_t milliseconds)
                          static_cast<uint64_t>(milliseconds);
     bl_hist_record(5u, on ? 1u : 0u, goal);
     __atomic_store_n(&m_request, req, __ATOMIC_RELEASE);
+    bl_kick_worker();
+    if (on && &enuma_touch_wake)
+        enuma_touch_wake();
 }
 
 IOReturn EnumaBacklight::setProperties(OSObject *properties)

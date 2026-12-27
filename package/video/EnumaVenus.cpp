@@ -7,6 +7,7 @@
 
 #include "EnumaVenus.h"
 #include "EnumaVenusCore.h"
+#include "../AppsSmmuLock.h"
 #include "EnumaVenusTestFrame.h"
 #include "J716fFat16.h"
 #include "Sm8250LpassAudio.h"
@@ -122,9 +123,9 @@ namespace {
 
 constexpr uint32_t kVenusIovaBase     = 0x26000000u;
 constexpr uint32_t kVenusIovaL2Start  = 304u; /* 0x26000000 / 2 MiB */
-constexpr uint32_t kVenusIovaL2Count  = 128u; /* 256 MiB */
-constexpr uint32_t kVenusIovaPages    = kVenusIovaL2Count * 512u; /* 65536 */
-constexpr uint32_t kVenusPtPages      = 2u + kVenusIovaL2Count;   /* 130 pages = 520 KiB */
+constexpr uint32_t kVenusIovaL2Count  = 208u; /* 416 MiB (0x26000000..0x3FFFFFFF) for 4K60 */
+constexpr uint32_t kVenusIovaPages    = kVenusIovaL2Count * 512u; /* 106496 */
+constexpr uint32_t kVenusPtPages      = 2u + kVenusIovaL2Count;   /* 210 pages = 840 KiB */
 
 constexpr uint64_t kSmmuDescBlock = 0x1ULL;
 constexpr uint64_t kSmmuDescTable = 0x3ULL;
@@ -575,6 +576,10 @@ static int load_venus_mbn_from_modem(uint8_t **out_buf, size_t *out_len)
     return 0;
 }
 
+static volatile uint32_t g_venus_rx_wake = 0u;
+static uint32_t g_venus_cur_opp = 0u;
+static bool g_venus_mmcx_voted = false;
+
 static void venus_irq_isr(void *)
 {
     __atomic_fetch_add(&g_venus_irq_count, 1u, __ATOMIC_RELAXED);
@@ -585,6 +590,9 @@ static void venus_irq_isr(void *)
         (void)mmio_rd32(g_vidc_va, ENUMA_VIDC_WRAPPER_INTR_STATUS);
         mmio_wr32(g_vidc_va, ENUMA_VIDC_CPU_CS_A2HSOFTINTCLR, 1u);
     }
+    __asm__ volatile("dsb sy" : : : "memory");
+    __atomic_store_n(&g_venus_rx_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_venus_rx_wake)));
 }
 
 static bool enable_cbcr(void *cc_va, uint32_t off)
@@ -1092,12 +1100,229 @@ static volatile int32_t g_venus_rx_pause = 0;
 extern "C" void enuma_venus_pause_rx(int pause)
 {
     if (pause) __atomic_fetch_add(&g_venus_rx_pause, 1, __ATOMIC_ACQ_REL);
-    else __atomic_fetch_sub(&g_venus_rx_pause, 1, __ATOMIC_ACQ_REL);
+    else {
+        __atomic_fetch_sub(&g_venus_rx_pause, 1, __ATOMIC_ACQ_REL);
+        __atomic_store_n(&g_venus_rx_wake, 1u, __ATOMIC_RELEASE);
+        thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_venus_rx_wake)));
+    }
 }
 
 extern "C" int enuma_venus_rx_paused(void)
 {
     return (__atomic_load_n(&g_venus_rx_pause, __ATOMIC_ACQUIRE) > 0) ? 1 : 0;
+}
+
+extern "C" void enuma_venus_wake_rx(void)
+{
+    __atomic_store_n(&g_venus_rx_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_venus_rx_wake)));
+}
+
+extern "C" void enuma_venus_wait_rx(uint32_t timeout_ms)
+{
+    if (timeout_ms == 0u) {
+        assert_wait(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_venus_rx_wake)), THREAD_UNINT);
+    } else {
+        assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_venus_rx_wake)),
+                            THREAD_UNINT, timeout_ms, NSEC_PER_MSEC);
+    }
+    if (__atomic_exchange_n(&g_venus_rx_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+        clear_wait(current_thread(), THREAD_AWAKENED);
+        return;
+    }
+    thread_block(THREAD_CONTINUE_NULL);
+    __atomic_store_n(&g_venus_rx_wake, 0u, __ATOMIC_RELEASE);
+}
+
+/* SM8250-AC VIDEO_PLL0 OPP table (live.dts qcom,allowed-clock-rates):
+ *   OPP0: PLL0=720MHz  (L=0x25, A=0x8000) -> MVS0=240MHz (LOW_SVS 0x40)
+ *   OPP1: PLL0=1014MHz (L=0x34, A=0xD000) -> MVS0=338MHz (SVS 0x80)
+ *   OPP2: PLL0=1098MHz (L=0x39, A=0x3000) -> MVS0=366MHz (SVS_L1 0xC0)
+ *   OPP3: PLL0=1332MHz (L=0x45, A=0x6000) -> MVS0=444MHz (NOM 0x100)  -- SM8250-AC MAX */
+static bool venus_cmd_db_lookup_arc(const uint8_t *db, size_t db_bytes, const char *name,
+                                    uint16_t target_vlvl, uint32_t *out_addr, uint32_t *out_hlvl)
+{
+    if (!db || db_bytes < 0x100u || !name || !out_addr || !out_hlvl) return false;
+    const uint32_t magic = *reinterpret_cast<const uint32_t *>(db + 4u);
+    if (magic != 0x0C0330DBu) return false;
+    const uint16_t *rsc = reinterpret_cast<const uint16_t *>(db + 16u);
+    for (unsigned s = 0u; s < 8u; ++s) {
+        const uint16_t sid = rsc[s * 8u];
+        if (sid != 3u) continue; /* CMD_DB_HW_ARC */
+        const uint16_t cnt = rsc[s * 8u + 4u];
+        const uint16_t hdr_off = rsc[s * 8u + 5u];
+        const uint16_t data_off = rsc[s * 8u + 6u];
+        const size_t entries_at = 144u + static_cast<size_t>(hdr_off);
+        if (entries_at > db_bytes || static_cast<size_t>(cnt) * 24u > db_bytes - entries_at) return false;
+        for (uint16_t i = 0u; i < cnt; ++i) {
+            const uint8_t *ent = db + entries_at + static_cast<size_t>(i) * 24u;
+            bool match = true;
+            for (unsigned k = 0u; k < 8u; ++k) {
+                const uint8_t c = (name[k] != '\0') ? static_cast<uint8_t>(name[k]) : 0u;
+                if (ent[k] != c) { match = false; break; }
+                if (c == 0u) break;
+            }
+            if (!match) continue;
+            *out_addr = *reinterpret_cast<const uint32_t *>(ent + 16u);
+            /* Exact layout from Sm8250LpassAudio.c: ent[20..21]=aux_len, ent[22..23]=aux_off. */
+            const uint16_t aux_len = *reinterpret_cast<const uint16_t *>(ent + 20u);
+            const uint16_t aux_off = *reinterpret_cast<const uint16_t *>(ent + 22u);
+            uint32_t level = 5u; /* fallback TURBO ARC index */
+            const size_t aux_at = 144u + static_cast<size_t>(data_off) + static_cast<size_t>(aux_off);
+            if (aux_len >= 2u && aux_at <= db_bytes && aux_len <= db_bytes - aux_at) {
+                const uint32_t n = aux_len / 2u;
+                uint32_t best = 0u;
+                const uint16_t *aux = reinterpret_cast<const uint16_t *>(db + aux_at);
+                for (uint32_t k = 0u; k < n; ++k) {
+                    const uint16_t v = aux[k];
+                    if (v != 0u) best = k;
+                    if (v >= target_vlvl) {
+                        best = k;
+                        break;
+                    }
+                }
+                if (best > 0u) level = best;
+            }
+            *out_hlvl = level;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool venus_rpmh_amc_write(volatile uint32_t *rsc_base, uint32_t addr, uint32_t hlvl)
+{
+    /* Exact APPS_RSC_DRV2 TCS0 offsets verified in Sm8250LpassAudio.c:467-515. */
+    if (!rsc_base || addr == 0u) return false;
+    const uint32_t tcs = 0x0D00u;
+    bool idle = false;
+    for (unsigned i = 0u; i < 500u; ++i) {
+        if ((rsc_base[(tcs + 0x18u) / 4u] & 1u) != 0u) {
+            idle = true;
+            break;
+        }
+        IODelay(10u);
+    }
+    if (!idle) return false;
+
+    rsc_base[(tcs + 0x1Cu) / 4u] = 0u; /* CMD_EN = 0 */
+    const uint32_t irq_en = rsc_base[(tcs + 0x00u) / 4u];
+    rsc_base[(tcs + 0x00u) / 4u] = irq_en | 1u;
+    rsc_base[(tcs + 0x08u) / 4u] = 1u; /* IRQ_CLR */
+    rsc_base[(tcs + 0x30u) / 4u] = 0x00010108u; /* write=1, resp=1, len=8 */
+    rsc_base[(tcs + 0x34u) / 4u] = addr;
+    rsc_base[(tcs + 0x38u) / 4u] = hlvl;
+    rsc_base[(tcs + 0x1Cu) / 4u] = 1u; /* CMD_EN = bit 0 */
+    __asm__ volatile("dsb sy" : : : "memory");
+
+    uint32_t ctrl = rsc_base[(tcs + 0x14u) / 4u];
+    ctrl &= ~(1u << 24);
+    rsc_base[(tcs + 0x14u) / 4u] = ctrl;
+    ctrl &= ~(1u << 16);
+    rsc_base[(tcs + 0x14u) / 4u] = ctrl;
+    rsc_base[(tcs + 0x14u) / 4u] = (1u << 16);
+    rsc_base[(tcs + 0x14u) / 4u] = (1u << 16) | (1u << 24); /* AMC trigger */
+    __asm__ volatile("dsb sy" : : : "memory");
+
+    bool done = false;
+    for (unsigned i = 0u; i < 500u; ++i) {
+        if ((rsc_base[(tcs + 0x04u) / 4u] & 1u) != 0u) {
+            done = true;
+            break;
+        }
+        IODelay(10u);
+    }
+    rsc_base[(tcs + 0x08u) / 4u] = 1u;
+    rsc_base[(tcs + 0x1Cu) / 4u] = 0u;
+    rsc_base[(tcs + 0x00u) / 4u] = rsc_base[(tcs + 0x00u) / 4u] & ~1u;
+    __asm__ volatile("dsb sy" : : : "memory");
+    return done;
+}
+
+static bool venus_vote_mmcx_nom(void)
+{
+    if (g_venus_mmcx_voted) return true;
+    IOMemoryDescriptor *dbDesc = nullptr, *rscDesc = nullptr;
+    IOMemoryMap *dbMap = nullptr, *rscMap = nullptr;
+    void *dbVa = nullptr, *rscVa = nullptr;
+    if (!venus_map_mmio(0x80860000ULL, 0x20000ULL, &dbDesc, &dbMap, &dbVa) ||
+        !venus_map_mmio(0x18220000ULL, 0x10000ULL, &rscDesc, &rscMap, &rscVa)) {
+        OSSafeReleaseNULL(dbMap); OSSafeReleaseNULL(dbDesc);
+        OSSafeReleaseNULL(rscMap); OSSafeReleaseNULL(rscDesc);
+        return false;
+    }
+    uint32_t mx_addr = 0u, mx_hlvl = 0u, mmcx_addr = 0u, mmcx_hlvl = 0u;
+    const uint8_t *db = static_cast<const uint8_t *>(dbVa);
+    bool ok = venus_cmd_db_lookup_arc(db, 0x20000u, "mx.lvl", 0x100u, &mx_addr, &mx_hlvl) &&
+              venus_cmd_db_lookup_arc(db, 0x20000u, "mmcx.lvl", 0x100u, &mmcx_addr, &mmcx_hlvl);
+    if (ok) {
+        AppsSmmuLock lk;
+        volatile uint32_t *rsc = static_cast<volatile uint32_t *>(rscVa);
+        /* Parent mx.lvl before child mmcx.lvl, using ARC hlvl index (NOT raw 0x100!) */
+        ok = venus_rpmh_amc_write(rsc, mx_addr, mx_hlvl) &&
+             venus_rpmh_amc_write(rsc, mmcx_addr, mmcx_hlvl);
+    }
+    OSSafeReleaseNULL(dbMap); OSSafeReleaseNULL(dbDesc);
+    OSSafeReleaseNULL(rscMap); OSSafeReleaseNULL(rscDesc);
+    if (ok) {
+        g_venus_mmcx_voted = true;
+        IOLog("EnumaVenus: voted mx.lvl(hlvl=%u) & mmcx.lvl(hlvl=%u) >= NOM(0x100)\n", mx_hlvl, mmcx_hlvl);
+    }
+    return ok;
+}
+
+extern "C" int enuma_venus_set_opp(uint32_t opp)
+{
+    static const struct { uint32_t l; uint32_t alpha; uint32_t mhz; } kOpps[4] = {
+        { 0x25u, 0x8000u, 240u }, /* OPP0: 720 MHz PLL0 -> 240 MHz MVS0 */
+        { 0x34u, 0xD000u, 338u }, /* OPP1: 1014 MHz PLL0 -> 338 MHz MVS0 */
+        { 0x39u, 0x3000u, 366u }, /* OPP2: 1098 MHz PLL0 -> 366 MHz MVS0 */
+        { 0x45u, 0x6000u, 444u }, /* OPP3: 1332 MHz PLL0 -> 444 MHz MVS0 */
+    };
+    uint32_t max_opp = 3u;
+    PE_parse_boot_argn("enuma-venus-opp", &max_opp, sizeof(max_opp));
+    if (opp > max_opp) opp = max_opp;
+    if (opp > 3u) opp = 3u;
+    if (!g_videocc_va) return -19;
+    if (opp == g_venus_cur_opp) return 0;
+    if (opp > 0u && !venus_vote_mmcx_nom()) {
+        /* Fail closed: never raise PLL0 without NOM mmcx.lvl vote */
+        return -5;
+    }
+    if (!g_venus_lock) g_venus_lock = IOLockAlloc();
+    IOLockLock(g_venus_lock);
+    void *cc = g_videocc_va;
+    /* Safe Lucid PLL reprogram: park MVS0 RCG on BI_TCXO (src 0) -> standby -> L/ALPHA -> lock -> switch */
+    uint32_t cfg_tcxo = mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CFG_RCGR) & ~0x071Fu;
+    mmio_wr32(cc, ENUMA_VIDEOCC_MVS0_CFG_RCGR, cfg_tcxo);
+    mmio_wr32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR, mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR) | 1u);
+    for (uint32_t i = 0u; i < 500u && (mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR) & 1u); ++i) IODelay(2u);
+
+    mmio_wr32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_OPMODE, 0x0u);
+    mmio_wr32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_L_VAL, kOpps[opp].l);
+    mmio_wr32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_ALPHA_VAL, kOpps[opp].alpha);
+    IODelay(10u);
+    mmio_wr32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_OPMODE, 0x1u);
+    bool locked = false;
+    for (uint32_t i = 0u; i < 500u; ++i) {
+        if ((mmio_rd32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE) & 0x80000000u) != 0u) {
+            locked = true;
+            break;
+        }
+        IODelay(10u);
+    }
+    uint32_t cfg_pll = (mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CFG_RCGR) & ~0x071Fu) | (1u << 8) | 1u;
+    mmio_wr32(cc, ENUMA_VIDEOCC_MVS0_CFG_RCGR, cfg_pll);
+    mmio_wr32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR, mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR) | 1u);
+    for (uint32_t i = 0u; i < 500u && (mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CMD_RCGR) & 1u); ++i) IODelay(2u);
+    enuma_venus_clk_diag[0] = mmio_rd32(cc, ENUMA_VIDEOCC_PLL0_BASE + ENUMA_PLL_OFF_MODE);
+    enuma_venus_clk_diag[1] = mmio_rd32(cc, ENUMA_VIDEOCC_MVS0_CFG_RCGR);
+    if (locked) {
+        g_venus_cur_opp = opp;
+        IOLog("EnumaVenus: OPP%u -> MVS0 %u MHz (L=0x%x A=0x%x)\n", opp, kOpps[opp].mhz, kOpps[opp].l, kOpps[opp].alpha);
+    }
+    IOLockUnlock(g_venus_lock);
+    return locked ? 0 : -110;
 }
 
 extern "C" int enuma_venus_run_self_test(char *out_buf, int out_cap)
@@ -1706,6 +1931,15 @@ extern "C" int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *ou
     int rc = enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, out_pkt, static_cast<size_t>(cap), &rlen);
     if (rc == 0) {
         if (out_len) *out_len = static_cast<uint32_t>(rlen);
+    } else if (rc == 1) {
+        /* Re-arm rx_req when MSG queue drains so Venus never drops back-to-back A2H IRQs. */
+        volatile struct enuma_hfi_queue_header *mq =
+            reinterpret_cast<volatile struct enuma_hfi_queue_header *>(
+                enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX));
+        if (mq) {
+            mq->rx_req = 1u;
+            __asm__ volatile("dsb sy" : : : "memory");
+        }
     }
     vsmmu_refresh_fsr();
     IOLockUnlock(g_venus_lock);

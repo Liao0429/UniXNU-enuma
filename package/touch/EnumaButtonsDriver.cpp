@@ -31,6 +31,11 @@
 #define ENUMA_PPID_PON          0x008u
 #define ENUMA_PPID_VOL_UP       0x0C5u
 #define PMIC_INT_RT_STS         0x10u
+#define PMIC_INT_SET_TYPE       0x11u
+#define PMIC_INT_POL_HIGH       0x12u
+#define PMIC_INT_POL_LOW        0x13u
+#define PMIC_INT_LATCHED_CLR    0x14u
+#define PMIC_INT_EN_SET         0x15u
 
 // NativeHidInput Report 2 bitmask: bit0=Home, bits 1..3=Power/Vol+/Vol-:
 #define HID_BTN_HOME            (1u << 0)
@@ -45,6 +50,17 @@ extern "C" void enuma_display_early_wake_vblank(void) __attribute__((weak_import
 extern "C" void enuma_cpufreq_kick(void) __attribute__((weak_import));
 extern "C" void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));
 extern "C" volatile uint64_t enuma_last_touch_ns __attribute__((weak_import));
+extern "C" int enuma_spmi_irq_register(uint32_t apid, void (*cb)(uint32_t st)) __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_spmi_irq_diag[4] __attribute__((weak_import));
+static volatile uint32_t g_btn_wake = 0u;
+static volatile uint32_t g_btn_irq_dirty = 0u;
+
+static void btn_spmi_irq_cb(uint32_t)
+{
+    __atomic_store_n(&g_btn_irq_dirty, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_btn_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_btn_wake)));
+}
 
 static uint32_t btn_uptime_ms()
 {
@@ -138,6 +154,24 @@ static bool spmi_read_byte(void *obsrvr, uint32_t apid, uint8_t reg, uint8_t *ou
     return false;
 }
 
+#define ENUMA_SPMI_CHNLS_PHYS   0x0C600000ULL
+#define ENUMA_SPMI_CHNL_STRIDE  0x10000ULL
+
+static bool spmi_write_byte(void *chnl, uint8_t reg, uint8_t val)
+{
+    if (!chnl) return false;
+    EnumaSpmiLock lk;
+    spmi_wr32(chnl, 0x10u, val);
+    spmi_wr32(chnl, 0x00u, (0u << 27) | (static_cast<uint32_t>(reg) << 4));
+    IODelay(5);
+    for (unsigned i = 0; i < 200; ++i) {
+        uint32_t st = spmi_rd32(chnl, 0x08u);
+        if (st & 1u) return (st & 0x0Eu) == 0u;
+        IODelay(5);
+    }
+    return false;
+}
+
 static void buttons_worker(void *, wait_result_t)
 {
     IOMemoryDescriptor *coreDesc = IOMemoryDescriptor::withPhysicalAddress(
@@ -186,7 +220,60 @@ static void buttons_worker(void *, wait_result_t)
         : 0u;
     enuma_btn_init(&bst, init_wake_cnt);
 
+    // Map channel pages for edge-triggered IRQ arm/clear and register with shared SPMI PIC.
+    IOMemoryDescriptor *ponChnlDesc = (pon_apid >= 0)
+        ? IOMemoryDescriptor::withPhysicalAddress(
+              ENUMA_SPMI_CHNLS_PHYS + static_cast<uint64_t>(pon_apid) * ENUMA_SPMI_CHNL_STRIDE,
+              0x1000u, kIODirectionInOut)
+        : nullptr;
+    IOMemoryMap *ponChnlMap = ponChnlDesc ? ponChnlDesc->map(kIOMapInhibitCache) : nullptr;
+    void *ponChnl = ponChnlMap ? reinterpret_cast<void *>(ponChnlMap->getVirtualAddress()) : nullptr;
+
+    IOMemoryDescriptor *volChnlDesc = (volup_apid >= 0)
+        ? IOMemoryDescriptor::withPhysicalAddress(
+              ENUMA_SPMI_CHNLS_PHYS + static_cast<uint64_t>(volup_apid) * ENUMA_SPMI_CHNL_STRIDE,
+              0x1000u, kIODirectionInOut)
+        : nullptr;
+    IOMemoryMap *volChnlMap = volChnlDesc ? volChnlDesc->map(kIOMapInhibitCache) : nullptr;
+    void *volChnl = volChnlMap ? reinterpret_cast<void *>(volChnlMap->getVirtualAddress()) : nullptr;
+
+    bool irq_mode = false;
+    if (&enuma_spmi_irq_register && &enuma_spmi_irq_diag != nullptr) {
+        for (unsigned wait = 0u; wait < 80u; ++wait) {
+            const uint32_t st = __atomic_load_n(&enuma_spmi_irq_diag[0], __ATOMIC_ACQUIRE);
+            if (st != 0u) break;
+            IOSleep(100u);
+        }
+        if (__atomic_load_n(&enuma_spmi_irq_diag[0], __ATOMIC_ACQUIRE) == 1u) {
+            if (pon_apid >= 0 && ponChnl) {
+                (void)spmi_write_byte(ponChnl, PMIC_INT_SET_TYPE, 0x03u);
+                (void)spmi_write_byte(ponChnl, PMIC_INT_POL_HIGH, 0x03u);
+                (void)spmi_write_byte(ponChnl, PMIC_INT_POL_LOW, 0x03u);
+                (void)spmi_write_byte(ponChnl, PMIC_INT_LATCHED_CLR, 0x03u);
+                (void)spmi_write_byte(ponChnl, PMIC_INT_EN_SET, 0x03u);
+                if (enuma_spmi_irq_register(static_cast<uint32_t>(pon_apid), btn_spmi_irq_cb) == 0) {
+                    irq_mode = true;
+                }
+            }
+            if (volup_apid >= 0 && volChnl) {
+                (void)spmi_write_byte(volChnl, PMIC_INT_SET_TYPE, 0x01u);
+                (void)spmi_write_byte(volChnl, PMIC_INT_POL_HIGH, 0x01u);
+                (void)spmi_write_byte(volChnl, PMIC_INT_POL_LOW, 0x01u);
+                (void)spmi_write_byte(volChnl, PMIC_INT_LATCHED_CLR, 0x01u);
+                (void)spmi_write_byte(volChnl, PMIC_INT_EN_SET, 0x01u);
+                if (enuma_spmi_irq_register(static_cast<uint32_t>(volup_apid), btn_spmi_irq_cb) == 0) {
+                    irq_mode = true;
+                }
+            }
+        }
+    }
+    printf("enuma buttons: irq_mode=%d\n", irq_mode ? 1 : 0);
+
     for (;;) {
+        if (__atomic_exchange_n(&g_btn_irq_dirty, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            if (ponChnl) (void)spmi_write_byte(ponChnl, PMIC_INT_LATCHED_CLR, 0x03u);
+            if (volChnl) (void)spmi_write_byte(volChnl, PMIC_INT_LATCHED_CLR, 0x01u);
+        }
         uint8_t pon_val = 0u;
         uint8_t volup_val = 0u;
         bool pon_ok = false;
@@ -245,7 +332,19 @@ static void buttons_worker(void *, wait_result_t)
 #endif
             if (fn) fn(ctx, out_mask);
         }
-        IOSleep(ENUMA_BTN_POLL_MS);
+        if (irq_mode && bst.reported_mask == 0u && bst.wake_swallow_wait_rel == 0u && bst.wake_swallow_ticks == 0u &&
+            raw_mask == 0u) {
+            assert_wait_timeout(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_btn_wake)),
+                                THREAD_UNINT, 5000u, NSEC_PER_MSEC);
+            if (__atomic_exchange_n(&g_btn_wake, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                clear_wait(current_thread(), THREAD_AWAKENED);
+            } else {
+                thread_block(THREAD_CONTINUE_NULL);
+                __atomic_store_n(&g_btn_wake, 0u, __ATOMIC_RELEASE);
+            }
+        } else {
+            IOSleep(ENUMA_BTN_POLL_MS);
+        }
     }
 }
 
