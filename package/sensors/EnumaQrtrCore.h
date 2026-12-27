@@ -983,7 +983,7 @@ static inline int enuma_orient_filter_update(EnumaOrientFilter *f,
     if (l1 < 5500LL || l1 > 24000LL) return 0;
 
     uint32_t next = ENUMA_ORIENT_AMBIGUOUS;
-    if (az >= 8500 && ax < 3800 && ay < 3800) {
+    if (az >= 9100 && ax < 2800 && ay < 2800) {
         next = (az_mm >= 0) ? ENUMA_ORIENT_FACE_UP : ENUMA_ORIENT_FACE_DOWN;
     } else if (ay >= 4200 && ay >= ax + 1200) {
         if (!f->allow_portrait) return 0;
