@@ -78,3 +78,15 @@
   - 底部程序坞 Dock、控制中心全部模块及锁屏通知卡片**全部恢复平滑连续大圆角**；
   - 客观亮度扫描 50 帧：`min_YAVG=111.03, max_YAVG=113.43`（**0 帧黑屏**）；
   - `GPU_LLCC mode=2, GPU_IFPC en=1, GPU_REC=0, fsr=0x400, BATT m_soc=99%, m_mv=4482 mV, m_ma=-33 mA`（按用户要求保持开机运行，不重启回 fastboot）。
+
+## 七、物理横置专项修复：旋转 `IOSurface` `ShaderRead` 物理平面绑定（`wh1stl3/NativeMetal` `feat/enuma-a650 @ d68357f`）
+
+- **现象**：用户物理横置设备后反馈控制中心、负一屏、App 资源库/多任务背景仍旋转 90° 拉伸，Spotlight/多任务部分圆角未修复，且横竖屏切换偶发卡顿。
+- **根因**：对照 `nx789j-hakios-ios26`（`g56-v82-rotated-backdrop.patch`，MIT）Apple M4 旋转 `IOSurface` 语义：`RenderTarget` 写入逻辑 twin（`2560×1600`），而 `ShaderRead` 必须绑定物理平面（`1600×2560`），`QuartzCore` `CABackdropLayer` 模糊着色器自带 90° UV 旋转。此前 `NativeAdrenoMetalV2.mm` 在 `processTexSlot` / `_packA740Descriptor:` 中仍错误绑定逻辑 `_res`，导致背景被二次旋转拉伸；且只读 `ShaderRead` 包装落入 CPU NEON 16 MiB 像素转置造成切换卡顿。
+- **修复**：在 `wh1stl3/NativeMetal`（`feat/enuma-a650 @ d68357f`，基于含 `c86f8ca` 的 `HEAD`）为 `NMV2Texture` 记录 `_gpuRotPhysWidth`/`_gpuRotPhysHeight`/`_gpuRotPhysBpr`；`_packA740Descriptor:` 与 `processTexSlot` 对旋转纹理采样改绑物理平面 `_gpuRotPhysView`；`nm_v2_append_texture_accesses` 对 `!isWrite` 补齐只读物理屏障；新增严格只读旋转 `IOSurface` 直绑物理平面快路径（跳过 CPU NEON shadow 拷贝）并加固 `dealloc` 防止别名双释。4 KiB 签名 **`CDHash=b67aefdaa1ae6194df2e31e5ebed95726d1a325f`**，`assemble_rootfs_overlay.py` `macho=33/33 sig=1/1 extra=17/17 OK`，`bootimg-0.bin` `174.09 MiB <= 176 MiB`（`SHA256=CE92E887B804AC41D49C93698CCE307652D54575AF150100DC95C282D1E2750A`）。
+- **物理横置实机验收**：
+  - 横屏桌面（`orient=3`）：四角饱满无黑角，Dock 平滑连续大圆角；
+  - 负一屏（Today View）：模糊背景**100% 正立对齐、无 90° 旋转拉伸**，左侧卡片平滑圆角；
+  - 控制中心：模糊背景**100% 正立对齐、无 90° 旋转拉伸**，模块全部平滑连续大圆角；
+  - 多任务（App Switcher）：模糊背景**100% 正立对齐、无 90° 旋转拉伸**；
+  - 横竖屏切换（`orient 1` → `auto`）：无卡死，`GPU_LLCC mode=2, GPU_IFPC en=1, GPU_REC=0, fsr=0x400, DPU_DIRECT flips=970 mfail=0, BATT m_soc=100%, m_mv=4458 mV, m_ma=-58 mA`（保持开机运行，未重启回 fastboot）。
