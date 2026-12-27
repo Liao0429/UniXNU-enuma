@@ -63,3 +63,18 @@
 - `test_enuma_adt_gate.py`：**10/10 OK**
 - `assemble_rootfs_overlay.py`：**`macho=33/33 sig=1/1 extra=17/17 OK`**
 - 最终电池状态：**`BATT_FG m_ok=1 m_mv=4473 m_ma=+274 m_soc=99 m_t=29`**（稳定正充电，留系统在线）。
+
+## 六、收尾回归修复：Dock/控制中心圆角消失 + 开关控制中心桌面闪黑
+
+- **现象**：用户反馈底部程序坞（Dock）圆角消失、控制中心全部模块圆角消失、锁屏通知卡片变直角矩形，且下拉/收回控制中心时整个桌面与壁纸变纯黑（仅右上角状态栏可见）。
+- **二分排除过程**（全程保持 `boot_a` 不动，10 fps 连拍逐帧审看）：
+  1. 完整还原 `NativeAdrenoMetalV2.mm` 至 `37d0541`（`CDHash=1e83c1e6...`，排除 `c86f8ca`）→ 3 项回归仍 100% 复现；
+  2. 换入 `19c2d91`（Dec 26 18:46）→ 仍 100% 复现；
+  3. 直接启动 `out/boot-wave3-refactored.img`（Dec 26 04:38 基线镜像）→ **✅ 完美圆角 + 零闪黑**；
+  4. 将 `boot-wave3-refactored.img` 内的预 PR #385 `NativeAdrenoMetal.bundle` 配当前 `991fa74` 内核 → 仍 100% 复现（彻底排除整个 `NativeMetal` 与 `Mesa ir3 PR #385`）；
+  5. 关闭 `enuma-llcc=0 enuma-gpu-ifpc=0`（实测 `GPU_LLCC mode=0, GPU_IFPC en=0`）→ 仍 100% 复现（排除 LLCC 与 IFPC）。
+- **确凿根因**：逐项比对 `NGPUADD2` overlay 与 `boot-wave3-refactored.img` 的差异，定位 `.cache/overlays/system/xpc/launchd.plist` 中 `com.apple.backboardd.plist` 与 `com.apple.SpringBoard.plist` 被残留了两条 CoreAnimation 调试环境变量：`CA_DISABLE_INLINE_SDFS=1`（禁用内联 SDF 连续圆角渲染，导致全局 Dock/CC/通知卡片变直角）与 `CA_DISABLE_FILTER_MERGING=1`（破坏 `CABackdropLayer` 滤镜合并，导致开关控制中心时整个桌面与壁纸变黑）。
+- **修复与实机验收**：移除上述两项调试环境变量（完整保留 `SpringBoard` 原有的 `CA_ASSERT_MAIN_THREAD_TRANSACTIONS=1` 以及 `itunescloudd`/`passd`/`storekitd`/`weatherd` 的 `DYLD_INSERT_LIBRARIES` 注入），通过 `scripts/appsync/sign_launchd_plist.py` 自检并重签 `launchd.plist.sig`（`7182 B`），`assemble_rootfs_overlay.py` 校验 `macho=33/33 sig=1/1 extra=17/17 OK`；当前 `NativeAdrenoMetal.bundle` 为 `37d0541`（`CDHash=1e83c1e6bd786fc6ad7ed5d0499cb7fbb5d4285b`），`bootimg-0.bin` `174.09 MiB <= 176 MiB`（`SHA256=150A53AFC11B6E9B72A8893BF03D505E0CAC1D5F831C036B0AAC95376E96D8FF`）。实机 10 fps 50 帧连拍（含桌面 Dock、下拉控制中心、展开态、收回瞬间与收回后）：
+  - 底部程序坞 Dock、控制中心全部模块及锁屏通知卡片**全部恢复平滑连续大圆角**；
+  - 客观亮度扫描 50 帧：`min_YAVG=111.03, max_YAVG=113.43`（**0 帧黑屏**）；
+  - `GPU_LLCC mode=2, GPU_IFPC en=1, GPU_REC=0, fsr=0x400, BATT m_soc=99%, m_mv=4482 mV, m_ma=-33 mA`（按用户要求保持开机运行，不重启回 fastboot）。
