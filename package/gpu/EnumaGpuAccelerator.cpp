@@ -88,6 +88,9 @@ extern "C" uint32_t enuma_gpu_accelerator_publish(void)
 
     const bool p_plugin = accel->setProperty("MetalPluginName", "NativeAdrenoMetal");
     const bool p_class = accel->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
+    const bool p_gles_metal = accel->setProperty("IOGLESMetalBundleName", "AppleMetalGLRenderer");
+    const bool p_gl_bundle = accel->setProperty("IOGLBundleName", "AppleMetalGLRenderer");
+    const bool p_gles_default = accel->setProperty("IOGLESDefaultUseMetal", true);
     const bool p_debug = accel->setProperty("NativeTurnipDebug", "nocb");
     const bool p_withhold = accel->setProperty("NativeMetalWithhold", "apple-families");
     const bool p_grant = accel->setProperty("NativeSandboxGrantProcess", "*");
@@ -96,8 +99,9 @@ extern "C" uint32_t enuma_gpu_accelerator_publish(void)
         "com.apple.security.ts.opengl-or-metal,com.apple.posterkit.provider");
     accel->registerService();
     published_rc = 1u;
-    printf("enuma gpu: AGXAccelerator published size=%u plugin=%d class=%d dbg=%d wh=%d grant=%d\n",
+    printf("enuma gpu: AGXAccelerator published size=%u plugin=%d class=%d gles=%d/%d/%d dbg=%d wh=%d grant=%d\n",
            native_adreno_accelerator_instance_size(), p_plugin ? 1 : 0, p_class ? 1 : 0,
+           p_gles_metal ? 1 : 0, p_gl_bundle ? 1 : 0, p_gles_default ? 1 : 0,
            p_debug ? 1 : 0, p_withhold ? 1 : 0, p_grant ? 1 : 0);
     return 1u;
 }
