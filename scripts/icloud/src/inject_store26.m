@@ -50,7 +50,7 @@
 
 #include "redwood_anisette_util.h"
 
-#define SAPD_SIGN_URL "http://127.0.0.1:6969/sign"
+#define SAPD_SIGN_URL "http://127.0.0.1:8099/sign"
 #define DEFAULT_STOREFRONT "143465-19,29"
 
 static const char *const kAbsintheRequestsJSON =
@@ -1803,7 +1803,6 @@ static inline __attribute__((unused)) bool
 rw_proc_is_fp_guard_only(const char *proc)
 {
 	static const char *const k_procs[] = {
-		"itunescloudd",
 		"amsondevicestoraged",
 		"adprivacyd",
 		"promotedcontentd",
@@ -3988,7 +3987,6 @@ rw_fp_daemon_files_present(void)
 	 * register com.apple.fairplayd{,.versioned,.xpc}.
 	 */
 	static const char *const k_paths[] = {
-		"/System/Library/LaunchDaemons/com.apple.fairplayd.A2.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.H2.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.plist",
 		"/System/Library/LaunchDaemons/com.apple.fairplayd.H2.dev.plist",
@@ -4151,25 +4149,76 @@ rw_sapd_sign(NSData *data)
 	if (rw_cb_is_open(&g_sapd_cb_mu, &g_sapd_cb)) {
 		return nil;
 	}
-	NSURL *url = [NSURL URLWithString:@SAPD_SIGN_URL];
-	if (url == nil) {
+	t_in_sapd_sign++;
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		t_in_sapd_sign--;
+		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
 		return nil;
 	}
-	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
-	req.HTTPMethod = @"POST";
-	req.HTTPBody = data;
-	[req setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
-
-	t_in_sapd_sign++;
-	long status = 0;
-	NSData *body = rw_sync_http_request(rw_sapd_session(), req, 15, 65536u, &status, NULL);
-	t_in_sapd_sign--;
-	if (status > 0) {
-		rw_cb_ok(&g_sapd_cb_mu, &g_sapd_cb);
-	} else {
+	struct timeval tv;
+	tv.tv_sec = 10;
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(6969);
+	addr.sin_addr.s_addr = htonl(0x7f000001u);
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		close(fd);
+		t_in_sapd_sign--;
 		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
+		return nil;
 	}
-	return (status == 200 && body.length > 0) ? body : nil;
+	char hdr[256];
+	int hl = snprintf(hdr, sizeof(hdr),
+	    "POST /sign HTTP/1.1\r\nHost: 127.0.0.1:6969\r\n"
+	    "Content-Type: application/octet-stream\r\n"
+	    "Content-Length: %lu\r\nConnection: close\r\n\r\n",
+	    (unsigned long)data.length);
+	const uint8_t *p = (const uint8_t *)hdr;
+	size_t rem = (size_t)hl;
+	bool ok = (hl > 0);
+	while (ok && rem > 0) {
+		ssize_t w = send(fd, p, rem, 0);
+		if (w <= 0) { ok = false; break; }
+		p += w; rem -= (size_t)w;
+	}
+	p = (const uint8_t *)data.bytes;
+	rem = data.length;
+	while (ok && rem > 0) {
+		ssize_t w = send(fd, p, rem, 0);
+		if (w <= 0) { ok = false; break; }
+		p += w; rem -= (size_t)w;
+	}
+	NSMutableData *resp = ok ? [NSMutableData data] : nil;
+	char buf[2048];
+	while (ok && resp.length < 65536u) {
+		ssize_t r = recv(fd, buf, sizeof(buf), 0);
+		if (r <= 0) break;
+		[resp appendBytes:buf length:(NSUInteger)r];
+	}
+	close(fd);
+	t_in_sapd_sign--;
+	if (!ok || resp.length == 0) {
+		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
+		return nil;
+	}
+	NSData *sep = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+	NSRange r = [resp rangeOfData:sep options:0 range:NSMakeRange(0, resp.length)];
+	if (r.location == NSNotFound) {
+		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
+		return nil;
+	}
+	NSString *statusLine = [[NSString alloc] initWithBytes:resp.bytes
+	    length:(r.location < 32u ? r.location : 32u) encoding:NSUTF8StringEncoding];
+	BOOL is200 = [statusLine containsString:@" 200 "];
+	rw_cb_ok(&g_sapd_cb_mu, &g_sapd_cb);
+	if (!is200) return nil;
+	NSData *body = [resp subdataWithRange:NSMakeRange(NSMaxRange(r), resp.length - NSMaxRange(r))];
+	return body.length > 0 ? body : nil;
 }
 
 static id (*orig_mescal_session_signErr)(id, SEL, id, id, NSError *__autoreleasing *);
@@ -5818,7 +5867,7 @@ hook_fetch_media_token(id self, SEL _cmd)
 	if (orig_fetch_media_token == NULL) {
 		return nil;
 	}
-	if (!g_is_appstore) {
+	if (!g_is_appstore && strcmp(g_proc, "Music") != 0) {
 		return orig_fetch_media_token(self, _cmd);
 	}
 	Class mutCls = objc_getClass("AMSMutablePromise");
@@ -15222,6 +15271,8 @@ redwood_store26_init(void)
 		return;
 	}
 	g_is_store_proc = g_is_appstore || g_is_accountsd ||
+	    strcmp(g_proc, "Music") == 0 ||
+	    strcmp(g_proc, "itunescloudd") == 0 ||
 	    strcmp(g_proc, "appstored") == 0 ||
 	    strcmp(g_proc, "amsaccountsd") == 0 ||
 	    strcmp(g_proc, "amsengagementd") == 0 ||
@@ -15233,6 +15284,8 @@ redwood_store26_init(void)
 	}
 	g_needs_kc_compat = g_is_akd || g_is_accountsd || g_is_appleaccountd ||
 	    g_is_appstore ||
+	    strcmp(g_proc, "Music") == 0 ||
+	    strcmp(g_proc, "itunescloudd") == 0 ||
 	    strcmp(g_proc, "itunesstored") == 0 ||
 	    strcmp(g_proc, "appstored") == 0 ||
 	    strcmp(g_proc, "amsaccountsd") == 0 ||

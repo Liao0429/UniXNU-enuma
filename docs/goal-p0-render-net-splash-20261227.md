@@ -34,11 +34,11 @@
 - **修复**：
   - `patches/xnu/enuma-amfi-dyld-inject.patch` 补全 `AppStore`；
   - 新增 `patches/xnu/enuma-appleid-compat-inject.patch`（移植自 `Kerfand-UniXNU-fuxi`），在 `bsd/kern/kern_exec.c` 中为 `Weather`、`Music`、`Stocks`、`Maps`、`AppStore` 注入 `DYLD_INSERT_LIBRARIES=/usr/lib/libredwood_store.dylib`（匹配 XNU 10063 `bsd/sys/imgact.h` `ip_simulator_binary` 上下文）。
-- **实机验收（Wave B4）**：
+- **实机验收（Wave B4/B5/B6）**：
   - **App Store**：完全在线，推荐图、排行榜、应用图标秒开；
   - **地图**：完全在线，高清矢量地图切片与精准蓝色定位圈秒开；
-  - **天气**：仍显示 `鄞州区 --`（留待排查 `weatherd`/`Weather` Sandbox 或 WeatherKit 鉴权）；
-  - **Apple Music**：本轮收尾时遇到自动熄屏未完成复测，留待 `ISSUES.md` #3 续跟。
+  - **Wave B5/B6 深化修复**（经 2 轮 `Gemini Neon (High)` 反汇编核查定位）：`enuma-appleid-compat-inject.patch` 改为后缀匹配（覆盖 `/private/var/staged_system_apps/`、`WeatherWidget`、`StocksWidget`、`com.apple.weatherkit.authservice`）；`rw_sapd_sign()` 改走 raw POSIX TCP socket（`127.0.0.1:6969`）；移除 `hook_mescal_sigFromDataErr` 与 `hook_mescal_session_signErr` 两处假 1 字节 `"\0"` 签名；移除 `itunescloudd` 早退并将 `Music`/`itunescloudd` 纳入 `g_is_store_proc`/`g_needs_kc_compat` 及 `hook_fetch_media_token`；
+  - **暂停状态（按 3+2 止损规则记入 `ISSUES.md` #3）**：**天气** 仍显示 `鄞州区 --`（需补 `connect()` `errno` 与 `redwood_anisetted.log` 尾部取证）；**Apple Music** 仍显示 `你已离线`（非 `/sign` 的 `/`、`/store`、`/md`、`/kbsync` loopback 调用仍走 `NSURLSession`，被沙盒 ATS `-1022` 拦截）。
 
 ### 1.5 Issue #5 — 横屏 3 处视觉遗留（**① 边界同步已合入，待物理横屏核验**）
 - **修复**：在 `wh1stl3/NativeMetal` `NativeAdrenoMetalV2.mm` 新增 `_pendingGpuRotDirtyTextures` 与 `_flushPendingGpuRotWrites`，将旋转 IOSurface 的 A2D blit 同步前移至每个 render-pass 结束边界（`endEncoding`）。
@@ -49,6 +49,8 @@
 ## 2. 产物哈希与门禁
 - **Wave B3 `bootimg-0.bin`**：`182,546,432 B` (`174.09 MiB <= 176 MiB`)，`sha256=A14C4885F63B08ACAD6FCB5EDF0D11989DF21C060E2857D266E4704C58F18823`
 - **Wave B4 `bootimg-0.bin`**：`182,546,432 B` (`174.09 MiB <= 176 MiB`)，`sha256=E8823B68D1A5D9055B6CC671772121E6424C4E8461DDBE41649AB464AE0EE693`
+- **Wave B5 `bootimg-0.bin`**：`182,546,432 B` (`174.09 MiB <= 176 MiB`)，`sha256=64624A843B4E36CEEAABC5891C229E52D43E32CCF9D34D353CFA0279309040D6`
+- **Wave B6 `bootimg-0.bin`**：`182,546,432 B` (`174.09 MiB <= 176 MiB`)，`sha256=B1E74717D03C142DF8FA844EC31C42A69D93D5CE630A220FD4AE2AB15C3817D9`
 - **门禁**：
   - `bk check inputs --deny-history`：`465 unique files, 0 failures, 0 historical dependencies`
   - `scripts/test_enuma_adt_gate.py`：`10/10 OK`

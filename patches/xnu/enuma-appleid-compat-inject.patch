@@ -1,11 +1,15 @@
-Inject /usr/lib/libredwood_store.dylib into Weather, Music, Stocks, Maps, and AppStore.
-Derived from Kerfand-UniXNU-fuxi/patches/xnu/fuxi-appleid-compat-inject.patch (MIT).
+Inject /usr/lib/libredwood_store.dylib into Weather, WeatherWidget, Music, Stocks,
+StocksWidget, Maps, AppStore, and weatherkit.authservice via suffix matching
+(covers /Applications, /System/Applications, /private/var/staged_system_apps,
+and /private/var/containers/Bundle/Application).
+Derived from Kerfand-UniXNU-fuxi/patches/xnu/fuxi-appleid-compat-inject.patch (MIT)
+and pubglite55-UniXNU-nuwa/patches/xnu-11417/nuwa-appleid-compat-inject.patch.
 Reuses security/mac_base.c AMFI call 90 hook from enuma-amfi-dyld-inject.patch.
 
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -2044,6 +2044,57 @@ grade:
+@@ -2044,6 +2044,47 @@ grade:
  	}
  #endif
  
@@ -24,34 +28,24 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +			int flen = MAXPATHLEN;
 +			if (fpath != NULL) {
 +				if (vn_getpath(imgp->ip_vp, fpath, &flen) == 0) {
-+					static const char *const enuma_appleid_targets[] = {
-+						"/Applications/AppStore.app/AppStore",
-+						"/System/Applications/AppStore.app/AppStore",
-+						"/Applications/Weather.app/Weather",
-+						"/System/Applications/Weather.app/Weather",
-+						"/Applications/Music.app/Music",
-+						"/System/Applications/Music.app/Music",
-+						"/Applications/Stocks.app/Stocks",
-+						"/System/Applications/Stocks.app/Stocks",
-+						"/Applications/Maps.app/Maps",
-+						"/System/Applications/Maps.app/Maps",
++					static const char *const enuma_appleid_suffixes[] = {
++						"/AppStore.app/AppStore",
++						"/Weather.app/Weather",
++						"/WeatherWidget.appex/WeatherWidget",
++						"/Music.app/Music",
++						"/Stocks.app/Stocks",
++						"/StocksWidget.appex/StocksWidget",
++						"/Maps.app/Maps",
++						"/com.apple.weatherkit.authservice",
 +					};
-+					for (size_t i = 0; i < sizeof(enuma_appleid_targets) / sizeof(enuma_appleid_targets[0]); ++i) {
-+						if (strcmp(fpath, enuma_appleid_targets[i]) == 0) {
++					size_t nlen = strlen(fpath);
++					for (size_t i = 0; i < sizeof(enuma_appleid_suffixes) / sizeof(enuma_appleid_suffixes[0]); ++i) {
++						const char *sfx = enuma_appleid_suffixes[i];
++						size_t slen = strlen(sfx);
++						if (nlen >= slen && strcmp(fpath + nlen - slen, sfx) == 0) {
 +							imgp->ip_enuma_compat = "/usr/lib/libredwood_store.dylib";
++							printf("[enuma-appleid-inject] %s -> %s\n", fpath, imgp->ip_enuma_compat);
 +							break;
-+						}
-+					}
-+					if (imgp->ip_enuma_compat == NULL &&
-+					    (strncmp(fpath, "/private/var/containers/Bundle/Application/", 43) == 0 ||
-+					     strncmp(fpath, "/var/containers/Bundle/Application/", 35) == 0)) {
-+						size_t nlen = strlen(fpath);
-+						if ((nlen > 22 && strcmp(fpath + nlen - 22, "/AppStore.app/AppStore") == 0) ||
-+						    (nlen > 20 && strcmp(fpath + nlen - 20, "/Weather.app/Weather") == 0) ||
-+						    (nlen > 16 && strcmp(fpath + nlen - 16, "/Music.app/Music") == 0) ||
-+						    (nlen > 18 && strcmp(fpath + nlen - 18, "/Stocks.app/Stocks") == 0) ||
-+						    (nlen > 14 && strcmp(fpath + nlen - 14, "/Maps.app/Maps") == 0)) {
-+							imgp->ip_enuma_compat = "/usr/lib/libredwood_store.dylib";
 +						}
 +					}
 +				}
@@ -63,7 +57,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/* Copy in arguments/environment from the old process */
  	error = exec_extract_strings(imgp);
  	if (error) {
-@@ -6897,6 +6949,50 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6897,6 +6935,50 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
