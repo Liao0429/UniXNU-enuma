@@ -71,15 +71,29 @@ extern "C" volatile uint64_t enuma_active_frame_ns __attribute__((weak_import));
 extern "C" void native_adreno_gpu_interrupt(uint32_t status) __attribute__((weak_import));
 // Weak fallbacks for optional upstream sheng-* hooks referenced by Adreno740@5c79c4f / GopFramebuffer@85d0873
 // under static kernel link (strong board implementations override automatically if present).
+extern "C" volatile uint64_t enuma_gpu_disp_wait_ns = 0ULL;
+extern "C" void enuma_gpu_dcvs_kick(void);
 extern "C" __attribute__((weak)) void sheng_sched_note_gpu_client_thread(void) {}
-extern "C" __attribute__((weak)) void sheng_gpu_note_display_wait(void) {}
+extern "C" void sheng_gpu_note_display_wait(void) {
+    uint64_t ticks = 0ULL, ns = 0ULL;
+    clock_get_uptime(&ticks);
+    absolutetime_to_nanoseconds(ticks, &ns);
+    __atomic_store_n(&enuma_gpu_disp_wait_ns, ns + 250ULL * 1000000ULL, __ATOMIC_RELEASE);
+    enuma_gpu_dcvs_kick();
+}
 extern "C" __attribute__((weak)) void sheng_display_standby_notify(bool) {}
 extern "C" __attribute__((weak)) void sheng_display_standby_wait_awake(void) {}
 extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 // Strong board implementation overriding ArmCpu@d606344 weak stub so PSCI idle
 // will not power down cores while GPU renders are actively inflight.
 extern "C" bool sheng_sched_has_active_gpu_render(void) {
-    return __atomic_load_n(&native_adreno_metal_diag.inflight, __ATOMIC_RELAXED) > 0u;
+    if (__atomic_load_n(&native_adreno_metal_diag.inflight, __ATOMIC_RELAXED) > 0u)
+        return true;
+    const volatile uint32_t *fp = (&enuma_adreno_ring0_fence_ptr)
+        ? __atomic_load_n(&enuma_adreno_ring0_fence_ptr, __ATOMIC_ACQUIRE) : nullptr;
+    const uint32_t ring_sub = (&enuma_adreno_ring0_submitted)
+        ? __atomic_load_n(&enuma_adreno_ring0_submitted, __ATOMIC_ACQUIRE) : 0u;
+    return (fp != nullptr) && (ring_sub != __atomic_load_n(fp, __ATOMIC_ACQUIRE));
 }
 extern "C" volatile uint32_t enuma_gpu_coherent_diag = 0u;
 extern "C" volatile uint32_t native_gpu_dcvs[15];
@@ -1943,7 +1957,11 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                 const bool flip_active = ui_ready && (act_frame_ns != 0ULL) &&
                                     (cur_ns <= act_frame_ns || (cur_ns - act_frame_ns) <= 350ULL * 1000000ULL);
 
-                                if (boot_boost_active || touch_boost_active || miss_boost_active ||
+                                const uint64_t disp_wait_until_ns =
+                                    __atomic_load_n(&enuma_gpu_disp_wait_ns, __ATOMIC_ACQUIRE);
+                                const bool disp_wait_boost =
+                                    gpu_thermal_boost_ok && (disp_wait_until_ns != 0ULL) && (cur_ns < disp_wait_until_ns);
+                                if (boot_boost_active || touch_boost_active || miss_boost_active || disp_wait_boost ||
                                     flip_active || busy_permille >= 50u || inflight > 0u) {
                                     last_active_ns = cur_ns;
                                 }
@@ -1971,7 +1989,7 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                     target_perf = dcvs_min;
                                     low_ns = 0ULL;
                                 } else if (boot_boost_active || touch_boost_active || miss_boost_active ||
-                                    wake_boost_active || busy_permille >= 450u || inflight > 0u) {
+                                    disp_wait_boost || wake_boost_active || busy_permille >= 300u || inflight > 0u) {
                                     target_perf = 7u;
                                     low_ns = 0ULL;
                                 } else if (busy_permille >= 220u && cur_perf < 7u) {

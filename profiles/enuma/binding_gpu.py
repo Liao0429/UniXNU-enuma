@@ -188,6 +188,37 @@ def build_gpu(output, record, diag_level=2):
                 "            NativeAdrenoNotePhase(NativeAdrenoPhaseAllocate,bytes);\n"
                 "        }\n",
             )
+            # 3. Wave 2B (#33): GPU VRAM ledger accounting (xnu-10063: options=0, no VM_LEDGER_FLAG_FROM_KERNEL).
+            #    Called strictly before prepare() on pageable client BOs so Jetsam sees real graphics footprint.
+            mem_src = one(
+                mem_src,
+                "static IOBufferMemoryDescriptor *systemDescriptor(size_t bytes,bool write_combined,uint64_t *made=nullptr,uint64_t *wired=nullptr)\n"
+                "{\n"
+                "    IOOptionBits options=static_cast<IOOptionBits>(kIODirectionInOut)|static_cast<IOOptionBits>(kIOMemoryMapperNone)|\n"
+                "        static_cast<IOOptionBits>(kIOMemoryPageable);\n"
+                "    if(write_combined)options|=kIOMapWriteCombineCache;\n",
+                'extern "C" volatile uint32_t enuma_gpu_mem_diag[4] = {0u, 0u, 0u, 0u}; // [0]credit_ok [1]credit_err [2]guard_deny [3]last_err\n'
+                "static IOBufferMemoryDescriptor *systemDescriptor(size_t bytes,bool write_combined,uint64_t *made=nullptr,uint64_t *wired=nullptr)\n"
+                "{\n"
+                "    static uint32_t ledgerMode = UINT32_MAX;\n"
+                '    if(ledgerMode == UINT32_MAX) { ledgerMode = 1u; PE_parse_boot_argn("enuma-gpu-ledger", &ledgerMode, sizeof(ledgerMode)); }\n'
+                "    IOOptionBits options=static_cast<IOOptionBits>(kIODirectionInOut)|static_cast<IOOptionBits>(kIOMemoryMapperNone)|\n"
+                "        static_cast<IOOptionBits>(kIOMemoryPageable);\n"
+                "    if(ledgerMode != 0u)options|=kIOMemoryPurgeable;\n"
+                "    if(write_combined)options|=kIOMapWriteCombineCache;\n",
+            )
+            mem_src = one(
+                mem_src,
+                "    if(descriptor && descriptor->prepare()!=kIOReturnSuccess) {descriptor->release();descriptor=nullptr;}\n",
+                "    if(descriptor) {\n"
+                "        if(ledgerMode != 0u && current_task() != kernel_task) {\n"
+                "            const IOReturn lkr = descriptor->setOwnership(current_task(), kIOMemoryLedgerTagGraphics, 0);\n"
+                "            if(lkr == kIOReturnSuccess) __atomic_add_fetch(&enuma_gpu_mem_diag[0], 1u, __ATOMIC_RELAXED);\n"
+                "            else { __atomic_add_fetch(&enuma_gpu_mem_diag[1], 1u, __ATOMIC_RELAXED); enuma_gpu_mem_diag[3] = static_cast<uint32_t>(lkr); }\n"
+                "        }\n"
+                "        if(descriptor->prepare()!=kIOReturnSuccess) {descriptor->release();descriptor=nullptr;}\n"
+                "    }\n",
+            )
             src_path = out / name
             src_path.write_text(mem_src)
         elif name == "NativeAdrenoVm.cpp":

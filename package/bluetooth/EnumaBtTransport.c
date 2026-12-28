@@ -656,3 +656,11 @@ void enuma_bt_transport_boot_result(int error, const char *firmware, uint32_t sp
 {
     enuma_bt_transport_power_result(true, error, firmware, speed);
 }
+
+uint64_t enuma_bt_transport_rx_dropped(void)
+{
+    lck_mtx_lock(&bt_sk_lock);
+    uint64_t d = bt_sk.rx_dropped;
+    lck_mtx_unlock(&bt_sk_lock);
+    return d;
+}

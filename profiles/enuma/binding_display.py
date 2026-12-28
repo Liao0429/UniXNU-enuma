@@ -77,7 +77,7 @@ def transform_display_sources(native_src, enuma_src):
         '    const uint64_t _prev=enuma_frame_last_ns;enuma_frame_last_ns=_fns;\n'
         '    if(_prev==0ULL || (_fns>_prev && (_fns-_prev)>100000000ULL)){'
         'if(&enuma_cpufreq_kick)enuma_cpufreq_kick();if(&enuma_gpu_dcvs_kick)enuma_gpu_dcvs_kick();}\n'
-        '    if(_prev && _fns>_prev && (_fns-_prev)<100000000ULL){__atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);}\n'
+        '    __atomic_store_n(&enuma_active_frame_ns,_fns,__ATOMIC_RELEASE);\n'
         '    if(_prev && _fns>_prev){const uint64_t _du=(_fns-_prev)/1000ULL;\n'
         '        if(_du>50000ULL){enuma_frame_dt_idle_gaps=enuma_frame_dt_idle_gaps+1u;}\n'
         '        else if(_du>0ULL){\n'
@@ -130,6 +130,20 @@ def transform_display_sources(native_src, enuma_src):
         '    if (addedComp && compDesc) static_cast<IOMemoryDescriptor *>(compDesc)->retain();\n'
         '    if (oldComp) static_cast<IOMemoryDescriptor *>(oldComp)->release();\n'
         '    return ok;\n'
+        '}\n'
+        'static bool enumaUbwcMatches(uint64_t anchorPa, bool curActive, void *curComp, uint32_t curOff, uint32_t curPitch, uint32_t curFpitch, uint32_t curTotal) {\n'
+        '    if (!gEnumaUbwcLock || !anchorPa) return false;\n'
+        '    bool match = false;\n'
+        '    IOLockLock(gEnumaUbwcLock);\n'
+        '    for (const auto &e : gEnumaUbwcEntries) {\n'
+        '        if (e.physical == anchorPa) {\n'
+        '            match = curActive && (e.compDesc == curComp) && (e.pixelOffset == curOff) && '
+        '(e.pixelPitch == curPitch) && (e.flagPitch == curFpitch) && (e.totalBytes == curTotal);\n'
+        '            break;\n'
+        '        }\n'
+        '    }\n'
+        '    IOLockUnlock(gEnumaUbwcLock);\n'
+        '    return match;\n'
         '}\n'
         'static bool enumaUbwcRetain(uint64_t anchorPa, IOMemoryDescriptor **outComp, uint32_t *outTotal, uint32_t *outOff, uint32_t *outPitch, uint32_t *outFpitch) {\n'
         '    if (outComp) *outComp = nullptr;\n'
@@ -498,7 +512,7 @@ def transform_display_sources(native_src, enuma_src):
         "        }\n"
         "        if(isUbwc) {\n"
         "            const uint32_t pixIova=iova+slot->ubwcPixelOffset;\n"
-        "            const bool reprogram=!programmedScale || cw!=scaledW || ch!=scaledH || ubwcChanged;\n"
+        "            const bool reprogram=ubwcChanged || (doScale && (!programmedScale || cw!=scaledW || ch!=scaledH));\n"
         "            for(unsigned k=0;k<2;++k) {\n"
         "                const uint32_t vig=kVig[k];\n"
         "                if(ubwcChanged) {\n"
@@ -601,6 +615,9 @@ def transform_display_sources(native_src, enuma_src):
         "        uint32_t ubwcTotal=0,ubwcOff=0,ubwcPitch=0,ubwcFpitch=0;\n"
         "        bool hasUbwc=false,queriedUbwc=false;\n"
         "        if(hitIdx>=0 && dpuUbwc && directSlots[hitIdx].anchorPhysical) {\n"
+        "            if(enumaUbwcMatches(directSlots[hitIdx].anchorPhysical,directSlots[hitIdx].ubwcActive,directSlots[hitIdx].compMemory,directSlots[hitIdx].ubwcPixelOffset,directSlots[hitIdx].ubwcPixelPitch,directSlots[hitIdx].ubwcFlagPitch,directSlots[hitIdx].ubwcTotalBytes)) {\n"
+        "                directSlots[hitIdx].used=directClock;return hitIdx;\n"
+        "            }\n"
         "            hasUbwc=enumaUbwcRetain(directSlots[hitIdx].anchorPhysical,&compMem,&ubwcTotal,&ubwcOff,&ubwcPitch,&ubwcFpitch);\n"
         "            queriedUbwc=true;\n"
         "            if(directSlots[hitIdx].ubwcActive==hasUbwc && directSlots[hitIdx].compMemory==compMem && directSlots[hitIdx].ubwcPixelOffset==ubwcOff && directSlots[hitIdx].ubwcPixelPitch==ubwcPitch && directSlots[hitIdx].ubwcFlagPitch==ubwcFpitch && directSlots[hitIdx].ubwcTotalBytes==ubwcTotal) {\n"

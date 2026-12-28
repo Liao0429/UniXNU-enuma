@@ -106,6 +106,7 @@ def build_board(output, record, headers):
     shutil.copyfile(power_dir / "Bq25970Pump.h", out / "Bq25970Pump.h")
     shutil.copyfile(power_dir / "Pm8150bPdPhy.h", out / "Pm8150bPdPhy.h")
     shutil.copyfile(power_dir / "EnumaRtcCore.h", out / "EnumaRtcCore.h")
+    shutil.copyfile(power_dir / "EnumaTimebaseCompat.h", out / "EnumaTimebaseCompat.h")
     shutil.copyfile(usb_dir / "Sm8250Dwc3.h", out / "Sm8250Dwc3.h")
     shutil.copyfile(usb_dir / "EnumaFrameTrace.h", out / "EnumaFrameTrace.h")
     shutil.copyfile(usb_dir / "EnumaAutotestCore.h", out / "EnumaAutotestCore.h")
@@ -160,6 +161,8 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, wifi_dir / "EnumaWifiDriver.cpp", out / "EnumaWifiDriver.o", out, call)
     hid["compile_cxx"](record, bt_dir / "EnumaBtDriver.cpp", out / "EnumaBtDriver.o", out, call)
     compile_bsd_c(record, headers, bt_dir / "EnumaBtTransport.c", out / "EnumaBtTransport.o", (out,), call)
+    compile_bsd_c(record, headers, power_dir / "EnumaTimebaseCompat.c", out / "EnumaTimebaseCompat.o", (out,), call)
+    compile_bsd_c(record, headers, power_dir / "EnumaMonotonicClock.c", out / "EnumaMonotonicClock.o", (out,), call)
     hid["compile_cxx"](record, wifi_dir / "EnumaAth11kStack.cpp", out / "EnumaAth11kStack.o", out, call)
     ath_net_obj = out / "EnumaAth11kNet.o"
     hid["compile_cxx"](record, wifi_dir / "EnumaAth11kNet.cpp", ath_net_obj, out, call)
@@ -303,6 +306,7 @@ def build_board(output, record, headers):
                           out / "EnumaBacklight.o", out / "EnumaBattery.o", out / "EnumaTorch.o",
                           out / "EnumaRtc.o",
                           out / "EnumaRtcCore.o", out / "EnumaCpuFreq.o", out / "EnumaPowerControl.o",
+                          out / "EnumaTimebaseCompat.o", out / "EnumaMonotonicClock.o",
                           out / "EnumaThermal.o", out / "EnumaThermalCore.o",
                           out / "Bq25970Pump.o", out / "Pm8150bPdPhy.o",
                           out / "EnumaUsbCdc.o", out / "EnumaDpuSmmu.o", out / "EnumaWifiDriver.o",

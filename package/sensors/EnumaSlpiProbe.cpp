@@ -56,6 +56,10 @@ extern void native_sensor_set_sink(void (*fn)(void *, int32_t, int32_t, int32_t,
 extern void native_gyro_set_sink(void (*fn)(void *, int32_t, int32_t, int32_t), void *ctx);
 extern void native_orient_set_sink(void (*fn)(void *, uint32_t), void *ctx);
 extern void native_als_set_sink(void (*fn)(void *, int32_t), void *ctx);
+extern void native_prox_set_sink(void (*fn)(void *, uint32_t, uint32_t), void *ctx);
+extern void native_prox_set_demand(uint32_t enable);
+/* [0]near [1]raw_adc [2]demand [3]ev_cnt [4]subscribed */
+volatile uint32_t enuma_prox_diag[5] = {0u, 0u, 0u, 0u, 0u};
 extern int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first_lba, uint64_t *blocks) __attribute__((weak_import));
 extern int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst) __attribute__((weak_import));
 extern uint32_t enuma_audio_diag[4] __attribute__((weak_import));
@@ -91,6 +95,9 @@ OrientHidSinkFn gOrientSinkFn = nullptr;
 void           *gOrientSinkCtx = nullptr;
 AlsHidSinkFn    gAlsSinkFn    = nullptr;
 void           *gAlsSinkCtx   = nullptr;
+using ProxHidSinkFn = void (*)(void *, uint32_t, uint32_t);
+ProxHidSinkFn   gProxSinkFn   = nullptr;
+void           *gProxSinkCtx  = nullptr;
 
 volatile uint32_t gHidPendingAccel  = 0u;
 volatile uint32_t gHidPendingGyro   = 0u;
@@ -99,6 +106,9 @@ volatile int32_t gOrientOverride = -1;
 extern "C" volatile uint32_t enuma_slpi_audio_orient = ENUMA_ORIENT_PORTRAIT;
 static uint32_t gLastCardinalOrient = ENUMA_ORIENT_PORTRAIT;
 volatile uint32_t gHidPendingAls    = 0u;
+volatile uint32_t gHidPendingProx   = 0u;
+volatile uint32_t gProxDemand       = 0u;
+volatile uint32_t gProxDemandDirty  = 0u;
 uint32_t gHidLastAccelMs = 0u;
 uint32_t gHidLastGyroMs  = 0u;
 uint32_t gHidLastAlsMs   = 0u;
@@ -889,11 +899,12 @@ struct SlpiState {
     uint32_t qmiRespRx = 0u;
     uint32_t qmiIndRx = 0u;
 
-    KnownSensor sensors[4] = {
+    KnownSensor sensors[5] = {
         {ENUMA_SNS_DATA_TYPE_ACCEL,  false, {0u, 0u}, 0u, false},
         {ENUMA_SNS_DATA_TYPE_GYRO,   false, {0u, 0u}, 0u, false},
         {ENUMA_SNS_DATA_TYPE_ALS,    false, {0u, 0u}, 0u, false},
         {ENUMA_SNS_DATA_TYPE_ORIENT, false, {0u, 0u}, 0u, false},
+        {ENUMA_SNS_DATA_TYPE_PROX,   false, {0u, 0u}, 0u, false},
     };
 
     EnumaOrientFilter orientFilter = {};
@@ -904,6 +915,8 @@ struct SlpiState {
     int32_t gyroMilli[3]  = {0, 0, 0}; /* SLPI milli-rad/s */
     int32_t gyroMdps[3]   = {0, 0, 0}; /* Apple milli-deg/s */
     int32_t alsMlux       = 0;
+    uint32_t proxNear     = 0u;
+    uint32_t proxRawAdc   = 0u;
     uint32_t orient       = 0u;
     uint32_t seeOrient    = 0u;
     uint32_t hidAccelCnt  = 0u;
@@ -2181,7 +2194,7 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
     if (msgId == ENUMA_SNS_MSGID_SUID_EVENT) {
         EnumaSnsSuidEvent ev = {};
         if (enuma_sns_decode_suid_event(payload, payloadLen, &ev) == 0) {
-            for (unsigned i = 0u; i < 4u; ++i) {
+            for (unsigned i = 0u; i < 5u; ++i) {
                 if (strcmp(g.sensors[i].name, ev.data_type) == 0) {
                     g.sensors[i].count = ev.count;
                     if (ev.count > 0u) {
@@ -2292,6 +2305,23 @@ void onSnsEvent(void *, EnumaSnsSuid suid, uint32_t msgId, uint64_t,
                     if (g.telemLock) IOLockUnlock(g.telemLock);
                 }
             }
+        }
+        return;
+    }
+
+    if ((msgId == ENUMA_SNS_MSGID_PROXIMITY_EV || msgId == ENUMA_SNS_MSGID_PROXIMITY_RECURRENT_EV) &&
+        g.sensors[4].found &&
+        suid.low == g.sensors[4].suid.low && suid.high == g.sensors[4].suid.high) {
+        EnumaSnsProxEvent pev = {};
+        if (enuma_sns_decode_proximity_event(payload, payloadLen, &pev) == 0) {
+            if (g.telemLock) IOLockLock(g.telemLock);
+            g.proxNear = pev.near;
+            g.proxRawAdc = pev.raw_adc;
+            if (g.telemLock) IOLockUnlock(g.telemLock);
+            __atomic_store_n(&enuma_prox_diag[0], pev.near, __ATOMIC_RELAXED);
+            __atomic_store_n(&enuma_prox_diag[1], pev.raw_adc, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&enuma_prox_diag[3], 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&gHidPendingProx, 1u, __ATOMIC_RELEASE);
         }
         return;
     }
@@ -2530,6 +2560,16 @@ void pumpHidDeliver() {
             afn(actx, als);
             ++addAls;
         }
+    }
+
+    ProxHidSinkFn pfn = __atomic_load_n(&gProxSinkFn, __ATOMIC_ACQUIRE);
+    void *pctx = __atomic_load_n(&gProxSinkCtx, __ATOMIC_ACQUIRE);
+    if (pfn && __atomic_exchange_n(&gHidPendingProx, 0u, __ATOMIC_ACQ_REL) != 0u) {
+        uint32_t pn = 0u, padc = 0u;
+        if (g.telemLock) IOLockLock(g.telemLock);
+        pn = g.proxNear; padc = g.proxRawAdc;
+        if (g.telemLock) IOLockUnlock(g.telemLock);
+        pfn(pctx, pn, padc);
     }
 
     if (slock) IOLockUnlock(slock);
@@ -3334,7 +3374,7 @@ int querySuidsLocked() {
     if (!findSnsServerLocked(&snsNode, &snsPort, &localNode)) return -2;
 
     uint8_t pb[128], qmi[160], pkt[256];
-    for (unsigned i = 0u; i < 4u; ++i) {
+    for (unsigned i = 0u; i < 5u; ++i) {
         const uint32_t pblen = enuma_sns_build_suid_lookup_pb(pb, sizeof(pb), g.sensors[i].name);
         if (!pblen) continue;
         const uint32_t qlen = enuma_qmi_sns_build_req(qmi, sizeof(qmi), g.qmiTxnSeq++,
@@ -3582,6 +3622,33 @@ extern "C" int enuma_slpi_inject_orient(uint32_t orient) {
     return ofn ? 0 : 1;
 }
 
+void serviceProxDemand();
+void serviceProxDemand() {
+    if (!g.ipcrtrOpen || !g.sensors[4].found) return;
+    uint32_t proxAlways = 0u;
+    (void)PE_parse_boot_argn("enuma-prox-always", &proxAlways, sizeof(proxAlways));
+    const bool wantOn = (proxAlways != 0u) || (__atomic_load_n(&gProxDemand, __ATOMIC_ACQUIRE) != 0u);
+    const bool dirty = (__atomic_exchange_n(&gProxDemandDirty, 0u, __ATOMIC_ACQ_REL) != 0u);
+    if (!dirty && wantOn == g.sensors[4].streaming) return;
+    if (wantOn == g.sensors[4].streaming) return;
+    uint32_t snsNode = 0u, snsPort = 0u, localNode = ENUMA_QRTR_NODE_LOCAL;
+    if (!findSnsServerLocked(&snsNode, &snsPort, &localNode)) return;
+    uint8_t pb[128], qmi[160], pkt[256];
+    const uint32_t pblen = wantOn
+        ? enuma_sns_build_onchange_cfg_pb(pb, sizeof(pb), g.sensors[4].suid)
+        : enuma_sns_build_disable_req_pb(pb, sizeof(pb), g.sensors[4].suid);
+    if (!pblen) return;
+    const uint32_t qlen = enuma_qmi_sns_build_req(qmi, sizeof(qmi), g.qmiTxnSeq++, pb, static_cast<uint16_t>(pblen));
+    if (!qlen) return;
+    const uint32_t plen = enuma_qrtr_build_data(pkt, sizeof(pkt), localNode,
+                                                ENUMA_QRTR_PORT_CLIENT_BASE + 5u,
+                                                snsNode, snsPort, 0u, qmi, qlen);
+    if (plen > 0u && sendQrtrRetry(pkt, plen, 500u) == kGlOk) {
+        g.sensors[4].streaming = wantOn;
+        __atomic_store_n(&enuma_prox_diag[4], wantOn ? 1u : 0u, __ATOMIC_RELAXED);
+    }
+}
+
 void native_als_set_sink(void (*fn)(void *, int32_t), void *ctx) {
     IOLock *slock = getSinkLock();
     if (slock) IOLockLock(slock);
@@ -3593,6 +3660,28 @@ void native_als_set_sink(void (*fn)(void *, int32_t), void *ctx) {
         __atomic_store_n(&gAlsSinkFn, fn, __ATOMIC_RELEASE);
     }
     if (slock) IOLockUnlock(slock);
+}
+
+void native_prox_set_sink(void (*fn)(void *, uint32_t, uint32_t), void *ctx) {
+    IOLock *slock = getSinkLock();
+    if (slock) IOLockLock(slock);
+    if (!fn) {
+        __atomic_store_n(&gProxSinkFn, nullptr, __ATOMIC_RELEASE);
+        __atomic_store_n(&gProxSinkCtx, nullptr, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&gProxSinkCtx, ctx, __ATOMIC_RELEASE);
+        __atomic_store_n(&gProxSinkFn, fn, __ATOMIC_RELEASE);
+    }
+    if (slock) IOLockUnlock(slock);
+}
+
+void native_prox_set_demand(uint32_t enable) {
+    const uint32_t on = enable ? 1u : 0u;
+    __atomic_store_n(&gProxDemand, on, __ATOMIC_RELEASE);
+    __atomic_store_n(&enuma_prox_diag[2], on, __ATOMIC_RELAXED);
+    __atomic_store_n(&gProxDemandDirty, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_slpi_rx_wake, 1u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(const_cast<uint32_t *>(&g_slpi_rx_wake)));
 }
 
 void enuma_sensors_start(void) {

@@ -45,6 +45,9 @@ extern const uint8_t g_qca6390_bt_nv_end[];
 //   [8] (ibs_sleep_rx << 16) | (ibs_ack_rx & 0xFFFF)
 //   [9] (active << 31) | (ibs_tx_state << 24) | (pwr_reqs << 16) | (ctl_conn << 8) | chan_reqs
 volatile int32_t enuma_bt_diag[10] = {};
+/* [0]inq [1]le [2]lext [3]acl_tx [4]acl_tx_bytes [5]acl_rx [6]sco_tx [7]sco_rx [8]drops [9]sleep_backoff */
+volatile uint64_t enuma_bt_ext_diag[10] = {};
+extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 }
 
 namespace {
@@ -86,8 +89,11 @@ uint32_t gTxFrames = 0u;
 uint32_t gRxFrames = 0u;
 
 /* Static worker scratch buffers to keep XNU 16 KiB kernel stack usage minimal. */
-uint8_t gWorkerTxBuf[1040] = {};
-uint8_t gWorkerRxPkt[1040] = {};
+uint8_t gWorkerTxBuf[2056] = {};
+uint8_t gWorkerRxPkt[2056] = {};
+EnumaBtTelemetry gBtTelem = {};
+uint64_t gBtSleepBackoffCnt = 0ULL;
+uint64_t gBtLastActivityNs = 0ULL;
 
 static const EnumaBtRailSpec kBtRails[] = {
     {"smpa6",   950u, false}, /* vdd-wlan-aon / bt-vdd-aon / bt-vdd-dig */
@@ -151,6 +157,16 @@ void updateDiag(int32_t state, int32_t stage, int32_t err) {
     enuma_bt_diag[9] = static_cast<int32_t>(
         (act << 31) | ((static_cast<uint32_t>(gIbs.tx_state) & 0x7Fu) << 24) |
         (pwr << 16) | (ctl << 8) | chn);
+    enuma_bt_ext_diag[0] = gBtTelem.inq_events;
+    enuma_bt_ext_diag[1] = gBtTelem.le_adv_events;
+    enuma_bt_ext_diag[2] = gBtTelem.le_ext_adv_events;
+    enuma_bt_ext_diag[3] = gBtTelem.acl_tx_pkts;
+    enuma_bt_ext_diag[4] = gBtTelem.acl_tx_bytes;
+    enuma_bt_ext_diag[5] = gBtTelem.acl_rx_pkts;
+    enuma_bt_ext_diag[6] = gBtTelem.sco_tx_pkts;
+    enuma_bt_ext_diag[7] = gBtTelem.sco_rx_pkts;
+    enuma_bt_ext_diag[8] = enuma_bt_transport_rx_dropped() + gBtTelem.h4_invalid_drops;
+    enuma_bt_ext_diag[9] = gBtSleepBackoffCnt;
 }
 
 bool ensureMapped() {
@@ -894,6 +910,7 @@ bool btPumpRxToHost() {
         const EnumaH4FrameStatus st = enuma_h4_frame_len(
             hdr, gRxRing.count, sizeof(gWorkerRxPkt), &total);
         if (st == ENUMA_H4_INVALID) {
+            gBtTelem.h4_invalid_drops++;
             uart6RxDrop(1u);
             continue;
         }
@@ -912,6 +929,7 @@ bool btPumpRxToHost() {
                 gWorkerRxPkt, static_cast<uint32_t>(total));
             if (taken < total) break; /* backpressure */
             gRxFrames++;
+            enuma_bt_telemetry_on_rx(&gBtTelem, gWorkerRxPkt, total);
         }
         uart6RxDrop(static_cast<uint32_t>(total));
         work = true;
@@ -1019,6 +1037,7 @@ void btWorker(void *, wait_result_t) {
 
                 (void)uart6SendFifo(gWorkerTxBuf, static_cast<uint32_t>(flen));
                 gTxFrames++;
+                enuma_bt_telemetry_on_tx(&gBtTelem, gWorkerTxBuf, flen);
                 enuma_bt_ibs_on_tx_frame(&gIbs, btNowNs());
                 txLen -= static_cast<uint32_t>(flen);
                 if (txLen > 0u) memmove(gWorkerTxBuf, gWorkerTxBuf + flen, txLen);
@@ -1030,6 +1049,9 @@ void btWorker(void *, wait_result_t) {
             }
         }
 
+        if (busy) {
+            gBtLastActivityNs = nowNs;
+        }
         if (busy || nowNs >= nextDiagAt) {
             updateDiag(state, enuma_bt_diag[1], err);
             nextDiagAt = nowNs + 500000000ULL;
@@ -1037,9 +1059,23 @@ void btWorker(void *, wait_result_t) {
 
         if (!busy) {
             if (!__atomic_exchange_n(&gBtWake, 0u, __ATOMIC_ACQ_REL)) {
-                const uint32_t sleepMs =
-                    (active || gIbs.tx_state == ENUMA_BT_IBS_WAKING) ? 1u : 10u;
-                IOSleep(sleepMs);
+                const bool screenOff = (&enuma_bl_diag != nullptr) &&
+                    (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
+                    (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+                const uint32_t sleepMs = enuma_bt_idle_sleep_ms(
+                    active, screenOff, txLen > 0u,
+                    gIbs.tx_state != ENUMA_BT_IBS_ASLEEP,
+                    gIbs.rx_awake,
+                    nowNs, gBtLastActivityNs);
+                if (sleepMs >= 50u) gBtSleepBackoffCnt++;
+                assert_wait_timeout(
+                    reinterpret_cast<event_t>(const_cast<uint32_t *>(&gBtWake)),
+                    THREAD_UNINT, sleepMs, NSEC_PER_MSEC);
+                if (!__atomic_exchange_n(&gBtWake, 0u, __ATOMIC_ACQ_REL)) {
+                    thread_block(THREAD_CONTINUE_NULL);
+                } else {
+                    clear_wait(current_thread(), THREAD_AWAKENED);
+                }
             }
         }
     }

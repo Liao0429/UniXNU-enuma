@@ -1017,6 +1017,50 @@ static inline int enuma_orient_filter_update(EnumaOrientFilter *f,
     return 0;
 }
 
+/* Wave 4 (#32): AMS TCS3701 proximity event (msg_id 769 on-change / 1031 recurrent) */
+#define ENUMA_SNS_MSGID_PROXIMITY_EV            769u
+#define ENUMA_SNS_MSGID_PROXIMITY_RECURRENT_EV  1031u
+#define ENUMA_SNS_DATA_TYPE_PROX                "proximity"
+#define ENUMA_SNS_PROX_FAR                      0u
+#define ENUMA_SNS_PROX_NEAR                     1u
+
+typedef struct {
+    uint32_t near;    /* 0 = FAR, 1 = NEAR */
+    uint32_t raw_adc; /* optional field 2 */
+    uint32_t status;  /* optional field 3 */
+} EnumaSnsProxEvent;
+
+/* Decode sns_proximity_event: field 1 = type (varint), field 2 = raw_adc, field 3 = status. */
+static inline int enuma_sns_decode_proximity_event(const uint8_t *pb, uint32_t len, EnumaSnsProxEvent *out) {
+    if (!pb || !out) return -22;
+    memset(out, 0, sizeof(*out));
+    int found_type = 0;
+    EnumaPbRd r = {pb, len, 0u};
+    while (r.pos < r.len) {
+        uint64_t tag = 0u;
+        if (enuma_pb_read_varint(&r, &tag) != 0) return -71;
+        const uint32_t field = (uint32_t)(tag >> 3);
+        const uint32_t wt = (uint32_t)(tag & 7u);
+        if (field == 1u && wt == 0u) {
+            uint64_t v = 0u;
+            if (enuma_pb_read_varint(&r, &v) != 0) return -71;
+            out->near = (v == ENUMA_SNS_PROX_NEAR) ? 1u : 0u;
+            found_type = 1;
+        } else if (field == 2u && wt == 0u) {
+            uint64_t v = 0u;
+            if (enuma_pb_read_varint(&r, &v) != 0) return -71;
+            out->raw_adc = (uint32_t)v;
+        } else if (field == 3u && wt == 0u) {
+            uint64_t v = 0u;
+            if (enuma_pb_read_varint(&r, &v) != 0) return -71;
+            out->status = (uint32_t)v;
+        } else {
+            if (enuma_pb_skip(&r, wt) != 0) return -71;
+        }
+    }
+    return found_type ? 0 : -71;
+}
+
 #ifdef __cplusplus
 }
 #endif

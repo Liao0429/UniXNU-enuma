@@ -441,6 +441,65 @@ static inline EnumaBtIbsAction enuma_bt_ibs_check_idle(EnumaBtIbsState *s, bool 
     return ENUMA_BT_IBS_ACT_NONE;
 }
 
+/* Wave 3 (#15): H4 Inquiry / LE / LE Ext Adv / ACL / SCO telemetry & #11 sleep backoff. */
+typedef struct {
+    uint64_t inq_events;
+    uint64_t le_adv_events;
+    uint64_t le_ext_adv_events;
+    uint64_t acl_tx_pkts;
+    uint64_t acl_tx_bytes;
+    uint64_t acl_rx_pkts;
+    uint64_t sco_tx_pkts;
+    uint64_t sco_rx_pkts;
+    uint64_t h4_invalid_drops;
+} EnumaBtTelemetry;
+
+static inline void enuma_bt_telemetry_on_tx(EnumaBtTelemetry *t, const uint8_t *pkt, size_t len) {
+    if (!t || !pkt || len == 0u) return;
+    if (pkt[0] == 0x02u) { /* H4 ACL */
+        t->acl_tx_pkts++;
+        t->acl_tx_bytes += (uint64_t)(len > 5u ? (len - 5u) : 0u);
+    } else if (pkt[0] == 0x03u) { /* H4 SCO */
+        t->sco_tx_pkts++;
+    }
+}
+
+static inline void enuma_bt_telemetry_on_rx(EnumaBtTelemetry *t, const uint8_t *pkt, size_t len) {
+    if (!t || !pkt || len == 0u) return;
+    if (pkt[0] == 0x02u) {
+        t->acl_rx_pkts++;
+    } else if (pkt[0] == 0x03u) {
+        t->sco_rx_pkts++;
+    } else if (pkt[0] == 0x04u && len >= 3u) { /* H4 Event */
+        uint8_t ev = pkt[1];
+        if (ev == 0x02u || ev == 0x22u || ev == 0x2Fu) {
+            t->inq_events++;
+        } else if (ev == 0x3Eu && len >= 4u) { /* LE Meta Event */
+            uint8_t sub = pkt[3];
+            if (sub == 0x02u) t->le_adv_events++;
+            else if (sub == 0x0Du) t->le_ext_adv_events++;
+        }
+    }
+}
+
+static inline uint32_t enuma_bt_idle_sleep_ms(
+    bool active,
+    bool screen_off,
+    bool tx_pending,
+    bool ibs_awake_or_waking,
+    bool rx_awake,
+    uint64_t now_ns,
+    uint64_t last_activity_ns)
+{
+    if (tx_pending || ibs_awake_or_waking || rx_awake) return 1u;
+    if (last_activity_ns != 0ULL && now_ns >= last_activity_ns &&
+        (now_ns - last_activity_ns) < 250000000ULL) {
+        return 1u;
+    }
+    if (screen_off) return 50u; /* #11 deep sleep backoff (50x fewer wakeups than 1 kHz) */
+    return active ? 1u : 10u;
+}
+
 #ifdef __cplusplus
 }
 #endif

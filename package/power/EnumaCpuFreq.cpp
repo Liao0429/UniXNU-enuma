@@ -240,7 +240,7 @@ static void cpufreq_worker(void *, wait_result_t)
 {
     uint32_t mode = 0u;
     PE_parse_boot_argn("enuma-cpufreq", &mode, sizeof(mode));
-    uint32_t boost_ms = 600u;
+    uint32_t boost_ms = 1000u;
     PE_parse_boot_argn("enuma-cpufreq-boost-ms", &boost_ms, sizeof(boost_ms));
     uint32_t idle_drop_ms = 2500u;
     PE_parse_boot_argn("enuma-idle-drop-ms", &idle_drop_ms, sizeof(idle_drop_ms));
@@ -299,7 +299,7 @@ static void cpufreq_worker(void *, wait_result_t)
     const uint64_t boost_ns = static_cast<uint64_t>(boost_ms) * 1000000ULL;
     const uint64_t idle_drop_ns = static_cast<uint64_t>(idle_drop_ms) * 1000000ULL;
     const uint64_t boot_boost_ns = (boot_boost_ms > 0) ? (static_cast<uint64_t>(boot_boost_ms) * 1000000ULL) : 0ULL;
-    const uint64_t frame_miss_boost_ns = 250ULL * 1000000ULL;
+    const uint64_t frame_miss_boost_ns = 500ULL * 1000000ULL;
     uint32_t pcore_mask = 0u;
     PE_parse_boot_argn("enuma-pcore-mask", &pcore_mask, sizeof(pcore_mask));
     bool pcore_applied = (pcore_mask == 0u);
@@ -388,7 +388,7 @@ static void cpufreq_worker(void *, wait_result_t)
         }
         const bool launch_boost = thermal_boost_ok && ui_ready && (now_ns < launch_boost_until_ns);
         const bool burst_touch = thermal_boost_ok && ui_ready && (last_touch_ns != 0ULL) &&
-                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 320ULL * 1000000ULL);
+                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= 550ULL * 1000000ULL);
         const bool full_boost = boot_boost || miss_boost || launch_boost || burst_touch;
         const bool touch_only = thermal_boost_ok && ui_ready && (boost_ms > 0u) && (last_touch_ns != 0ULL) &&
                                 (now_ns <= last_touch_ns || (now_ns - last_touch_ns) <= boost_ns);
@@ -477,8 +477,10 @@ static void cpufreq_worker(void *, wait_result_t)
             auto cluster_want = [&](const struct epss_domain &dom, uint32_t util_pm, bool do_boost) -> uint32_t {
                 if (dom.rows == 0u) return 0u;
                 if (do_boost) return dom.rows - 1u;
-                const uint32_t max_khz = dom.freq_khz[dom.rows - 1u];
-                const uint32_t need_khz = (max_khz * util_pm * 5u) / 4000u; // 1.25x headroom
+                const uint32_t cur_khz = (dom.cur_idx < dom.rows && dom.freq_khz[dom.cur_idx] > 0u)
+                    ? dom.freq_khz[dom.cur_idx]
+                    : dom.freq_khz[dom.rows - 1u];
+                const uint32_t need_khz = (cur_khz * util_pm * 5u) / 4000u; // 1.25x headroom on current OPP
                 return pick_row_for_khz(dom, need_khz);
             };
             want0 = cluster_want(doms[EPSS_DOM_SILVER], u0, boot_boost);
@@ -498,9 +500,9 @@ static void cpufreq_worker(void *, wait_result_t)
         }
 
         if (frame_floor && thermal_boost_ok) {
-            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 75u);
-            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   85u);
-            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  85u);
+            want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 80u);
+            want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   92u);
+            want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  92u);
         }
         if (full_boost && thermal_boost_ok) {
             want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 100u);
@@ -603,7 +605,7 @@ static void cpufreq_worker(void *, wait_result_t)
                     ? (((doms[EPSS_DOM_L3].rows - 1u) * max_norm + 500u) / 1000u)
                     : 0u;
                 if (!venus_playing && frame_floor && thermal_boost_ok)
-                    want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 85u);
+                    want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 92u);
                 if (touch_boost && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 100u);
                 epss_set_perf_idx(&doms[EPSS_DOM_L3], EPSS_DOM_L3, want_l3);

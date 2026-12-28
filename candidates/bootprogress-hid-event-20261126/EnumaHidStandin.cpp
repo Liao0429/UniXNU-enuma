@@ -24,6 +24,7 @@ extern "C" IOService *native_hid_sensor_allocate(void);
 extern "C" IOService *native_hid_gyro_allocate(void);
 extern "C" IOService *native_hid_orient_allocate(void);
 extern "C" IOService *native_hid_als_allocate(void);
+extern "C" IOService *native_hid_prox_allocate(void);
 extern "C" void enuma_touch_start(void);
 extern "C" void enuma_buttons_start(void);
 extern "C" void enuma_gpu_start(void) __attribute__((weak_import));
@@ -244,6 +245,43 @@ static void startStandin(IOService *resource)
                    unsigned(aValid), unsigned(aAtt));
         } else {
             printf("enuma HID stand-in: SLPI Ambient Light HID published\n");
+        }
+        /* Register IOHIDEventDriver personality for Built-In 0xFF00/0x0008 Proximity HID interface. */
+        if (gIOCatalogue) {
+            OSDictionary *pers = OSDictionary::withCapacity(6);
+            OSDictionary *pm = OSDictionary::withCapacity(1);
+            OSString *bid = OSString::withCString("com.apple.iokit.IOHIDFamily");
+            OSString *cls = OSString::withCString("IOHIDEventDriver");
+            OSString *prov = OSString::withCString("IOHIDInterface");
+            OSString *prod = OSString::withCString("enuma SLPI Proximity");
+            OSNumber *score = OSNumber::withNumber(1000000ULL, 32);
+            OSArray *arr = OSArray::withCapacity(1);
+            if (pers && pm && bid && cls && prov && prod && score && arr) {
+                pm->setObject("Product", prod);
+                pers->setObject("CFBundleIdentifier", bid);
+                pers->setObject("IOClass", cls);
+                pers->setObject("IOProviderClass", prov);
+                pers->setObject("IOPropertyMatch", pm);
+                pers->setObject("IOProbeScore", score);
+                pers->setObject("IOMatchDefer", kOSBooleanTrue);
+                arr->setObject(pers);
+                (void)gIOCatalogue->addDrivers(arr, true);
+            }
+            OSSafeReleaseNULL(arr); OSSafeReleaseNULL(score); OSSafeReleaseNULL(prod);
+            OSSafeReleaseNULL(prov); OSSafeReleaseNULL(cls); OSSafeReleaseNULL(bid);
+            OSSafeReleaseNULL(pm); OSSafeReleaseNULL(pers);
+        }
+        IOService *proxDev = native_hid_prox_allocate();
+        const bool pValid = proxDev && proxDev->metaCast("IOHIDDevice") && proxDev->init();
+        const bool pAtt = pValid && proxDev->attach(resource);
+        const bool pStarted = pAtt && proxDev->start(resource);
+        if (!pStarted) {
+            if (pAtt) proxDev->detach(resource);
+            OSSafeReleaseNULL(proxDev);
+            printf("enuma HID stand-in: SLPI Proximity failed valid=%u att=%u\n",
+                   unsigned(pValid), unsigned(pAtt));
+        } else {
+            printf("enuma HID stand-in: SLPI Proximity HID published\n");
         }
     }
     // On success retain the allocation for this boot, as on Orange Pi 5.

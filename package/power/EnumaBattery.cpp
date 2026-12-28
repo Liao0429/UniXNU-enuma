@@ -203,6 +203,7 @@ static uint32_t batt_uptime_ms()
 #define BQ27Z561_REG_CURR           0x0Cu  // signed mA
 #define BQ27Z561_REG_REM_CAP        0x10u  // mAh
 #define BQ27Z561_REG_FULL_CAP       0x12u  // mAh
+#define BQ27Z561_REG_CYCLE_COUNT    0x2Au  // cycle count (best-effort)
 #define BQ27Z561_REG_RSOC           0x2Cu  // %
 
 #define ENUMA_BAT_DESIGN_EACH_MAH   4300u
@@ -368,6 +369,7 @@ struct bq_pack_sample {
     uint16_t rem_mah;
     uint16_t full_mah;
     uint16_t rsoc_pct;
+    uint16_t cycle_count;
 };
 
 struct spmi_write_chnl {
@@ -417,8 +419,8 @@ struct enuma_fastchg_snap {
     uint32_t fault_reason = 0u;
 };
 
-class EnumaBattery : public IOPMPowerSource {
-    OSDeclareDefaultStructors(EnumaBattery)
+class AppleSmartBattery : public IOPMPowerSource {
+    OSDeclareDefaultStructors(AppleSmartBattery)
 
 private:
     IOWorkLoop *m_workLoop = nullptr;
@@ -577,12 +579,12 @@ public:
     int spmiWritablePpid(uint32_t ppid);
 };
 
-static EnumaBattery *g_bat = nullptr;
+static AppleSmartBattery *g_bat = nullptr;
 static volatile uint32_t g_spmiInFlight = 0u;
 
-OSDefineMetaClassAndStructors(EnumaBattery, IOPMPowerSource)
+OSDefineMetaClassAndStructors(AppleSmartBattery, IOPMPowerSource)
 
-bool EnumaBattery::initPackBus(struct bq_pack_bus *pack, uint64_t phys, unsigned wrap, unsigned se)
+bool AppleSmartBattery::initPackBus(struct bq_pack_bus *pack, uint64_t phys, unsigned wrap, unsigned se)
 {
     IOMemoryDescriptor *gccDesc = IOMemoryDescriptor::withPhysicalAddress(
         ENUMA_GCC_BASE_PHYS, ENUMA_GCC_SIZE, kIODirectionInOut);
@@ -622,14 +624,14 @@ bool EnumaBattery::initPackBus(struct bq_pack_bus *pack, uint64_t phys, unsigned
     return true;
 }
 
-void EnumaBattery::releasePackBus(struct bq_pack_bus *pack)
+void AppleSmartBattery::releasePackBus(struct bq_pack_bus *pack)
 {
     pack->ready = false;
     OSSafeReleaseNULL(pack->map);
     OSSafeReleaseNULL(pack->desc);
 }
 
-void EnumaBattery::updatePpsDiag(const struct enuma_pps_pm_output *out)
+void AppleSmartBattery::updatePpsDiag(const struct enuma_pps_pm_output *out)
 {
     const uint32_t flags =
         (out ? (out->fault_reason & 0xFFFFu) : (m_ppsPm.fault_reason & 0xFFFFu)) |
@@ -645,7 +647,7 @@ void EnumaBattery::updatePpsDiag(const struct enuma_pps_pm_output *out)
     enuma_pps_diag[3] = flags;
 }
 
-bool EnumaBattery::initChargePumps()
+bool AppleSmartBattery::initChargePumps()
 {
     m_pumpMasterReady = false;
     m_pumpSlaveReady = false;
@@ -672,17 +674,17 @@ bool EnumaBattery::initChargePumps()
 
     struct usbpd_phy_ops pd_ops = {};
     pd_ops.ctx = this;
-    pd_ops.tx_msg = &EnumaBattery::pdphyTxMsgCb;
-    pd_ops.rx_poll = &EnumaBattery::pdphyRxPollCb;
-    pd_ops.get_time_ms = &EnumaBattery::pdphyGetTimeMsCb;
-    pd_ops.sleep_ms = &EnumaBattery::pdphySleepMsCb;
+    pd_ops.tx_msg = &AppleSmartBattery::pdphyTxMsgCb;
+    pd_ops.rx_poll = &AppleSmartBattery::pdphyRxPollCb;
+    pd_ops.get_time_ms = &AppleSmartBattery::pdphyGetTimeMsCb;
+    pd_ops.sleep_ms = &AppleSmartBattery::pdphySleepMsCb;
     (void)usbpd_pe_init(&m_pdPe, &pd_ops);
 
     updatePpsDiag(nullptr);
     return m_ppsPmReady;
 }
 
-bool EnumaBattery::enablePdphyHw()
+bool AppleSmartBattery::enablePdphyHw()
 {
     if (m_pdphyApid < 0 || !m_pdphyChnl.va)
         return false;
@@ -708,7 +710,7 @@ bool EnumaBattery::enablePdphyHw()
     return ok;
 }
 
-void EnumaBattery::disablePdphyHw()
+void AppleSmartBattery::disablePdphyHw()
 {
     if (m_pdphyChnl.va) {
         (void)spmiWriteByte(m_pdphyChnl.va, PMIC_PDPHY_EN_CONTROL_REG, 0x00u);
@@ -719,9 +721,9 @@ void EnumaBattery::disablePdphyHw()
     usbpd_pe_reset(&m_pdPe);
 }
 
-int EnumaBattery::pdphyTxMsgCb(void *ctx, uint8_t msg_type, const uint32_t *objs, uint8_t num_objs, uint8_t msg_id)
+int AppleSmartBattery::pdphyTxMsgCb(void *ctx, uint8_t msg_type, const uint32_t *objs, uint8_t num_objs, uint8_t msg_id)
 {
-    auto *self = static_cast<EnumaBattery *>(ctx);
+    auto *self = static_cast<AppleSmartBattery *>(ctx);
     if (!self || !self->m_pdphyEnabled || !self->m_pdphyChnl.va || self->m_pdphyApid < 0 || num_objs > 7u)
         return USBPD_ERR_PARAM;
 
@@ -780,9 +782,9 @@ int EnumaBattery::pdphyTxMsgCb(void *ctx, uint8_t msg_type, const uint32_t *objs
     }
 }
 
-int EnumaBattery::pdphyRxPollCb(void *ctx, struct usbpd_rx_msg *out)
+int AppleSmartBattery::pdphyRxPollCb(void *ctx, struct usbpd_rx_msg *out)
 {
-    auto *self = static_cast<EnumaBattery *>(ctx);
+    auto *self = static_cast<AppleSmartBattery *>(ctx);
     if (!self || !out || !self->m_pdphyEnabled || !self->m_pdphyChnl.va || self->m_pdphyApid < 0)
         return USBPD_ERR_PARAM;
 
@@ -839,18 +841,18 @@ int EnumaBattery::pdphyRxPollCb(void *ctx, struct usbpd_rx_msg *out)
     return 1;
 }
 
-uint64_t EnumaBattery::pdphyGetTimeMsCb(void *)
+uint64_t AppleSmartBattery::pdphyGetTimeMsCb(void *)
 {
     return batt_uptime_ms64();
 }
 
-void EnumaBattery::pdphySleepMsCb(void *, uint32_t ms)
+void AppleSmartBattery::pdphySleepMsCb(void *, uint32_t ms)
 {
     if (ms > 0u)
         IOSleep(ms);
 }
 
-void EnumaBattery::requestImmediateBuckRestore()
+void AppleSmartBattery::requestImmediateBuckRestore()
 {
     if (m_fastchgLock) {
         IOLockLock(m_fastchgLock);
@@ -861,7 +863,7 @@ void EnumaBattery::requestImmediateBuckRestore()
         m_timer->setTimeoutMS(ENUMA_BAT_FAST_RESTORE_MS);
 }
 
-void EnumaBattery::shutdownPpsOnThread(bool send_5v_fixed, bool disable_pdphy, uint32_t fault_reason)
+void AppleSmartBattery::shutdownPpsOnThread(bool send_5v_fixed, bool disable_pdphy, uint32_t fault_reason)
 {
     // 1. Immediately disable slave BEFORE master.
     if (m_ppsPmReady) {
@@ -903,15 +905,15 @@ void EnumaBattery::shutdownPpsOnThread(bool send_5v_fixed, bool disable_pdphy, u
         requestImmediateBuckRestore();
 }
 
-void EnumaBattery::fastchgThreadEntry(void *param, wait_result_t)
+void AppleSmartBattery::fastchgThreadEntry(void *param, wait_result_t)
 {
-    auto *self = static_cast<EnumaBattery *>(param);
+    auto *self = static_cast<AppleSmartBattery *>(param);
     if (self)
         self->fastchgThreadLoop();
     thread_terminate(current_thread());
 }
 
-void EnumaBattery::startFastchgThread()
+void AppleSmartBattery::startFastchgThread()
 {
     if (m_fastchgThreadRunning || !m_fastchgLock)
         return;
@@ -929,13 +931,13 @@ void EnumaBattery::startFastchgThread()
     thread_t thread = THREAD_NULL;
     kern_return_t kr = KERN_FAILURE;
 #if defined(XNU_KERNEL_PRIVATE)
-    kr = kernel_thread_start_priority(&EnumaBattery::fastchgThreadEntry, this, kFastchgThreadPri, &thread);
+    kr = kernel_thread_start_priority(&AppleSmartBattery::fastchgThreadEntry, this, kFastchgThreadPri, &thread);
 #else
     if (&kernel_thread_start_priority != nullptr)
-        kr = kernel_thread_start_priority(&EnumaBattery::fastchgThreadEntry, this, kFastchgThreadPri, &thread);
+        kr = kernel_thread_start_priority(&AppleSmartBattery::fastchgThreadEntry, this, kFastchgThreadPri, &thread);
 #endif
     if (kr != KERN_SUCCESS)
-        kr = kernel_thread_start(&EnumaBattery::fastchgThreadEntry, this, &thread);
+        kr = kernel_thread_start(&AppleSmartBattery::fastchgThreadEntry, this, &thread);
 
     if (kr == KERN_SUCCESS && thread != THREAD_NULL) {
         m_fastchgThreadRunning = true;
@@ -946,7 +948,7 @@ void EnumaBattery::startFastchgThread()
     }
 }
 
-void EnumaBattery::stopFastchgThread()
+void AppleSmartBattery::stopFastchgThread()
 {
     if (!m_fastchgThreadRunning)
         return;
@@ -980,7 +982,7 @@ static void fastchg_wait_idle(bool irq_mode, uint32_t unplug_streak)
     }
 }
 
-void EnumaBattery::fastchgThreadLoop()
+void AppleSmartBattery::fastchgThreadLoop()
 {
     bool discover_done = false;
     uint32_t discover_retries = 0u;
@@ -1302,7 +1304,7 @@ void EnumaBattery::fastchgThreadLoop()
     m_fastchgExited = true;
 }
 
-void EnumaBattery::initSymbols()
+void AppleSmartBattery::initSymbols()
 {
     m_symAdapterDetails = OSSymbol::withCString("AdapterDetails");
     m_symFullyCharged = OSSymbol::withCString("FullyCharged");
@@ -1316,7 +1318,7 @@ void EnumaBattery::initSymbols()
     m_symAmperage = OSSymbol::withCString("Amperage");
 }
 
-void EnumaBattery::releaseSymbols()
+void AppleSmartBattery::releaseSymbols()
 {
     OSSafeReleaseNULL(m_symAdapterDetails);
     OSSafeReleaseNULL(m_symFullyCharged);
@@ -1330,7 +1332,7 @@ void EnumaBattery::releaseSymbols()
     OSSafeReleaseNULL(m_symAmperage);
 }
 
-void EnumaBattery::setPSNumber32(const OSSymbol *key, uint32_t value)
+void AppleSmartBattery::setPSNumber32(const OSSymbol *key, uint32_t value)
 {
     if (!key)
         return;
@@ -1340,7 +1342,7 @@ void EnumaBattery::setPSNumber32(const OSSymbol *key, uint32_t value)
     }
 }
 
-void EnumaBattery::setPSNumberSigned32(const OSSymbol *key, int32_t value)
+void AppleSmartBattery::setPSNumberSigned32(const OSSymbol *key, int32_t value)
 {
     if (!key)
         return;
@@ -1350,7 +1352,7 @@ void EnumaBattery::setPSNumberSigned32(const OSSymbol *key, int32_t value)
     }
 }
 
-bool EnumaBattery::mapSpmiWriteChnl(int apid, bool ee0, struct spmi_write_chnl *out)
+bool AppleSmartBattery::mapSpmiWriteChnl(int apid, bool ee0, struct spmi_write_chnl *out)
 {
     if (apid < 0 || !ee0 || !out)
         return false;
@@ -1366,7 +1368,7 @@ bool EnumaBattery::mapSpmiWriteChnl(int apid, bool ee0, struct spmi_write_chnl *
     return true;
 }
 
-void EnumaBattery::releaseSpmiWriteChnl(struct spmi_write_chnl *ch)
+void AppleSmartBattery::releaseSpmiWriteChnl(struct spmi_write_chnl *ch)
 {
     if (!ch)
         return;
@@ -1375,7 +1377,7 @@ void EnumaBattery::releaseSpmiWriteChnl(struct spmi_write_chnl *ch)
     OSSafeReleaseNULL(ch->desc);
 }
 
-bool EnumaBattery::initSpmiUsbin()
+bool AppleSmartBattery::initSpmiUsbin()
 {
     IOMemoryDescriptor *coreDesc = IOMemoryDescriptor::withPhysicalAddress(
         ENUMA_SPMI_CORE_PHYS, ENUMA_SPMI_CORE_SIZE, kIODirectionInOut);
@@ -1458,7 +1460,7 @@ bool EnumaBattery::initSpmiUsbin()
     return true;
 }
 
-void EnumaBattery::releaseSpmiUsbin()
+void AppleSmartBattery::releaseSpmiUsbin()
 {
     __atomic_store_n(&g_bat, nullptr, __ATOMIC_SEQ_CST);
     EnumaSpmiLock bus_lk;
@@ -1482,7 +1484,7 @@ void EnumaBattery::releaseSpmiUsbin()
         IOLockUnlock(m_spmiLock);
 }
 
-bool EnumaBattery::spmiLookupPpid(uint32_t ppid, int *out_apid, void **out_chnl) const
+bool AppleSmartBattery::spmiLookupPpid(uint32_t ppid, int *out_apid, void **out_chnl) const
 {
     int apid = -1;
     void *chnl = nullptr;
@@ -1523,7 +1525,7 @@ bool EnumaBattery::spmiLookupPpid(uint32_t ppid, int *out_apid, void **out_chnl)
     return true;
 }
 
-int EnumaBattery::spmiReadPpid(uint32_t ppid, uint8_t addr, uint8_t *val)
+int AppleSmartBattery::spmiReadPpid(uint32_t ppid, uint8_t addr, uint8_t *val)
 {
     if (!val)
         return -22;
@@ -1544,7 +1546,7 @@ int EnumaBattery::spmiReadPpid(uint32_t ppid, uint8_t addr, uint8_t *val)
     return rc;
 }
 
-int EnumaBattery::spmiWritablePpid(uint32_t ppid)
+int AppleSmartBattery::spmiWritablePpid(uint32_t ppid)
 {
     if (m_spmiLock)
         IOLockLock(m_spmiLock);
@@ -1561,7 +1563,7 @@ int EnumaBattery::spmiWritablePpid(uint32_t ppid)
     return rc;
 }
 
-int EnumaBattery::spmiWritePpid(uint32_t ppid, uint8_t addr, uint8_t val)
+int AppleSmartBattery::spmiWritePpid(uint32_t ppid, uint8_t addr, uint8_t val)
 {
     EnumaSpmiLock bus_lk;
     if (m_spmiLock)
@@ -1581,7 +1583,7 @@ int EnumaBattery::spmiWritePpid(uint32_t ppid, uint8_t addr, uint8_t val)
     return rc;
 }
 
-bool EnumaBattery::spmiReadByteLocked(int apid, uint8_t reg, uint8_t *out)
+bool AppleSmartBattery::spmiReadByteLocked(int apid, uint8_t reg, uint8_t *out)
 {
     if (apid < 0 || !m_spmiObsMap || !out)
         return false;
@@ -1605,7 +1607,7 @@ bool EnumaBattery::spmiReadByteLocked(int apid, uint8_t reg, uint8_t *out)
     return ok;
 }
 
-bool EnumaBattery::spmiWriteByteLocked(void *chnl, uint8_t reg, uint8_t val)
+bool AppleSmartBattery::spmiWriteByteLocked(void *chnl, uint8_t reg, uint8_t val)
 {
     if (!chnl)
         return false;
@@ -1625,7 +1627,7 @@ bool EnumaBattery::spmiWriteByteLocked(void *chnl, uint8_t reg, uint8_t val)
     return ok;
 }
 
-bool EnumaBattery::spmiReadByte(int apid, uint8_t reg, uint8_t *out)
+bool AppleSmartBattery::spmiReadByte(int apid, uint8_t reg, uint8_t *out)
 {
     if (apid < 0 || !m_spmiObsMap || !out)
         return false;
@@ -1638,7 +1640,7 @@ bool EnumaBattery::spmiReadByte(int apid, uint8_t reg, uint8_t *out)
     return ok;
 }
 
-bool EnumaBattery::spmiWriteByte(void *chnl, uint8_t reg, uint8_t val)
+bool AppleSmartBattery::spmiWriteByte(void *chnl, uint8_t reg, uint8_t val)
 {
     if (!chnl)
         return false;
@@ -1651,7 +1653,7 @@ bool EnumaBattery::spmiWriteByte(void *chnl, uint8_t reg, uint8_t val)
     return ok;
 }
 
-bool EnumaBattery::spmiRmwByte(int apid, void *chnl, uint8_t reg, uint8_t mask, uint8_t val)
+bool AppleSmartBattery::spmiRmwByte(int apid, void *chnl, uint8_t reg, uint8_t mask, uint8_t val)
 {
     if (apid < 0 || !m_spmiObsMap || !chnl)
         return false;
@@ -1670,7 +1672,7 @@ bool EnumaBattery::spmiRmwByte(int apid, void *chnl, uint8_t reg, uint8_t mask, 
     return ok;
 }
 
-bool EnumaBattery::readUsbinPresent(struct usbin_spmi_sample *out)
+bool AppleSmartBattery::readUsbinPresent(struct usbin_spmi_sample *out)
 {
     struct usbin_spmi_sample s = {};
     if (m_usbinApid >= 0)
@@ -1704,7 +1706,7 @@ static inline int32_t dk_to_celsius_floor(uint16_t temp_dk)
     return (dc >= 0) ? (dc / 10) : ((dc - 9) / 10);
 }
 
-void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &spmi,
+void AppleSmartBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &spmi,
                                       bool both_packs_ok, uint32_t soc_pct,
                                       int32_t max_temp_c, int32_t min_temp_c,
                                       int32_t max_temp_dc,
@@ -2144,7 +2146,7 @@ void EnumaBattery::updateFastCharging(bool ext, const struct usbin_spmi_sample &
     }
 }
 
-void EnumaBattery::syncRtcFromPmic()
+void AppleSmartBattery::syncRtcFromPmic()
 {
     if (m_rtcApid < 0)
         return;
@@ -2175,7 +2177,7 @@ void EnumaBattery::syncRtcFromPmic()
         clock_set_calendar_microtime(secs1, 0);
 }
 
-bool EnumaBattery::readPack(struct bq_pack_bus *pack, struct bq_pack_sample *out)
+bool AppleSmartBattery::readPack(struct bq_pack_bus *pack, struct bq_pack_sample *out)
 {
     if (!pack->ready || !out)
         return false;
@@ -2193,10 +2195,15 @@ bool EnumaBattery::readPack(struct bq_pack_bus *pack, struct bq_pack_sample *out
     if (enuma_geni_i2c_reg_read16_le(&pack->i2c, BQ27Z561_I2C_ADDR, BQ27Z561_REG_TEMP, &out->temp_dk) != 0)
         return false;
     out->curr_ma = static_cast<int16_t>(raw_curr);
+    uint16_t cyc = 0u;
+    if (enuma_geni_i2c_reg_read16_le(&pack->i2c, BQ27Z561_I2C_ADDR, BQ27Z561_REG_CYCLE_COUNT, &cyc) == 0)
+        out->cycle_count = cyc;
+    else
+        out->cycle_count = 0u;
     return true;
 }
 
-void EnumaBattery::pollBattery()
+void AppleSmartBattery::pollBattery()
 {
     struct bq_pack_sample m = {}, s = {};
     bool rawOkM = readPack(&m_master, &m);
@@ -2505,6 +2512,10 @@ void EnumaBattery::pollBattery()
                 if (nVolt) { adapter->setObject("AdapterVoltage", nVolt); nVolt->release(); }
                 if (nFam) { adapter->setObject("FamilyCode", nFam); nFam->release(); }
                 adapter->setObject("IsWireless", kOSBooleanFalse);
+                if (OSString *desc = OSString::withCString("usb host")) {
+                    adapter->setObject("Description", desc);
+                    desc->release();
+                }
                 if (m_symAdapterDetails)
                     setPSProperty(m_symAdapterDetails, adapter);
                 adapter->release();
@@ -2548,6 +2559,46 @@ void EnumaBattery::pollBattery()
     setPSNumber32(m_symNominalChargeCapacity, full_mah);
     setPSNumber32(m_symDesignCap, ENUMA_BAT_DESIGN_TOTAL_MAH);
     setPSNumberSigned32(m_symTemperature, temp_centi_c);
+    // Wave 2B (#33): native AppleSmartBattery properties for PerfPowerServices & Battery curves.
+    {
+        static uint32_t s_boot_mv = 0u;
+        if (s_boot_mv == 0u && volt_mv > 0u) s_boot_mv = volt_mv;
+        const uint32_t cyc_max = (m.cycle_count > s.cycle_count) ? m.cycle_count : s.cycle_count;
+        setCycleCount(cyc_max);
+        setProperty("AppleRawBatteryVoltage", static_cast<unsigned long long>(volt_mv), 32);
+        setProperty("BootVoltage", static_cast<unsigned long long>(s_boot_mv), 32);
+        setProperty("VirtualTemperature", static_cast<unsigned long long>(static_cast<int64_t>(temp_centi_c)), 32);
+        uint32_t max_cap_pct = (full_mah * 100u + 4300u) / 8600u;
+        if (max_cap_pct < 1u) max_cap_pct = 1u;
+        if (max_cap_pct > 100u) max_cap_pct = 100u;
+        setProperty("MaximumCapacityPercent", static_cast<unsigned long long>(max_cap_pct), 32);
+        setProperty("BestAdapterIndex", static_cast<unsigned long long>(static_cast<int64_t>(ext ? 0 : -1)), 32);
+        if (curr_ma < -10) {
+            const uint32_t tte = (pub_rem_mah * 60u) / static_cast<uint32_t>(-curr_ma);
+            setProperty("AvgTimeToEmpty", static_cast<unsigned long long>(tte > 65535u ? 65535u : tte), 32);
+            setProperty("AvgTimeToFull", static_cast<unsigned long long>(65535u), 32);
+        } else if (curr_ma > 10 && full_mah > pub_rem_mah) {
+            const uint32_t ttf = ((full_mah - pub_rem_mah) * 60u) / static_cast<uint32_t>(curr_ma);
+            setProperty("AvgTimeToFull", static_cast<unsigned long long>(ttf > 65535u ? 65535u : ttf), 32);
+            setProperty("AvgTimeToEmpty", static_cast<unsigned long long>(65535u), 32);
+        } else {
+            setProperty("AvgTimeToEmpty", static_cast<unsigned long long>(65535u), 32);
+            setProperty("AvgTimeToFull", static_cast<unsigned long long>(65535u), 32);
+        }
+        static bool s_static_set = false;
+        if (!s_static_set) {
+            s_static_set = true;
+            setProperty("Serial", "ENUMABQ27Z561");
+        }
+        if (OSDictionary *bdata = OSDictionary::withCapacity(4)) {
+            if (OSNumber *n = OSNumber::withNumber(cyc_max, 32)) { bdata->setObject("CycleCount", n); n->release(); }
+            if (OSNumber *n = OSNumber::withNumber(ENUMA_BAT_DESIGN_TOTAL_MAH, 32)) { bdata->setObject("DesignCapacity", n); n->release(); }
+            if (OSNumber *n = OSNumber::withNumber(full_mah, 32)) { bdata->setObject("NominalChargeCapacity", n); n->release(); }
+            if (OSNumber *n = OSNumber::withNumber(full_mah, 32)) { bdata->setObject("MaxCapacity", n); n->release(); }
+            setProperty("BatteryData", bdata);
+            bdata->release();
+        }
+    }
 
     if (m_hasPublishedState) {
         bool any_wake_chg = false;
@@ -2588,8 +2639,12 @@ void EnumaBattery::pollBattery()
     else if (ext && m_plugSettlePolls > 0u)
         --m_plugSettlePolls;
 
-    if (should_update)
+    if (should_update) {
+        clock_sec_t ut_sec = 0; clock_usec_t ut_usec = 0;
+        clock_get_calendar_microtime(&ut_sec, &ut_usec);
+        setProperty("UpdateTime", static_cast<unsigned long long>(ut_sec), 64);
         updateStatus();
+    }
     if (!m_hasExternal || m_lastExternal != ext) {
         m_hasExternal = true;
         m_lastExternal = ext;
@@ -2598,9 +2653,9 @@ void EnumaBattery::pollBattery()
     }
 }
 
-void EnumaBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
+void AppleSmartBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
 {
-    EnumaBattery *self = OSDynamicCast(EnumaBattery, owner);
+    AppleSmartBattery *self = OSDynamicCast(AppleSmartBattery, owner);
     if (!self) return;
     self->pollBattery();
     if (sender) {
@@ -2617,7 +2672,7 @@ void EnumaBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
 
 extern "C" void enuma_torch_service_start(IOService *provider) __attribute__((weak_import));
 
-bool EnumaBattery::start(IOService *provider)
+bool AppleSmartBattery::start(IOService *provider)
 {
     if (!IOPMPowerSource::start(provider))
         return false;
@@ -2656,7 +2711,7 @@ bool EnumaBattery::start(IOService *provider)
     if (!m_workLoop) {
         printf("enuma battery: failed to create IOWorkLoop, polling disabled\n");
     } else {
-        m_timer = IOTimerEventSource::timerEventSource(this, &EnumaBattery::timerFired);
+        m_timer = IOTimerEventSource::timerEventSource(this, &AppleSmartBattery::timerFired);
         if (!m_timer) {
             printf("enuma battery: failed to create IOTimerEventSource, polling disabled\n");
         } else {
@@ -2672,14 +2727,14 @@ bool EnumaBattery::start(IOService *provider)
 
     startFastchgThread();
 
-    printf("enuma battery: EnumaBattery started master=%d slave=%d chgr=%d misc=%d usbin=%d typec=%d pdphy=%d fastchg=%u pps=%u limit=%u pump=%d/%d chnl=%d/%d/%d/%d\n",
+    printf("enuma battery: AppleSmartBattery started master=%d slave=%d chgr=%d misc=%d usbin=%d typec=%d pdphy=%d fastchg=%u pps=%u limit=%u pump=%d/%d chnl=%d/%d/%d/%d\n",
            mOk ? 1 : 0, sOk ? 1 : 0, m_chgrApid, m_miscApid, m_usbinApid, m_typecApid, m_pdphyApid,
            m_fastchgEnabled, m_ppsEnabled, m_chargeLimitPct, m_pumpMasterReady ? 1 : 0, m_pumpSlaveReady ? 1 : 0,
            m_chgrChnl.va ? 1 : 0, m_usbinChnl.va ? 1 : 0, m_miscChnl.va ? 1 : 0, m_pdphyChnl.va ? 1 : 0);
     return true;
 }
 
-void EnumaBattery::stop(IOService *provider)
+void AppleSmartBattery::stop(IOService *provider)
 {
     __atomic_store_n(&g_bat, nullptr, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&g_spmiInFlight, __ATOMIC_SEQ_CST) != 0u)
@@ -2709,7 +2764,7 @@ void EnumaBattery::stop(IOService *provider)
 }
 
 struct SpmiInFlightGuard {
-    EnumaBattery *bat;
+    AppleSmartBattery *bat;
     SpmiInFlightGuard()
     {
         __atomic_fetch_add(&g_spmiInFlight, 1u, __ATOMIC_SEQ_CST);
@@ -2760,7 +2815,7 @@ static void battery_start_worker(void *, wait_result_t)
         printf("enuma battery: no PMRootDomain/ResourceService\n");
         return;
     }
-    EnumaBattery *bat = OSTypeAlloc(EnumaBattery);
+    AppleSmartBattery *bat = OSTypeAlloc(AppleSmartBattery);
     if (!bat || !bat->init()) {
         OSSafeReleaseNULL(bat);
         return;

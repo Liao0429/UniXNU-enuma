@@ -44,6 +44,9 @@ extern "C" volatile uint32_t enuma_batt_wake_diag[4] __attribute__((weak_import)
 extern "C" volatile uint32_t enuma_bl_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_zc_ops __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_slots __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_peak_batch __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_rej_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_last_diag[16] __attribute__((weak_import));
@@ -158,6 +161,12 @@ extern "C" int enuma_torch_set(int level) __attribute__((weak_import));
 extern "C" int enuma_torch_probe_only(void) __attribute__((weak_import));
 extern "C" volatile int32_t enuma_torch_stats[10] __attribute__((weak_import));
 extern "C" volatile int32_t enuma_bt_diag[10] __attribute__((weak_import));
+extern "C" volatile uint64_t enuma_bt_ext_diag[10] __attribute__((weak_import));
+extern "C" volatile uint32_t native_vmm_hide_hits __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_gpu_mem_diag[4] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_cpumon_diag[2] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_prox_diag[5] __attribute__((weak_import));
+extern "C" volatile uint32_t native_prox_hid_reports[4] __attribute__((weak_import));
 extern "C" void sheng_display_standby_notify(bool standby) __attribute__((weak_import));
 extern "C" uint64_t arm_vm_outside_base __attribute__((weak_import));
 extern "C" uint64_t arm_vm_outside_end __attribute__((weak_import));
@@ -1204,12 +1213,15 @@ static void emit_status_line(UsbCdcContext *c)
     tx_enqueue_str(c, line);
     if (&enuma_ufs_gate_diag) {
         snprintf(line, sizeof(line),
-                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x rv=%u/%u\r\n",
+                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x rv=%u/%u zc=%u/%u pk=%u\r\n",
                  enuma_ufs_gate_diag[0], enuma_ufs_gate_diag[1],
                  enuma_ufs_gate_diag[2], enuma_ufs_gate_diag[3],
                  enuma_ufs_gate_diag[4], enuma_ufs_gate_diag[5],
                  (&native_ufs_readv_ops) ? native_ufs_readv_ops : 0u,
-                 (&native_ufs_readv_batches) ? native_ufs_readv_batches : 0u);
+                 (&native_ufs_readv_batches) ? native_ufs_readv_batches : 0u,
+                 (&native_ufs_zc_ops) ? native_ufs_zc_ops : 0u,
+                 (&native_ufs_slots) ? native_ufs_slots : 0u,
+                 (&native_ufs_peak_batch) ? native_ufs_peak_batch : 0u);
         tx_enqueue_str(c, line);
     }
 }
@@ -2797,6 +2809,17 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         } else {
             tx_enqueue_str(c, "SENSOR not linked\r\n");
         }
+        if (&enuma_prox_diag != nullptr) {
+            char line[128];
+            snprintf(line, sizeof(line),
+                     "PROX near=%u adc=%u dem=%u ev=%u sub=%u hid=%u/%u mode=%u\r\n",
+                     enuma_prox_diag[0], enuma_prox_diag[1], enuma_prox_diag[2],
+                     enuma_prox_diag[3], enuma_prox_diag[4],
+                     (&native_prox_hid_reports != nullptr) ? native_prox_hid_reports[0] : 0u,
+                     (&native_prox_hid_reports != nullptr) ? native_prox_hid_reports[1] : 0u,
+                     (&native_prox_hid_reports != nullptr) ? native_prox_hid_reports[2] : 0u);
+            tx_enqueue_str(c, line);
+        }
         tx_enqueue_str(c, "=== END SENSOR ===\r\n");
     } else if (strncmp(cmd, "orient ", 7) == 0) {
         const char *p = cmd + 7;
@@ -3001,6 +3024,15 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      native_adreno_method_stats[5][0], native_adreno_method_stats[19][0],
                      native_adreno_method_stats[6][0], native_adreno_method_stats[8][0],
                      native_adreno_method_stats[20][0]);
+            tx_enqueue_str(c, line);
+        }
+        if (&enuma_gpu_mem_diag != nullptr) {
+            snprintf(line, sizeof(line),
+                     "GPU_MEM credit_ok=%u err=%u guard_deny=%u last_err=0x%x cpumon=%u/%u\r\n",
+                     enuma_gpu_mem_diag[0], enuma_gpu_mem_diag[1],
+                     enuma_gpu_mem_diag[2], enuma_gpu_mem_diag[3],
+                     (&enuma_cpumon_diag != nullptr) ? enuma_cpumon_diag[0] : 0u,
+                     (&enuma_cpumon_diag != nullptr) ? enuma_cpumon_diag[1] : 0u);
             tx_enqueue_str(c, line);
         }
         tx_enqueue_str(c, "=== END GPU ===\r\n");
@@ -3315,6 +3347,23 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      d7 & 0xFFFFu, (d7 >> 16) & 0xFFFFu,
                      d8 & 0xFFFFu, (d8 >> 16) & 0xFFFFu,
                      static_cast<unsigned>(enuma_bt_diag[9]));
+            tx_enqueue_str(c, line);
+        }
+        if (&enuma_bt_ext_diag != nullptr) {
+            char line[192];
+            snprintf(line, sizeof(line),
+                     "BT_EXT inq=%llu le=%llu lext=%llu acl=%llu/%lluB acl_rx=%llu sco=%llu/%llu drop=%llu slp=%llu vmm_hide=%u\r\n",
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[0]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[1]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[2]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[3]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[4]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[5]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[6]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[7]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[8]),
+                     static_cast<unsigned long long>(enuma_bt_ext_diag[9]),
+                     (&native_vmm_hide_hits != nullptr) ? native_vmm_hide_hits : 0u);
             tx_enqueue_str(c, line);
         }
         tx_enqueue_str(c, "=== END BT ===\r\n");

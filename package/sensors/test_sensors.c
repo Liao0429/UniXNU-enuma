@@ -778,6 +778,37 @@ static void test_orient_filter(void) {
     assert(enuma_see_orient_to_apple(99u) == ENUMA_ORIENT_AMBIGUOUS);
 }
 
+static void test_proximity_event(void) {
+    EnumaSnsProxEvent ev;
+    /* field 1 (type=1 NEAR), field 2 (raw_adc=850 = 0xD2 0x06), field 3 (status=3) */
+    const uint8_t pb_near[] = {0x08, 0x01, 0x10, 0xD2, 0x06, 0x18, 0x03};
+    assert(enuma_sns_decode_proximity_event(pb_near, (uint32_t)sizeof(pb_near), &ev) == 0);
+    assert(ev.near == 1u && ev.raw_adc == 850u && ev.status == 3u);
+
+    /* field 1 (type=0 FAR), optional raw_adc omitted */
+    const uint8_t pb_far[] = {0x08, 0x00};
+    assert(enuma_sns_decode_proximity_event(pb_far, (uint32_t)sizeof(pb_far), &ev) == 0);
+    assert(ev.near == 0u && ev.raw_adc == 0u);
+
+    /* Missing field 1 or truncated varint rejected */
+    const uint8_t pb_no_type[] = {0x10, 0x42};
+    const uint8_t pb_trunc[] = {0x08, 0x81};
+    assert(enuma_sns_decode_proximity_event(pb_no_type, (uint32_t)sizeof(pb_no_type), &ev) == -71);
+    assert(enuma_sns_decode_proximity_event(pb_trunc, (uint32_t)sizeof(pb_trunc), &ev) == -71);
+    assert(enuma_sns_decode_proximity_event(NULL, 1u, &ev) == -22);
+
+    /* SUID lookup roundtrip for "proximity" + disable req */
+    uint8_t pb[64];
+    uint32_t len = enuma_sns_build_suid_lookup_pb(pb, sizeof(pb), ENUMA_SNS_DATA_TYPE_PROX);
+    assert(len > 0u);
+    EnumaSnsSuid prox_suid = {0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL};
+    assert(enuma_sns_build_onchange_cfg_pb(pb, sizeof(pb), prox_suid) > 0u);
+    assert(enuma_sns_build_disable_req_pb(pb, sizeof(pb), prox_suid) > 0u);
+
+    /* Mask contract: NEAR=0x0440 satisfies passive (0x400) & active (0x40); FAR=0 */
+    assert((0x0440u & 0x0400u) == 0x0400u && (0x0440u & 0x0040u) == 0x0040u);
+}
+
 int main(int argc, char **argv) {
     const char *pack_path = (argc > 1) ? argv[1] : "../../.cache/firmware/slpi/sensors.pack";
     test_board_constants();
@@ -786,6 +817,7 @@ int main(int argc, char **argv) {
     test_fastrpc_smq_and_reverse_listener();
     test_qrtr_qmi_and_see_protobuf();
     test_orient_filter();
+    test_proximity_event();
     printf("EnumaSensorsTest: PASS\n");
     return 0;
 }

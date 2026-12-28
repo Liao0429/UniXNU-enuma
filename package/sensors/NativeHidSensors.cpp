@@ -25,6 +25,9 @@ extern volatile uint32_t native_gyro_hid_reports[4];
 extern void native_orient_set_sink(void (*)(void *, uint32_t), void *) __attribute__((weak_import));
 extern volatile uint32_t native_orient_hid_reports[4];
 extern void native_als_set_sink(void (*)(void *, int32_t), void *) __attribute__((weak_import));
+extern void native_prox_set_sink(void (*)(void *, uint32_t, uint32_t), void *) __attribute__((weak_import));
+extern void native_prox_set_demand(uint32_t) __attribute__((weak_import));
+extern "C" volatile uint32_t native_prox_hid_reports[4] = {0u, 0u, 0u, 0u}; /* [0]bound [1]dispatched [2]mode [3]near */
 extern volatile uint32_t native_als_hid_reports[4];
 extern volatile uint32_t native_sensor_dispatch_stats[4];
 }
@@ -242,6 +245,20 @@ static_assert(sizeof(AlsEventData) == 80, "IOHIDAmbientLightSensorEventData size
 
 static uintptr_t originalAlsDispatch = 0;
 static uintptr_t originalAlsCopyEvent = 0;
+static const unsigned char kProxDescriptor[] = {
+    0x06, 0x00, 0xFF, /* Usage Page (Vendor 0xFF00) */
+    0x09, 0x08,       /* Usage (0x08 Proximity) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, 0x0B,       /*   Report ID (11 - unused, suppresses spurious stock report events) */
+    0x09, 0x01,       /*   Usage (Vendor 1) */
+    0x15, 0x00,       /*   Logical Min (0) */
+    0x26, 0xFF, 0x00, /*   Logical Max (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x02,       /*   Input (Data, Var, Abs) */
+    0xC0,             /* End Collection */
+};
+
 static uintptr_t *alsWrappedTable = nullptr;
 static volatile uint32_t gLatestAlsValid = 0;
 static volatile uint32_t gLatestAlsMlux = 0;
@@ -321,6 +338,133 @@ static void dispatchAlsEvent(IORegistryEntry *driver, uint32_t lux, uint32_t mlu
     }
     evt->release();
 }
+
+/* Wave 4 (#32): IOHIDProximityEventData (21H461 IOHIDFamily size=24, type=14). */
+enum { kProxSetProperties = 44, kProxEventType = 14 };
+constexpr uint16_t kProxMaskNear = 0x0440u; /* Receiver (0x40) | ReceiverCrudeMonitoring (0x400) */
+constexpr uint16_t kProxMaskFar  = 0x0000u;
+
+struct ProxEventData {
+    uint32_t size;
+    uint32_t type;
+    uint32_t options;
+    uint8_t  depth;
+    uint8_t  reserved[3];
+    uint16_t detectionMask;
+    uint16_t proximityType;
+    uint32_t level;
+};
+static_assert(sizeof(ProxEventData) == 24, "IOHIDProximityEventData size");
+
+static uintptr_t *proxWrappedTable = nullptr;
+static uintptr_t originalProxDispatch = 0;
+static uintptr_t originalProxCopyEvent = 0;
+static uintptr_t originalProxSetProperties = 0;
+static void (*gProxModeCallback)(void *, uint32_t) = nullptr;
+static void *gProxModeCtx = nullptr;
+static volatile uint32_t gLatestProxValid = 0u;
+static volatile uint32_t gLatestProxNear = 0u;
+static volatile uint32_t gLatestProxAdc = 0u;
+static volatile uint32_t gProxActive = 0u;
+static volatile int32_t gProxCurMode = -1;
+static ProxEventData gProxDataRing[16];
+static uint32_t gProxDataRingIdx = 0u;
+static uint64_t gLastProxTs = 0u;
+static uint32_t gProxModeLogCount = 0u;
+
+static OSObject *makeProxEvent(uint16_t mask, uint32_t level) {
+    OSObject *evt = OSMetaClass::allocClassWithName("IOHIDEvent");
+    if (!evt) return nullptr;
+    uint64_t ts = mach_absolute_time();
+    if (ts <= gLastProxTs) ts = gLastProxTs + 1;
+    gLastProxTs = ts;
+    ProxEventData *slot = &gProxDataRing[__atomic_fetch_add(&gProxDataRingIdx, 1u, __ATOMIC_RELAXED) & 15u];
+    memset(slot, 0, sizeof(*slot));
+    slot->size = sizeof(ProxEventData);
+    slot->type = kProxEventType;
+    slot->detectionMask = mask;
+    slot->proximityType = 0u; /* level */
+    slot->level = level;
+    uint8_t *raw = reinterpret_cast<uint8_t *>(evt);
+    *reinterpret_cast<void **>(raw + 16) = slot;
+    *reinterpret_cast<uint64_t *>(raw + 40) = 0xFFFFFFFFULL;
+    *reinterpret_cast<uint64_t *>(raw + 48) = ts;
+    *reinterpret_cast<uint64_t *>(raw + 64) = (1ULL << kProxEventType);
+    *reinterpret_cast<uint32_t *>(raw + 72) = 0u;
+    return evt;
+}
+
+static OSObject *proxCopyEvent(IOService *self, uint32_t type, OSObject *matching, IOOptionBits options) {
+    if (type == kProxEventType &&
+        __atomic_load_n(&gProxActive, __ATOMIC_ACQUIRE) != 0u &&
+        __atomic_load_n(&gLatestProxValid, __ATOMIC_ACQUIRE) != 0u) {
+        const uint16_t mask = __atomic_load_n(&gLatestProxNear, __ATOMIC_RELAXED) ? kProxMaskNear : kProxMaskFar;
+        return makeProxEvent(mask, __atomic_load_n(&gLatestProxAdc, __ATOMIC_RELAXED));
+    }
+    if (!originalProxCopyEvent) return nullptr;
+    return reinterpret_cast<OSObject *(*)(IOService *, uint32_t, OSObject *, IOOptionBits)>(
+        originalProxCopyEvent)(self, type, matching, options);
+}
+
+static IOReturn proxSetProperties(IOService *self, OSObject *properties) {
+    if (OSDictionary *dict = OSDynamicCast(OSDictionary, properties)) {
+        if (OSNumber *num = OSDynamicCast(OSNumber, dict->getObject("DetectionMode"))) {
+            const uint32_t mode = num->unsigned32BitValue();
+            if (gProxModeLogCount < 16u) {
+                ++gProxModeLogCount;
+                printf("[enuma-prox] DetectionMode=%u\n", mode);
+            }
+            if (gProxModeCallback) gProxModeCallback(gProxModeCtx, mode);
+        }
+    }
+    if (!originalProxSetProperties) return kIOReturnUnsupported;
+    return reinterpret_cast<IOReturn(*)(IOService *, OSObject *)>(originalProxSetProperties)(self, properties);
+}
+
+static void installProxOnly(IORegistryEntry *driver, void (*modeCb)(void *, uint32_t), void *modeCtx) {
+    if (!driver) return;
+    const OSMetaClass *meta = driver->getMetaClass();
+    const char *name = meta ? meta->getClassName() : nullptr;
+    if (!name || strcmp(name, "IOHIDEventDriver") != 0) return;
+    gProxModeCallback = modeCb;
+    gProxModeCtx = modeCtx;
+    uintptr_t *table = *reinterpret_cast<uintptr_t **>(driver);
+    if (table == proxWrappedTable) return;
+    if (!proxWrappedTable) {
+        uintptr_t *copy = static_cast<uintptr_t *>(IOMalloc(kSlots * sizeof(uintptr_t)));
+        if (!copy) return;
+        memcpy(copy, table, kSlots * sizeof(uintptr_t));
+        originalProxDispatch = copy[kDispatch];
+        originalProxCopyEvent = copy[kAlsCopyEvent];
+        originalProxSetProperties = copy[kProxSetProperties];
+        copy[kAlsCopyEvent] = reinterpret_cast<uintptr_t>(&proxCopyEvent);
+        copy[kProxSetProperties] = reinterpret_cast<uintptr_t>(&proxSetProperties);
+        __asm__ volatile("dmb ish" ::: "memory");
+        proxWrappedTable = copy;
+    }
+    *reinterpret_cast<uintptr_t **>(driver) = proxWrappedTable;
+}
+
+static IOReturn proxDispatchAction(OSObject *owner, void *p0, void *, void *, void *) {
+    if (!owner || !p0 || !originalProxDispatch) return kIOReturnSuccess;
+    reinterpret_cast<void(*)(IOService *, OSObject *, IOOptionBits)>(originalProxDispatch)(
+        static_cast<IOService *>(owner), static_cast<OSObject *>(p0), 0);
+    return kIOReturnSuccess;
+}
+
+static void dispatchProxEvent(IORegistryEntry *driver, uint16_t mask, uint32_t level) {
+    if (!driver || !originalProxDispatch) return;
+    OSObject *evt = makeProxEvent(mask, level);
+    if (!evt) return;
+    IOWorkLoop *dl = static_cast<IOService *>(driver)->getWorkLoop();
+    if (dl && !dl->inGate()) {
+        dl->runAction(&proxDispatchAction, driver, evt);
+    } else {
+        reinterpret_cast<void(*)(IOService *, OSObject *, IOOptionBits)>(originalProxDispatch)(
+            static_cast<IOService *>(driver), evt, 0);
+    }
+    evt->release();
+}
 } // namespace sensor_edge
 
 class EnumaSensorSpuClient : public IOUserClient {
@@ -386,6 +530,22 @@ class NativeHidSensor : public IOHIDDevice {
                     native_als_hid_reports[0] = 1;
                     alsDriver = driver;
                     sensor_edge::installAlsOnly(driver);
+                } else if (sensorMode == 5) {
+                    native_prox_hid_reports[0] = 1;
+                    alsDriver = driver;
+                    driver->setProperty("Built-In", true);
+                    driver->setProperty("Placement", 1ULL, 32);
+                    driver->setProperty("NeedsHostState", false);
+                    driver->setProperty("PrimaryUsagePage", 0xFF00ULL, 32);
+                    driver->setProperty("PrimaryUsage", 0x0008ULL, 32);
+                    if (IORegistryEntry *parent = driver->getParentEntry(gIOServicePlane)) {
+                        parent->setProperty("Built-In", true);
+                        parent->setProperty("Placement", 1ULL, 32);
+                        parent->setProperty("NeedsHostState", false);
+                        parent->setProperty("PrimaryUsagePage", 0xFF00ULL, 32);
+                        parent->setProperty("PrimaryUsage", 0x0008ULL, 32);
+                    }
+                    sensor_edge::installProxOnly(driver, &NativeHidSensor::proxModeChanged, this);
                 }
             }
         }
@@ -541,6 +701,72 @@ class NativeHidSensor : public IOHIDDevice {
         return kIOReturnSuccess;
     }
 
+    static void proxNotify(void *ctx, uint32_t near, uint32_t adc) {
+        auto *self = static_cast<NativeHidSensor *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&NativeHidSensor::proxAction, self,
+                reinterpret_cast<void *>(uintptr_t(near)),
+                reinterpret_cast<void *>(uintptr_t(adc)));
+        }
+    }
+    static IOReturn proxAction(OSObject *owner, void *p0, void *p1, void *, void *) {
+        auto *self = OSDynamicCast(NativeHidSensor, owner);
+        if (!self || self->sensorMode != 5) return kIOReturnSuccess;
+        const uint32_t near = static_cast<uint32_t>(uintptr_t(p0)) ? 1u : 0u;
+        const uint32_t adc = static_cast<uint32_t>(uintptr_t(p1));
+        __atomic_store_n(&sensor_edge::gLatestProxNear, near, __ATOMIC_RELAXED);
+        __atomic_store_n(&sensor_edge::gLatestProxAdc, adc, __ATOMIC_RELAXED);
+        __atomic_store_n(&sensor_edge::gLatestProxValid, 1u, __ATOMIC_RELEASE);
+        native_prox_hid_reports[3] = near;
+        /* Never gate on !dispOff: FAR must wake screen after call-ear NEAR blanking. */
+        if (__atomic_load_n(&sensor_edge::gProxActive, __ATOMIC_ACQUIRE) != 0u &&
+            self->hasEventDriverCached() && self->alsDriver) {
+            sensor_edge::dispatchProxEvent(
+                self->alsDriver,
+                near ? sensor_edge::kProxMaskNear : sensor_edge::kProxMaskFar,
+                adc);
+            native_prox_hid_reports[1] = native_prox_hid_reports[1] + 1;
+        }
+        return kIOReturnSuccess;
+    }
+    static void proxModeChanged(void *ctx, uint32_t mode) {
+        auto *self = static_cast<NativeHidSensor *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&NativeHidSensor::proxModeAction, self,
+                reinterpret_cast<void *>(uintptr_t(mode)));
+        }
+    }
+    static IOReturn proxModeAction(OSObject *owner, void *p0, void *, void *, void *) {
+        auto *self = OSDynamicCast(NativeHidSensor, owner);
+        if (!self || self->sensorMode != 5) return kIOReturnSuccess;
+        const uint32_t mode = static_cast<uint32_t>(uintptr_t(p0));
+        const int32_t prev = __atomic_load_n(&sensor_edge::gProxCurMode, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&sensor_edge::gProxCurMode, static_cast<int32_t>(mode), __ATOMIC_RELEASE);
+        native_prox_hid_reports[2] = mode;
+        if (mode == 0u) {
+            __atomic_store_n(&sensor_edge::gProxActive, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&sensor_edge::gLatestProxValid, 0u, __ATOMIC_RELEASE);
+            if (&native_prox_set_demand) native_prox_set_demand(0u);
+        } else if (prev <= 0) {
+            __atomic_store_n(&sensor_edge::gProxActive, 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&sensor_edge::gLatestProxValid, 0u, __ATOMIC_RELEASE);
+            if (&native_prox_set_demand) native_prox_set_demand(1u);
+        } else {
+            /* Mode switch while active: keep SLPI stream running & re-emit snapshot. */
+            if (__atomic_load_n(&sensor_edge::gLatestProxValid, __ATOMIC_ACQUIRE) != 0u &&
+                self->hasEventDriverCached() && self->alsDriver) {
+                const uint32_t near = __atomic_load_n(&sensor_edge::gLatestProxNear, __ATOMIC_RELAXED);
+                const uint32_t adc = __atomic_load_n(&sensor_edge::gLatestProxAdc, __ATOMIC_RELAXED);
+                sensor_edge::dispatchProxEvent(
+                    self->alsDriver,
+                    near ? sensor_edge::kProxMaskNear : sensor_edge::kProxMaskFar,
+                    adc);
+                native_prox_hid_reports[1] = native_prox_hid_reports[1] + 1;
+            }
+        }
+        return kIOReturnSuccess;
+    }
+
     static void alsNotify(void *ctx, int32_t alsMlux) {
         auto *self = static_cast<NativeHidSensor *>(ctx);
         if (self && self->inputLoop) {
@@ -618,6 +844,10 @@ class NativeHidSensor : public IOHIDDevice {
             source->setTimeoutMS(100);
             return;
         }
+        if (self->sensorMode == 5) {
+            if (!bound) source->setTimeoutMS(100);
+            return; // 0 Hz idle once bound; DetectionMode drives SLPI stream on demand
+        }
         source->setTimeoutMS(bound ? 1000 : 100);
     }
 
@@ -662,6 +892,7 @@ public:
             sensorMode == 1 ? "enuma SLPI Accelerometer" :
             sensorMode == 2 ? "enuma SLPI Gyroscope" :
             sensorMode == 3 ? "enuma SLPI Orientation" :
+            sensorMode == 5 ? "enuma SLPI Proximity" :
                               "enuma SLPI Ambient Light");
     }
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
@@ -671,6 +902,7 @@ public:
         if (sensorMode == 2) { src = kGyroDescriptor; len = sizeof(kGyroDescriptor); }
         else if (sensorMode == 3) { src = kOrientDescriptor; len = sizeof(kOrientDescriptor); }
         else if (sensorMode == 4) { src = kAlsDescriptor; len = sizeof(kAlsDescriptor); }
+        else if (sensorMode == 5) { src = sensor_edge::kProxDescriptor; len = sizeof(sensor_edge::kProxDescriptor); }
         IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(src, len, kIODirectionNone);
         if (!buf) return kIOReturnNoMemory;
         *out = buf;
@@ -699,6 +931,14 @@ public:
                 alsProvider = provider;
             }
         }
+        else if (sensorMode == 5) {
+            setProperty("Built-In", true);
+            setProperty("Placement", 1ULL, 32);
+            setProperty("NeedsHostState", false);
+            setProperty("PrimaryUsagePage", 0xFF00ULL, 32);
+            setProperty("PrimaryUsage", 0x0008ULL, 32);
+            setProperty("SlpiProxSensor", true);
+        }
         if (sensorMode != 4) {
             if (!IOHIDDevice::start(provider)) return false;
             hidStarted = true;
@@ -718,6 +958,7 @@ public:
         else if (sensorMode == 2 && &native_gyro_set_sink) native_gyro_set_sink(&NativeHidSensor::gyroNotify, this);
         else if (sensorMode == 3 && &native_orient_set_sink) native_orient_set_sink(&NativeHidSensor::orientNotify, this);
         else if (sensorMode == 4 && &native_als_set_sink) native_als_set_sink(&NativeHidSensor::alsNotify, this);
+        else if (sensorMode == 5 && &native_prox_set_sink) native_prox_set_sink(&NativeHidSensor::proxNotify, this);
         timer->setTimeoutMS(100);
         return true;
     }
@@ -726,6 +967,10 @@ public:
         else if (sensorMode == 2 && &native_gyro_set_sink) native_gyro_set_sink(nullptr, nullptr);
         else if (sensorMode == 3 && &native_orient_set_sink) native_orient_set_sink(nullptr, nullptr);
         else if (sensorMode == 4 && &native_als_set_sink) native_als_set_sink(nullptr, nullptr);
+        else if (sensorMode == 5) {
+            if (&native_prox_set_sink) native_prox_set_sink(nullptr, nullptr);
+            if (&native_prox_set_demand) native_prox_set_demand(0u);
+        }
         if (timer) { timer->cancelTimeout(); inputLoop->removeEventSource(timer); OSSafeReleaseNULL(timer); }
         if (hidStarted) {
             hidStarted = false;
@@ -811,4 +1056,7 @@ extern "C" IOService *native_hid_orient_allocate(void) {
 }
 extern "C" IOService *native_hid_als_allocate(void) {
     auto *d = new NativeHidSensor; if (d) d->setSensorMode(4); return d;
+}
+extern "C" IOService *native_hid_prox_allocate(void) {
+    auto *d = new NativeHidSensor; if (d) d->setSensorMode(5); return d;
 }

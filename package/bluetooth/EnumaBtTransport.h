@@ -27,6 +27,7 @@ uint32_t enuma_bt_transport_receive(const uint8_t *data, uint32_t len);
 uint32_t enuma_bt_transport_tx_pending(void);
 uint32_t enuma_bt_transport_tx_take(uint8_t *data, uint32_t max);
 bool enuma_bt_transport_active(void);
+uint64_t enuma_bt_transport_rx_dropped(void);
 
 #ifdef __cplusplus
 }

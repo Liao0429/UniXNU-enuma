@@ -244,11 +244,34 @@ enuma_ensure_skip_setup_plists(proc_t p, uint64_t scratch)
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
             "<plist version=\"1.0\"><dict>"
+            "<key>ForceNoBuddy</key><true/>"
             "<key>SetupDone</key><true/>"
             "<key>SetupFinishedAllSteps</key><true/>"
-            "<key>SetupVersion</key><integer>11</integer>"
+            "<key>SetupVersion</key><integer>27</integer>"
+            "<key>UserChoseLanguage</key><true/>"
+            "<key>SetupLastExit</key><date>2026-01-01T00:00:00Z</date>"
             "<key>daemonizeNeedsToRun</key><false/>"
             "</dict></plist>\n",
+            1,
+            0,
+            501,
+            501,
+        },
+        {
+            "/private/var/root/Library/Preferences/com.apple.purplebuddy.plist",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\"><dict>"
+            "<key>ForceNoBuddy</key><true/>"
+            "<key>SetupDone</key><true/>"
+            "<key>SetupFinishedAllSteps</key><true/>"
+            "<key>SetupVersion</key><integer>27</integer>"
+            "<key>UserChoseLanguage</key><true/>"
+            "<key>SetupLastExit</key><date>2026-01-01T00:00:00Z</date>"
+            "<key>daemonizeNeedsToRun</key><false/>"
+            "</dict></plist>\n",
+            1,
+            0,
             0,
             0,
         },

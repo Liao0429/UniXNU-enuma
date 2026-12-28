@@ -210,12 +210,40 @@ static void test_uart6_clock_table(void) {
     assert(!enuma_bt_uart6_clk_spec(921600u, &s));
 }
 
+static void test_bt_telemetry_and_sleep_policy(void) {
+    EnumaBtTelemetry t = {0};
+    const uint8_t acl_tx[15] = {0x02, 0x01, 0x00, 0x0A, 0x00};
+    const uint8_t sco_tx[5] = {0x03, 0x02, 0x00, 0x01, 0x00};
+    const uint8_t inq_ev[4] = {0x04, 0x2F, 0x01, 0x00};
+    const uint8_t le_ev[4] = {0x04, 0x3E, 0x01, 0x02};
+    const uint8_t le_ext_ev[4] = {0x04, 0x3E, 0x01, 0x0D};
+    enuma_bt_telemetry_on_tx(&t, acl_tx, sizeof(acl_tx));
+    enuma_bt_telemetry_on_tx(&t, sco_tx, sizeof(sco_tx));
+    enuma_bt_telemetry_on_rx(&t, acl_tx, sizeof(acl_tx));
+    enuma_bt_telemetry_on_rx(&t, sco_tx, sizeof(sco_tx));
+    enuma_bt_telemetry_on_rx(&t, inq_ev, sizeof(inq_ev));
+    enuma_bt_telemetry_on_rx(&t, le_ev, sizeof(le_ev));
+    enuma_bt_telemetry_on_rx(&t, le_ext_ev, sizeof(le_ext_ev));
+    assert(t.acl_tx_pkts == 1u && t.acl_tx_bytes == 10u);
+    assert(t.acl_rx_pkts == 1u && t.sco_tx_pkts == 1u && t.sco_rx_pkts == 1u);
+    assert(t.inq_events == 1u && t.le_adv_events == 1u && t.le_ext_adv_events == 1u);
+
+    /* #11 sleep backoff vs screen-off A2DP immediate wake */
+    assert(enuma_bt_idle_sleep_ms(true, true, false, false, false, 1000000000ULL, 500000000ULL) == 50u);
+    assert(enuma_bt_idle_sleep_ms(true, true, true, false, false, 1000000000ULL, 500000000ULL) == 1u);
+    assert(enuma_bt_idle_sleep_ms(true, true, false, true, false, 1000000000ULL, 500000000ULL) == 1u);
+    assert(enuma_bt_idle_sleep_ms(true, true, false, false, false, 600000000ULL, 500000000ULL) == 1u);
+    assert(enuma_bt_idle_sleep_ms(true, false, false, false, false, 1000000000ULL, 500000000ULL) == 1u);
+    assert(enuma_bt_idle_sleep_ms(false, false, false, false, false, 1000000000ULL, 500000000ULL) == 10u);
+}
+
 int main(void) {
     test_qca_ver_parser();
     test_nvm_patch_tags_17_27_and_bdaddr();
     test_h4_framing();
     test_ibs_wake_sleep_transitions();
     test_uart6_clock_table();
-    puts("enuma test_bt: PASS (5 suites)");
+    test_bt_telemetry_and_sleep_policy();
+    puts("enuma test_bt: PASS (6 suites)");
     return 0;
 }

@@ -100,6 +100,30 @@ def stage(text):
         "\t */\n"
         "\tSET_INACTIVE_LIMITS_LOCKED(p, inactive_limit, p_entry->memlimit_inactive_attr);\n",
     )
+    # Wave 2B (#33): align proc_memstat_skip() with RELEASE and settle 250ms after
+    # killing a foreground app (band 100..139) so async teardown finishes before Band 140+.
+    text = replace_once(
+        text,
+        "\t\tif (priority >= JETSAM_PRIORITY_FREEZER) {\n"
+        "\t\t\tmemorystatus_approaching_fg_band(&thread->corpse_list_purged);\n"
+        "\t\t}\n",
+        "\t\tif (priority >= JETSAM_PRIORITY_FREEZER) {\n"
+        "\t\t\tmemorystatus_approaching_fg_band(&thread->corpse_list_purged);\n"
+        "\t\t}\n"
+        "\t\tif (priority >= JETSAM_PRIORITY_FOREGROUND && priority < 140) {\n"
+        "\t\t\tfor (int _s = 0; _s < 10; ++_s) {\n"
+        "\t\t\t\tif (memorystatus_available_pages > memorystatus_available_pages_critical) {\n"
+        "\t\t\t\t\tbreak;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\tdelay_for_interval(25, NSEC_PER_MSEC);\n"
+        "\t\t\t}\n"
+        "\t\t}\n",
+    )
+    text = replace_once(
+        text,
+        "void\nproc_memstat_skip(proc_t p, boolean_t set)\n{\n#if DEVELOPMENT || DEBUG\n",
+        "void\nproc_memstat_skip(proc_t p, boolean_t set)\n{\n#if 0 /* enuma: disable DEVELOPMENT P_MEMSTAT_SKIP exemption */\n",
+    )
     return text
 
 
