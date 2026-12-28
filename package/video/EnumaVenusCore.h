@@ -348,6 +348,8 @@ int enuma_hfi_init_queue_table(uint8_t *base, size_t total_bytes, uint32_t base_
 struct enuma_hfi_queue_header *enuma_hfi_get_qhdr(uint8_t *base, uint32_t q_idx);
 int enuma_hfi_queue_write(uint8_t *base, uint32_t q_idx, const uint8_t *pkt, size_t pkt_bytes);
 int enuma_hfi_queue_read(uint8_t *base, uint32_t q_idx, uint8_t *out_pkt, size_t out_cap, size_t *out_len);
+int enuma_venus_sample_is_all_zero(const uint8_t *y_head, const uint8_t *y_mid,
+                                   const uint8_t *uv_head, uint32_t sample_len);
 
 #ifdef __cplusplus
 }

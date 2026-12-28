@@ -60,10 +60,12 @@ ipc_space_t get_task_ipcspace(task_t task);
 kern_return_t mach_port_deallocate(ipc_space_t space, mach_port_name_t name);
 void enuma_venus_dcache_sync(const void *va, uint32_t len) __attribute__((weak_import));
 void enuma_venus_dcache_sync_desc(void *iomem_desc, uint64_t offset, uint64_t len) __attribute__((weak_import));
+int enuma_venus_desc_is_zero_frame(void *iomem_desc, uint64_t y_bytes, uint64_t total_bytes) __attribute__((weak_import));
 
 // For the boot log: sessions made, frames given, frames emitted, errors; the last error's stage and value.
 volatile uint32_t vt_host_sessions, vt_host_frames_in, vt_host_frames_out, vt_host_errors;
 volatile uint32_t vt_host_direct, vt_host_copies;
+volatile uint32_t vt_host_zero_frames;
 volatile uint32_t vt_host_frames_dropped;   // handed over as dropped (frame thinning), no pixels
 volatile uint32_t vt_host_frames_skipped;   // of those, never given to the device (a temporal layer above the kept ones)
 volatile uint32_t vt_host_error_stage;
@@ -991,6 +993,14 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
                 enuma_venus_dcache_sync_desc(buffer.memory, 0, buffer.length);
             } else {
                 buffer.memory->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
+            }
+            if (&enuma_venus_desc_is_zero_frame &&
+                enuma_venus_desc_is_zero_frame(buffer.memory,
+                                               uint64_t(s->captureStride) * s->captureHeight,
+                                               buffer.length)) {
+                vt_host_zero_frames = vt_host_zero_frames + 1;
+                handOverDropped(s, frame);
+                return false;
             }
         }
         const bool sync = syncFrame(s, frame);

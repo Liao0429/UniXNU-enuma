@@ -1940,6 +1940,36 @@ extern "C" void enuma_venus_dcache_sync_desc(void *iomem_desc, uint64_t offset, 
     __asm__ volatile("dsb sy" : : : "memory");
 }
 
+static bool venus_desc_read_sample(IOMemoryDescriptor *desc, uint64_t offset, uint8_t *out, uint32_t len)
+{
+    uint64_t got = 0u;
+    while (got < len) {
+        IOByteCount seg_len = 0u;
+        addr64_t pa = desc->getPhysicalSegment(static_cast<IOByteCount>(offset + got),
+                                               &seg_len, kIOMemoryMapperNone);
+        if (pa < 0x80000000ULL || seg_len == 0u) return false;
+        uint64_t chunk = static_cast<uint64_t>(seg_len);
+        if (chunk > len - got) chunk = len - got;
+        memcpy(out + got, reinterpret_cast<const void *>(phystokv(static_cast<uint64_t>(pa))),
+               static_cast<size_t>(chunk));
+        got += chunk;
+    }
+    return true;
+}
+
+extern "C" int enuma_venus_desc_is_zero_frame(void *iomem_desc, uint64_t y_bytes, uint64_t total_bytes)
+{
+    IOMemoryDescriptor *desc = reinterpret_cast<IOMemoryDescriptor *>(iomem_desc);
+    if (!desc || y_bytes < 128u || total_bytes < y_bytes + 64u) return 0;
+    const uint64_t desc_len = static_cast<uint64_t>(desc->getLength());
+    if (desc_len < y_bytes + 64u) return 0;
+    uint8_t yh[64], ym[64], uvh[64];
+    if (!venus_desc_read_sample(desc, 0u, yh, 64u)) return 0;
+    if (!venus_desc_read_sample(desc, y_bytes / 2u, ym, 64u)) return 0;
+    if (!venus_desc_read_sample(desc, y_bytes, uvh, 64u)) return 0;
+    return enuma_venus_sample_is_all_zero(yh, ym, uvh, 64u);
+}
+
 extern "C" int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len)
 {
     if (!enuma_venus_is_ready() || !pkt || len == 0u) return -19;

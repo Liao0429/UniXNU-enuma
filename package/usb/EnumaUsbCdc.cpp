@@ -138,6 +138,7 @@ extern "C" volatile uint32_t vt_host_error_stage __attribute__((weak_import));
 extern "C" volatile int32_t vt_host_error_value __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_direct __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_copies __attribute__((weak_import));
+extern "C" volatile uint32_t vt_host_zero_frames __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_frames_dropped __attribute__((weak_import));
 extern "C" volatile uint32_t vt_host_last_msg __attribute__((weak_import));
 extern "C" volatile int32_t vt_host_last_dfrm_err __attribute__((weak_import));
@@ -3061,7 +3062,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         char line[256];
         if (&vt_paravirt_stage) {
             snprintf(line, sizeof(line),
-                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u dir=%u cp=%u drp=%u err=%u(%u:%d) lm=0x%x de=%d ic=%u\r\n",
+                     "VTPV stage=%u opens=%u msgs=%u sent=%u drop=%u sel0=%u sel3=%u sess=%u in=%u out=%u dir=%u cp=%u drp=%u zfrm=%u err=%u(%u:%d) lm=0x%x de=%d ic=%u\r\n",
                      vt_paravirt_stage, vt_paravirt_opens, vt_paravirt_messages,
                      vt_paravirt_sent, vt_paravirt_dropped,
                      vt_paravirt_selectors[0], vt_paravirt_selectors[3],
@@ -3071,6 +3072,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      &vt_host_direct ? vt_host_direct : 0u,
                      &vt_host_copies ? vt_host_copies : 0u,
                      &vt_host_frames_dropped ? vt_host_frames_dropped : 0u,
+                     &vt_host_zero_frames ? vt_host_zero_frames : 0u,
                      &vt_host_errors ? vt_host_errors : 0u,
                      &vt_host_error_stage ? vt_host_error_stage : 0u,
                      &vt_host_error_value ? vt_host_error_value : 0,

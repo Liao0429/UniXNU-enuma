@@ -658,3 +658,17 @@ int enuma_hfi_queue_read(uint8_t *base, uint32_t q_idx, uint8_t *out_pkt, size_t
     }
     return 0;
 }
+
+int enuma_venus_sample_is_all_zero(const uint8_t *y_head, const uint8_t *y_mid,
+                                   const uint8_t *uv_head, uint32_t sample_len)
+{
+    if (!y_head || !y_mid || !uv_head || sample_len == 0u) {
+        return 0;
+    }
+    for (uint32_t i = 0u; i < sample_len; ++i) {
+        if ((y_head[i] | y_mid[i] | uv_head[i]) != 0u) {
+            return 0;
+        }
+    }
+    return 1;
+}

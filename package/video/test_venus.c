@@ -206,6 +206,22 @@ int main(void)
         assert(opkt[20] == 0x02u && opkt[21] == 0x00u && opkt[22] == 0x00u && opkt[23] == 0x01u);
     }
 
+    /* All-zero NV12 green-frame detector */
+    {
+        uint8_t zeros[64];
+        uint8_t luma_blk[64];
+        uint8_t chroma_blk[64];
+        memset(zeros, 0, sizeof(zeros));
+        memset(luma_blk, 0x10, sizeof(luma_blk));   /* video-range black Y=16 */
+        memset(chroma_blk, 0x80, sizeof(chroma_blk)); /* neutral chroma UV=128 */
+        assert(enuma_venus_sample_is_all_zero(zeros, zeros, zeros, 64u) == 1);
+        assert(enuma_venus_sample_is_all_zero(luma_blk, luma_blk, chroma_blk, 64u) == 0);
+        assert(enuma_venus_sample_is_all_zero(luma_blk, zeros, zeros, 64u) == 0);
+        assert(enuma_venus_sample_is_all_zero(zeros, zeros, chroma_blk, 64u) == 0);
+        assert(enuma_venus_sample_is_all_zero(NULL, zeros, zeros, 64u) == 0);
+        assert(enuma_venus_sample_is_all_zero(zeros, zeros, zeros, 0u) == 0);
+    }
+
     free(qmem);
     printf("ALL VENUS CORE UNIT TESTS PASSED\n");
     return 0;
