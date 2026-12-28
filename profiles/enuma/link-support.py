@@ -37,6 +37,8 @@ GROUPS = {
     "vfs-attrlist": ("vfs_attrlist.o",),
     "vfs-syscalls": ("vfs_syscalls.o",),
     "kern-memorystatus": ("kern_memorystatus.o",),
+    "vm-compressor": ("vm_compressor.o",),
+    "vm-pageout": ("vm_pageout.o",),
     "kern-trustcache": ("kern_trustcache.o",),
     "mac-base": ("mac_base.o",),
     "hvg-sysctl": ("hvg_sysctl.o",),

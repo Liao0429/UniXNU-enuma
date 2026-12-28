@@ -53,10 +53,16 @@ static void test_prdt_packing(void)
     assert(prdt[3] == (256u * 1024u - 1u));
     assert(prdt[7] == (4096u - 1u));
 
-    /* Contiguous 1 MiB -> 4 PRDs */
+    /* Contiguous 768 KiB (max xfer cap) -> 3 PRDs (256 + 256 + 256 KiB) */
+    m.count = 192u;
+    for (uint32_t i = 0u; i < 192u; ++i) m.pas[i] = 0x120000000ULL + (uint64_t)i * 4096u;
+    assert(enuma_ufs_build_prdt(m.base_va, 768u * 1024u, &lim, mock_vtophys, &m, prdt) == 3u);
+    assert(ENUMA_UFS_XFER_MAX_BYTES == 768u * 1024u);
+
+    /* 1 MiB exceeds 768 KiB worst-case 4 KiB PRDT cap -> rejected cleanly */
     m.count = 256u;
     for (uint32_t i = 0u; i < 256u; ++i) m.pas[i] = 0x120000000ULL + (uint64_t)i * 4096u;
-    assert(enuma_ufs_build_prdt(m.base_va, 1024u * 1024u, &lim, mock_vtophys, &m, prdt) == 4u);
+    assert(enuma_ufs_build_prdt(m.base_va, 1024u * 1024u, &lim, mock_vtophys, &m, prdt) == 0u);
 
     /* Worst-case discontiguous 192 pages -> 192 PRDs (exact limit) */
     for (uint32_t i = 0u; i < 192u; ++i) m.pas[i] = 0x140000000ULL + (uint64_t)i * 8192u;

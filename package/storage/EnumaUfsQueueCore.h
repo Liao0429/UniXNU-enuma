@@ -26,8 +26,10 @@ extern "C" {
 #define ENUMA_UFS_PRDT_OFFSET       1024u
 #define ENUMA_UFS_MAX_PRDS          ((ENUMA_UFS_UCD_STRIDE - ENUMA_UFS_PRDT_OFFSET) / 16u) /* 192 */
 #define ENUMA_UFS_PRD_MAX_BYTES     (256u * 1024u)
-#define ENUMA_UFS_XFER_MAX_BYTES    (1024u * 1024u)
 #define ENUMA_UFS_PAGE_BYTES        4096u
+/* Cap per-slot transfer at ENUMA_UFS_MAX_PRDS * 4 KiB (768 KiB) so worst-case
+ * 4 KiB page fragmentation (256 segments/MiB) never overflows 192 PRDT entries. */
+#define ENUMA_UFS_XFER_MAX_BYTES    (ENUMA_UFS_MAX_PRDS * ENUMA_UFS_PAGE_BYTES)
 
 #define ENUMA_UFS_DIR_NONE          0u
 #define ENUMA_UFS_DIR_WRITE         1u

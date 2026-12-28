@@ -93,7 +93,7 @@ extern "C" bool sheng_sched_has_active_gpu_render(void) {
         ? __atomic_load_n(&enuma_adreno_ring0_fence_ptr, __ATOMIC_ACQUIRE) : nullptr;
     const uint32_t ring_sub = (&enuma_adreno_ring0_submitted)
         ? __atomic_load_n(&enuma_adreno_ring0_submitted, __ATOMIC_ACQUIRE) : 0u;
-    return (fp != nullptr) && (ring_sub != __atomic_load_n(fp, __ATOMIC_ACQUIRE));
+    return (fp != nullptr) && (ring_sub != __atomic_load_n(fp + 1, __ATOMIC_ACQUIRE));
 }
 extern "C" volatile uint32_t enuma_gpu_coherent_diag = 0u;
 extern "C" volatile uint32_t native_gpu_dcvs[15];
@@ -1948,7 +1948,7 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                     ? __atomic_load_n(&enuma_adreno_ring0_fence_ptr, __ATOMIC_ACQUIRE) : nullptr;
                                 const uint32_t ring_sub = (&enuma_adreno_ring0_submitted)
                                     ? __atomic_load_n(&enuma_adreno_ring0_submitted, __ATOMIC_ACQUIRE) : 0u;
-                                const bool ring_inflight = (fp != nullptr) && (ring_sub != __atomic_load_n(fp, __ATOMIC_ACQUIRE));
+                                const bool ring_inflight = (fp != nullptr) && (ring_sub != __atomic_load_n(fp + 1, __ATOMIC_ACQUIRE));
                                 inflight =
                                     __atomic_load_n(&native_adreno_metal_diag.inflight, __ATOMIC_RELAXED) |
                                     (ring_inflight ? 1u : 0u);

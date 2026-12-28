@@ -950,8 +950,14 @@ def transform_display_sources(native_src, enuma_src):
     )
     kick = one(
         kick,
+        "        noteSurface(surface,memory);\n",
+        "",
+    )
+    kick = one(
+        kick,
         "                noteScanTaken(request,directSlots[slot].memory);\n"
         "                native_legacy_swap_stage(1);\n",
+        "                noteSurface(surface,memory);\n"
         "                noteScanTaken(request,directSlots[slot].memory);\n"
         "                if(liveCopy.begin(&video)) liveCopy.complete();\n"
         "                native_legacy_swap_stage(1);\n",

@@ -34,6 +34,8 @@ REPLACEMENTS = {
     "bsd/DEVELOPMENT/vfs_attrlist.o": "vfs_attrlist.o",
     "bsd/DEVELOPMENT/vfs_syscalls.o": "vfs_syscalls.o",
     "bsd/DEVELOPMENT/kern_memorystatus.o": "kern_memorystatus.o",
+    "osfmk/DEVELOPMENT/vm_compressor.o": "vm_compressor.o",
+    "osfmk/DEVELOPMENT/vm_pageout.o": "vm_pageout.o",
     "bsd/DEVELOPMENT/kern_trustcache.o": "kern_trustcache.o",
     "security/DEVELOPMENT/mac_base.o": "mac_base.o",
     "bsd/DEVELOPMENT/hvg_sysctl.o": "hvg_sysctl.o",

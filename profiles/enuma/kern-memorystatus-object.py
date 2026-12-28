@@ -4,7 +4,7 @@
 Ports nuwa-jetsam-min-memlimit.patch from pubglite55/UniXNU-nuwa (commit 2b6a816,
 APSL-2.0 XNU patch) so daemons such as iconservicesagent are not repeatedly killed
 with REASON_JETSAM_PERPROCESSLIMIT (ns=1 code=0x7) on 210 GiB + 1536x2458 under Settings.
-Configurable via boot-arg jetsam-min-mb=<MB> (default 128, 0 disables).
+Configurable via boot-arg jetsam-min-mb=<MB> (default 256, 0 disables).
 """
 
 import argparse
@@ -40,6 +40,42 @@ def stage(text):
         " * jetsam crash-loops (REASON_JETSAM_PERPROCESSLIMIT). Override via jetsam-min-mb=<MB>.\n"
         " */\n"
         "static int32_t memorystatus_min_memlimit_mb = 256;\n\n"
+        "static bool\n"
+        "enuma_jetsam_is_protected_proc(proc_t p)\n"
+        "{\n"
+        "\tif (p == NULL) {\n"
+        "\t\treturn false;\n"
+        "\t}\n"
+        "\t/* Protect core system daemons (especially amfid in Band 0 idle-exitable\n"
+        "\t * on iPadOS 17.7.11) and Band >= 150 driver/system processes from Jetsam\n"
+        "\t * kills during transient video-switch or compressor spikes. */\n"
+        "\tif (p->p_memstat_effectivepriority >= JETSAM_PRIORITY_DRIVER_APPLE) {\n"
+        "\t\treturn true;\n"
+        "\t}\n"
+        "\tconst char *name = p->p_name;\n"
+        "\tif (name == NULL || name[0] == '\\0') {\n"
+        "\t\treturn false;\n"
+        "\t}\n"
+        "\tstatic const char *const kProtected[] = {\n"
+        "\t\t\"amfid\",\n"
+        "\t\t\"backboardd\",\n"
+        "\t\t\"SpringBoard\",\n"
+        "\t\t\"WindowServer\",\n"
+        "\t\t\"runningboardd\",\n"
+        "\t\t\"trustd\",\n"
+        "\t\t\"securityd\",\n"
+        "\t\t\"containermanagerd\",\n"
+        "\t\t\"lsd\",\n"
+        "\t\t\"mediaserverd\",\n"
+        "\t\t\"launchservicesd\",\n"
+        "\t};\n"
+        "\tfor (size_t k = 0; k < sizeof(kProtected) / sizeof(kProtected[0]); ++k) {\n"
+        "\t\tif (strcmp(name, kProtected[k]) == 0) {\n"
+        "\t\t\treturn true;\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\treturn false;\n"
+        "}\n\n"
         "__private_extern__ void\nmemorystatus_init(void)\n{\n",
     )
     text = replace_once(
@@ -123,6 +159,62 @@ def stage(text):
         text,
         "void\nproc_memstat_skip(proc_t p, boolean_t set)\n{\n#if DEVELOPMENT || DEBUG\n",
         "void\nproc_memstat_skip(proc_t p, boolean_t set)\n{\n#if 0 /* enuma: disable DEVELOPMENT P_MEMSTAT_SKIP exemption */\n",
+    )
+    # Wave 1 (#36/#37): never Jetsam-kill amfid or core system/driver daemons
+    # except under ZoneMapExhaustion (prevents code=0xb freeze on video stream switch).
+    text = replace_once(
+        text,
+        "\t\tif (p->p_memstat_state & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;   /* with lock held */\n"
+        "\t\t}\n",
+        "\t\tif (p->p_memstat_state & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;   /* with lock held */\n"
+        "\t\t}\n\n"
+        "\t\tif (cause != kMemorystatusKilledZoneMapExhaustion && enuma_jetsam_is_protected_proc(p)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tif (p->p_memstat_state & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n",
+        "\t\tif (p->p_memstat_state & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "\t\tif (cause != kMemorystatusKilledZoneMapExhaustion && enuma_jetsam_is_protected_proc(p)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tif (p->p_memstat_state  & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "\t\t/* skip if no limit set */\n",
+        "\t\tif (p->p_memstat_state  & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "\t\tif (enuma_jetsam_is_protected_proc(p)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "\t\t/* skip if no limit set */\n",
+    )
+    text = replace_once(
+        text,
+        "\t\tif (p->p_memstat_state  & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "#if CONFIG_FREEZE\n"
+        "\t\tif (consider_frozen_only && !(p->p_memstat_state & P_MEMSTAT_FROZEN)) {\n",
+        "\t\tif (p->p_memstat_state  & (P_MEMSTAT_ERROR | P_MEMSTAT_TERMINATED | P_MEMSTAT_SKIP)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "\t\tif (cause != kMemorystatusKilledZoneMapExhaustion && enuma_jetsam_is_protected_proc(p)) {\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n\n"
+        "#if CONFIG_FREEZE\n"
+        "\t\tif (consider_frozen_only && !(p->p_memstat_state & P_MEMSTAT_FROZEN)) {\n",
     )
     return text
 

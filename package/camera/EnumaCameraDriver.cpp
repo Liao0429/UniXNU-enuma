@@ -17,6 +17,7 @@ extern "C" {
 #include "EnumaGeniI2c.h"
 #include "Pm8008Regulator.h"
 #include "Sm8250Camss.h"
+#include "Ov8856Init.h"
 #include "../AppsSmmuLock.h"
 #include "EnumaCameraSensor.h"
 }
@@ -47,18 +48,75 @@ extern "C" {
 #define ENUMA_CAM_CPAS_TOP_SIZE         0x00001000ULL
 #define ENUMA_CAM_CPAS_HW_VERSION_OFF   0x0000u
 
-// SM8250 GCC camera branch CBCRs (from GCC base 0x00100000).
-#define ENUMA_GCC_CAMERA_AHB_CBCR       0x26008u
-#define ENUMA_GCC_CAMERA_XO_CBCR        0x2602Cu
+// SM8250 GCC camera branch CBCRs (from GCC base 0x00100000; verified vs T970Camera.cpp).
+#define ENUMA_GCC_CAMERA_AHB_CBCR       0x0B008u
+#define ENUMA_GCC_CAMERA_HF_AXI_CBCR    0x0B02Cu
+#define ENUMA_GCC_CAMERA_SF_AXI_CBCR    0x0B030u
 #define ENUMA_CBCR_CLK_ENABLE           (1u << 0)
 #define ENUMA_CBCR_CLK_OFF              (1u << 31)
 
-// SM8250 CAMCC status registers (from CAMCC base 0x0AD00000).
-#define ENUMA_CAMCC_CCI_0_CBCR          0xB0D8u
-#define ENUMA_CAMCC_CPAS_AHB_CBCR       0xB114u
-#define ENUMA_CAMCC_TITAN_TOP_GDSCR     0xB134u
-#define ENUMA_CAMCC_CCI_1_CBCR          0xB168u
+// SM8250 CAMCC registers (from CAMCC base 0x0AD00000; verified vs fdt-live.dts & T970Camera.cpp).
+#define ENUMA_CAMCC_MCLK_RCG(n)         (0x5000u + (0x1Cu * (n)))
+#define ENUMA_CAMCC_MCLK_CBCR(n)        (0x5018u + (0x1Cu * (n)))
+#define ENUMA_CAMCC_SLOW_AHB_RCG        0x7058u
+#define ENUMA_CAMCC_CCI_0_RCG           0xC0BCu
+#define ENUMA_CAMCC_CCI_0_CBCR          0xC0D4u
+#define ENUMA_CAMCC_CCI_1_RCG           0xC0D8u
+#define ENUMA_CAMCC_CCI_1_CBCR          0xC0F0u
+#define ENUMA_CAMCC_CPAS_AHB_CBCR       0xC0F4u
+#define ENUMA_CAMCC_CAMNOC_AXI_RCG      0xC0F8u
+#define ENUMA_CAMCC_CAMNOC_AXI_CBCR     0xC114u
+#define ENUMA_CAMCC_TITAN_TOP_GDSCR     0xC144u
+#define ENUMA_CAMCC_TITAN_TOP_CFG_GDSCR 0xC148u
+#define ENUMA_CAMCC_CORE_AHB_CBCR       0xC150u
+#define ENUMA_CAMCC_GDSC_CLK_CBCR       0xC16Cu
+#define ENUMA_GDSCR_SW_COLLAPSE         (1u << 0)
 #define ENUMA_GDSCR_PWR_ON              (1u << 31)
+
+// SM8250 RPMh cmd-db & apps_rsc (DRV2 TCS0) for shared camera VRM rails (ldoc1=1.8V VIO).
+#define ENUMA_CMD_DB_PHYS               0x80860000ULL
+#define ENUMA_CMD_DB_SIZE               0x00020000ULL
+#define ENUMA_APPS_RSC_PHYS             0x18220000ULL
+#define ENUMA_APPS_RSC_SIZE             0x00002000ULL
+
+// SM8250 Phase 2 capture clocks, MMIO, apps_smmu, and enuma pil_cdsp_region carve-out.
+#define ENUMA_CAM_REFGEN_PHYS           0x088E7000ULL
+#define ENUMA_CAM_REFGEN_SIZE           0x00001000ULL
+#define ENUMA_CAM_APPS_SMMU_PHYS        0x15000000ULL
+#define ENUMA_CAM_APPS_SMMU_SIZE        0x00100000ULL
+#define ENUMA_CAM_FRAME_PA              0x87800000ULL   // pil_cdsp_region (20 MiB, unused on enuma)
+#define ENUMA_CAM_FRAME_SIZE            0x00400000ULL   // map 4 MiB (>= 2048 * 1224 = 2.5 MiB)
+
+#define ENUMA_CAMCC_PLL0_MODE           0x0000u
+#define ENUMA_CAMCC_PLL0_L              0x0004u
+#define ENUMA_CAMCC_PLL0_CAL_L          0x0008u
+#define ENUMA_CAMCC_PLL0_USER_CTL       0x000Cu
+#define ENUMA_CAMCC_PLL0_USER_CTL_U     0x0010u
+#define ENUMA_CAMCC_PLL0_CONFIG_CTL     0x0018u
+#define ENUMA_CAMCC_PLL0_CONFIG_CTL_U   0x001Cu
+#define ENUMA_CAMCC_PLL0_CONFIG_CTL_U1  0x0020u
+#define ENUMA_CAMCC_PLL0_OPMODE         0x0038u
+#define ENUMA_CAMCC_PLL0_ALPHA          0x0040u
+
+#define ENUMA_CAMCC_CSI4PHYTIMER_RCG    0x6080u
+#define ENUMA_CAMCC_CSI4PHYTIMER_CBCR   0x6098u
+#define ENUMA_CAMCC_CSIPHY4_CBCR        0x609Cu
+#define ENUMA_CAMCC_CPHY_RX_RCG         0xA068u
+#define ENUMA_CAMCC_IFE_LITE_RCG        0xC000u
+#define ENUMA_CAMCC_IFE_LITE_CBCR       0xC018u
+#define ENUMA_CAMCC_IFE_LITE_CSID_RCG   0xC01Cu
+#define ENUMA_CAMCC_IFE_LITE_CSID_CBCR  0xC034u
+#define ENUMA_CAMCC_IFE_LITE_CPHY_CBCR  0xC03Cu
+#define ENUMA_CAMCC_IFE_LITE_AHB_CBCR   0xC040u
+#define ENUMA_CAMCC_IFE_LITE_AXI_CBCR   0xC044u
+
+// SM8250 CCI TLMM pins (verified from fdt-live.dts).
+#define ENUMA_CAM_CCI0_M0_SDA_GPIO      101u
+#define ENUMA_CAM_CCI0_M0_SCL_GPIO      102u
+#define ENUMA_CAM_CCI0_M1_SDA_GPIO      103u
+#define ENUMA_CAM_CCI0_M1_SCL_GPIO      104u
+#define ENUMA_CAM_CCI1_M1_SDA_GPIO      107u
+#define ENUMA_CAM_CCI1_M1_SCL_GPIO      108u
 
 #define ENUMA_CAM_BOOT_DELAY_MS         20000u          // 20 s delay: never impact boot/lockscreen
 #define ENUMA_CAM_CLK_POLL_LIMIT        2000u
@@ -74,6 +132,16 @@ extern "C" {
 //   [6] = pm8008_ldo_mask (read-only bitmask of enabled PM8008 LDOs L1..L7)
 //   [7] = ready (1 when safe hardware probe succeeded)
 volatile uint32_t enuma_cam_diag[8] = {};
+// Exported Phase 2 OV8856 capture diagnostics for USB CDC-ACM `cam`:
+//   [0] = c4_stage (positive = ok/done, negative = failed step)
+//   [1] = pll0_mode, [2] = refgen (BIAS_EN | BG_CTRL<<8)
+//   [3] = csid_hw_ver, [4] = csid_rx_irq, [5] = csid_total_pkts
+//   [6] = (ecc_stats & 0xFFFF) | ((crc_errs & 0xFFFF) << 16)
+//   [7] = csid_captured_long_hdr
+//   [8] = ife_hw_ver, [9] = ife_bus_irq
+//   [10] = bytes_written (sampled every 64th byte, *64)
+//   [11] = (mean) | (min << 8) | (max << 16) | ((smmu_fsr & 0xFF) << 24)
+volatile uint32_t enuma_cam_cap_diag[12] = {};
 }
 
 namespace {
@@ -265,6 +333,593 @@ static int pm8008_i2c_read_reg16(struct enuma_geni_i2c *bus, uint8_t slave_addr,
     return enuma_geni_i2c_read(bus, slave_addr, out_val, 1u);
 }
 
+static int pm8008_i2c_write_reg16(struct enuma_geni_i2c *bus, uint8_t slave_addr,
+                                  uint16_t reg, uint8_t val)
+{
+    if (!bus) return PM8008_ERR_INVAL;
+    uint8_t buf[3] = {
+        static_cast<uint8_t>((reg >> 8) & 0xFFu),
+        static_cast<uint8_t>(reg & 0xFFu),
+        val,
+    };
+    return enuma_geni_i2c_write(bus, slave_addr, buf, sizeof(buf), 0);
+}
+
+static int pm8008_cb_read(void *ctx, uint8_t slave, uint16_t reg, uint8_t *out_val)
+{
+    return pm8008_i2c_read_reg16(static_cast<struct enuma_geni_i2c *>(ctx), slave, reg, out_val);
+}
+
+static int pm8008_cb_write(void *ctx, uint8_t slave, uint16_t reg, uint8_t val)
+{
+    return pm8008_i2c_write_reg16(static_cast<struct enuma_geni_i2c *>(ctx), slave, reg, val);
+}
+
+static int pm8008_cb_set_en(void *, bool high)
+{
+    return cam_tlmm_config_pin(PM8008_GPIO_ENABLE, 0u,
+                               high ? ENUMA_CAM_TLMM_PULL_UP : ENUMA_CAM_TLMM_PULL_DOWN,
+                               ENUMA_CAM_TLMM_DRV_2MA, true, high);
+}
+
+static uint32_t cam_find_cmd_db_vrm_addr(const char *res_name)
+{
+    IOMemoryMap *map = nullptr;
+    volatile uint32_t *ptr = nullptr;
+    map = map_phys_window(ENUMA_CMD_DB_PHYS, ENUMA_CMD_DB_SIZE, &ptr);
+    if (!map || !ptr) return 0u;
+    const uint8_t *db = reinterpret_cast<const uint8_t *>(const_cast<const uint32_t *>(ptr));
+    auto rd16 = [](const uint8_t *p) -> uint16_t {
+        return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+    };
+    auto rd32 = [](const uint8_t *p) -> uint32_t {
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+               (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+    };
+    uint32_t addr = 0u;
+    if (rd32(db + 4u) == 0x0C0330DBu) {
+        for (unsigned s = 0u; s < 8u && addr == 0u; ++s) {
+            const uint8_t *rec = db + 8u + s * 16u;
+            uint16_t slv_id = rd16(rec);
+            uint16_t hdr_off = rd16(rec + 2u);
+            uint16_t cnt = rd16(rec + 6u);
+            if (slv_id == 0u) break;
+            size_t entries_at = 144u + static_cast<size_t>(hdr_off);
+            if (entries_at > ENUMA_CMD_DB_SIZE ||
+                static_cast<size_t>(cnt) * 24u > ENUMA_CMD_DB_SIZE - entries_at) {
+                break;
+            }
+            for (uint16_t i = 0u; i < cnt; ++i) {
+                const uint8_t *ent = db + entries_at + static_cast<size_t>(i) * 24u;
+                bool eq = true;
+                for (unsigned k = 0u; k < 8u; ++k) {
+                    char c = res_name[k];
+                    if (ent[k] != static_cast<uint8_t>(c)) { eq = false; break; }
+                    if (c == '\0') break;
+                }
+                if (eq) {
+                    addr = rd32(ent + 16u);
+                    break;
+                }
+            }
+        }
+    }
+    map->release();
+    return addr;
+}
+
+static bool cam_rpmh_vrm_vote(const char *res_name, uint32_t mv, bool enable)
+{
+    uint32_t addr = cam_find_cmd_db_vrm_addr(res_name);
+    if (addr == 0u) return false;
+    volatile uint32_t *rsc = nullptr;
+    IOMemoryMap *rsc_map = map_phys_window(ENUMA_APPS_RSC_PHYS, ENUMA_APPS_RSC_SIZE, &rsc);
+    if (!rsc_map || !rsc) return false;
+    const uint32_t tcs = 0x0D00u; // DRV2 TCS0
+    bool idle = false;
+    for (unsigned i = 0u; i < 500u; ++i) {
+        if ((rsc[(tcs + 0x18u) / 4u] & 1u) != 0u) { idle = true; break; }
+        IODelay(10u);
+    }
+    bool done = false;
+    if (idle) {
+        rsc[(tcs + 0x1Cu) / 4u] = 0u;                           // CMD_EN = 0
+        rsc[(tcs + 0x00u) / 4u] = rsc[(tcs + 0x00u) / 4u] | 1u; // IRQ_EN |= BIT(0)
+        rsc[(tcs + 0x08u) / 4u] = 1u;                           // IRQ_CLR = BIT(0)
+
+        // SM8250 RPMh RSC TCS CMD stride is 0x14 bytes (MSGID=+0, ADDR=+4, DATA=+8, STS=+C, RESP=+10).
+        if (mv > 0u && enable) {
+            rsc[(tcs + 0x30u) / 4u] = 0x00010108u;              // CMD0: VRM_VOLTAGE
+            rsc[(tcs + 0x34u) / 4u] = addr + 0x0u;
+            rsc[(tcs + 0x38u) / 4u] = mv;
+            rsc[(tcs + 0x44u) / 4u] = 0x00010108u;              // CMD1: VRM_ENABLE (+0x14)
+            rsc[(tcs + 0x48u) / 4u] = addr + 0x4u;
+            rsc[(tcs + 0x4Cu) / 4u] = 1u;
+            rsc[(tcs + 0x1Cu) / 4u] = 0x3u;                     // Enable CMD0 + CMD1
+        } else {
+            rsc[(tcs + 0x30u) / 4u] = 0x00010108u;              // CMD0: VRM_ENABLE
+            rsc[(tcs + 0x34u) / 4u] = addr + 0x4u;
+            rsc[(tcs + 0x38u) / 4u] = enable ? 1u : 0u;
+            rsc[(tcs + 0x1Cu) / 4u] = 0x1u;
+        }
+        cam_dsb();
+
+        // Exact SM8250 AMC trigger sequence (matches Sm8250LpassAudio.c & Sm8250Pcie2Modem.c).
+        uint32_t ctrl = rsc[(tcs + 0x14u) / 4u];
+        ctrl &= ~(1u << 24);
+        rsc[(tcs + 0x14u) / 4u] = ctrl;
+        ctrl &= ~(1u << 16);
+        rsc[(tcs + 0x14u) / 4u] = ctrl;
+        rsc[(tcs + 0x14u) / 4u] = (1u << 16);
+        rsc[(tcs + 0x14u) / 4u] = (1u << 16) | (1u << 24);      // AMC_MODE_EN | AMC_MODE_TRIGGER
+        cam_dsb();
+
+        for (unsigned i = 0u; i < 1000u; ++i) {
+            if ((rsc[(tcs + 0x04u) / 4u] & 1u) != 0u) {
+                done = true;
+                break;
+            }
+            IODelay(10u);
+        }
+        rsc[(tcs + 0x08u) / 4u] = 1u;                           // IRQ_CLR
+        rsc[(tcs + 0x1Cu) / 4u] = 0u;                           // CMD_EN = 0
+        rsc[(tcs + 0x00u) / 4u] = rsc[(tcs + 0x00u) / 4u] & ~1u;// IRQ_EN &= ~BIT(0)
+        cam_dsb();
+    }
+    rsc_map->release();
+    return done;
+}
+
+static bool cam_branch_on(volatile uint32_t *base, uint32_t cbcr)
+{
+    base[cbcr / 4u] = base[cbcr / 4u] | ENUMA_CBCR_CLK_ENABLE;
+    cam_dsb();
+    for (unsigned i = 0u; i < ENUMA_CAM_CLK_POLL_LIMIT; ++i) {
+        uint32_t v = base[cbcr / 4u];
+        if (v != 0xFFFFFFFFu && (v & ENUMA_CBCR_CLK_OFF) == 0u) return true;
+        IODelay(5u);
+    }
+    return false;
+}
+
+static void cam_branch_off(volatile uint32_t *base, uint32_t cbcr)
+{
+    base[cbcr / 4u] = base[cbcr / 4u] & ~ENUMA_CBCR_CLK_ENABLE;
+    cam_dsb();
+}
+
+static bool cam_root_xo(volatile uint32_t *camcc, uint32_t cmd)
+{
+    camcc[(cmd + 4u) / 4u] = 0u; // source=0 (XO 19.2 MHz), bypass
+    camcc[cmd / 4u] = camcc[cmd / 4u] | 1u;
+    cam_dsb();
+    for (unsigned i = 0u; i < ENUMA_CAM_CLK_POLL_LIMIT; ++i) {
+        if ((camcc[cmd / 4u] & 1u) == 0u) return true;
+        IODelay(5u);
+    }
+    return false;
+}
+
+static bool cam_root_set(volatile uint32_t *camcc, uint32_t cmd, uint32_t src, uint32_t hid)
+{
+    camcc[(cmd + 4u) / 4u] = (src << 8) | hid;
+    camcc[cmd / 4u] = camcc[cmd / 4u] | 1u;
+    cam_dsb();
+    for (unsigned i = 0u; i < ENUMA_CAM_CLK_POLL_LIMIT; ++i) {
+        if ((camcc[cmd / 4u] & 1u) == 0u) return true;
+        IODelay(5u);
+    }
+    return false;
+}
+
+static bool cam_pll0_on(volatile uint32_t *camcc)
+{
+    const uint32_t mode = camcc[ENUMA_CAMCC_PLL0_MODE / 4u];
+    const uint32_t opmode = camcc[ENUMA_CAMCC_PLL0_OPMODE / 4u];
+    if (!((opmode & 1u) != 0u && (mode & 1u) != 0u)) {
+        camcc[ENUMA_CAMCC_PLL0_L / 4u] = 0x3Eu;
+        camcc[ENUMA_CAMCC_PLL0_CAL_L / 4u] = 0x44u;
+        camcc[ENUMA_CAMCC_PLL0_ALPHA / 4u] = 0x8000u;
+        camcc[ENUMA_CAMCC_PLL0_CONFIG_CTL / 4u] = 0x20485699u;
+        camcc[ENUMA_CAMCC_PLL0_CONFIG_CTL_U / 4u] = 0x00002261u;
+        camcc[ENUMA_CAMCC_PLL0_CONFIG_CTL_U1 / 4u] = 0x329A699Cu;
+        camcc[ENUMA_CAMCC_PLL0_USER_CTL / 4u] = 0x00003100u;
+        camcc[ENUMA_CAMCC_PLL0_USER_CTL_U / 4u] = 0x00000805u;
+        camcc[ENUMA_CAMCC_PLL0_MODE / 4u] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u] | (1u << 23);
+        camcc[ENUMA_CAMCC_PLL0_MODE / 4u] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u] & ~1u;
+        camcc[ENUMA_CAMCC_PLL0_OPMODE / 4u] = 0u;
+        camcc[ENUMA_CAMCC_PLL0_MODE / 4u] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u] | (1u << 2);
+        camcc[ENUMA_CAMCC_PLL0_OPMODE / 4u] = 1u;
+        cam_dsb();
+        bool locked = false;
+        for (unsigned i = 0u; i < 2000u; ++i) {
+            if ((camcc[ENUMA_CAMCC_PLL0_MODE / 4u] & (1u << 31)) != 0u) {
+                locked = true;
+                break;
+            }
+            IODelay(5u);
+        }
+        enuma_cam_cap_diag[1] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u];
+        if (!locked) return false;
+        camcc[ENUMA_CAMCC_PLL0_USER_CTL / 4u] = camcc[ENUMA_CAMCC_PLL0_USER_CTL / 4u] | 7u;
+        camcc[ENUMA_CAMCC_PLL0_MODE / 4u] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u] | 1u;
+        cam_dsb();
+    }
+    enuma_cam_cap_diag[1] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u];
+    return true;
+}
+
+static void cam_pll0_off(volatile uint32_t *camcc)
+{
+    camcc[ENUMA_CAMCC_PLL0_MODE / 4u] = camcc[ENUMA_CAMCC_PLL0_MODE / 4u] & ~1u;
+    camcc[ENUMA_CAMCC_PLL0_OPMODE / 4u] = 0u;
+    cam_dsb();
+}
+
+struct CamSmmuState {
+    volatile uint32_t *va;
+    IOMemoryMap *map;
+    uint32_t shift;
+    uint32_t pages;
+    uint32_t bank;
+    uint32_t old_bank[3];
+    uint32_t slots[4];
+    uint32_t old_s2cr[4];
+    bool new_bank;
+};
+
+static bool cam_smmu_overlaps(uint32_t smr, uint32_t id, uint32_t mask)
+{
+    return (((id ^ (smr & 0x7FFFu)) & ~(((smr >> 16) & 0x7FFFu) | mask) & 0x7FFFu) == 0u);
+}
+
+static int cam_smmu_route_ife(CamSmmuState &s)
+{
+    s = {};
+    for (unsigned i = 0u; i < 4u; ++i) s.slots[i] = 0xFFFFu;
+    s.bank = 0xFFFFu;
+    s.map = map_phys_window(ENUMA_CAM_APPS_SMMU_PHYS, ENUMA_CAM_APPS_SMMU_SIZE, &s.va);
+    if (!s.map || !s.va) return -1;
+
+    auto sr = [&](uint32_t off) -> uint32_t { return s.va[off / 4u]; };
+    auto sw = [&](uint32_t off, uint32_t v) { s.va[off / 4u] = v; cam_dsb(); };
+    const uint32_t cr0 = sr(0x00u), id0 = sr(0x20u), id1 = sr(0x24u);
+    if ((cr0 & (1u << 3)) != 0u) return -2;
+    const uint32_t streams = id0 & 0xFFu;
+    const uint32_t banks = id1 & 0xFFu;
+    const uint32_t ns2 = (id1 >> 16) & 0xFFu;
+    s.shift = ((id1 >> 31) != 0u) ? 16u : 12u;
+    s.pages = 2u << ((id1 >> 28) & 7u);
+    auto cb_off = [&](uint32_t i) -> uint32_t { return (s.pages + i) << s.shift; };
+    if (streams == 0u || streams > 128u || banks == 0u || banks > 128u ||
+        cb_off(banks) > ENUMA_CAM_APPS_SMMU_SIZE) {
+        return -3;
+    }
+    static const uint32_t kSids[4] = { 0x800u, 0x801u, 0x840u, 0x841u };
+    const uint32_t kMask = 0x400u;
+    bool free_slot[128] = {};
+    bool used_bank[128] = {};
+    uint32_t shared_bank = 0xFFFFu;
+    uint32_t n_free = 0u;
+    for (uint32_t i = 0u; i < streams; ++i) {
+        uint32_t smr = sr(0x800u + 4u * i);
+        uint32_t s2cr = sr(0xC00u + 4u * i);
+        if ((smr & (1u << 31)) == 0u) {
+            free_slot[i] = true;
+            ++n_free;
+            continue;
+        }
+        bool tr = (((s2cr >> 16) & 3u) == 0u) && ((s2cr & 0xFFu) < banks);
+        uint32_t cb = s2cr & 0xFFu;
+        if (tr) used_bank[cb] = true;
+        for (uint32_t sid : kSids) {
+            if (cam_smmu_overlaps(smr, sid, kMask)) return -4;
+        }
+        // Never touch enuma active CBs (CB4 DPU, CB6 WiFi/USB, CB7 BB, CB8 Venus).
+        if (tr && shared_bank == 0xFFFFu && cb != 4u && cb != 6u && cb != 7u && cb != 8u &&
+            sr((1u << s.shift) + 4u * cb) == 0x10000u && (sr(cb_off(cb)) & 1u) == 0u) {
+            shared_bank = cb;
+        }
+    }
+    if (n_free < 4u) return -5;
+    if (shared_bank != 0xFFFFu) {
+        s.bank = shared_bank;
+    } else {
+        for (uint32_t i = ns2; i < banks; ++i) {
+            if (i == 4u || i == 6u || i == 7u || i == 8u) continue;
+            if (!used_bank[i] && (sr(cb_off(i)) & 1u) == 0u &&
+                (sr(cb_off(i) + 0x58u) & 0xC00001FEu) == 0u) {
+                s.bank = i;
+                break;
+            }
+        }
+        if (s.bank == 0xFFFFu) return -6;
+        s.old_bank[0] = sr(cb_off(s.bank));
+        s.old_bank[1] = sr((1u << s.shift) + 0x800u + 4u * s.bank);
+        s.old_bank[2] = sr((1u << s.shift) + 4u * s.bank);
+        s.new_bank = true;
+        sw(cb_off(s.bank), 0u);
+        sw((1u << s.shift) + 0x800u + 4u * s.bank, 1u);
+        sw((1u << s.shift) + 4u * s.bank, 0x10000u);
+        if (sr(cb_off(s.bank)) != 0u || sr((1u << s.shift) + 4u * s.bank) != 0x10000u) return -7;
+    }
+    uint32_t routed = 0u, next = 0u;
+    for (uint32_t n = 0u; n < 4u; ++n) {
+        while (next < streams && !free_slot[next]) ++next;
+        if (next >= streams) break;
+        uint32_t slot = next++;
+        s.slots[n] = slot;
+        s.old_s2cr[n] = sr(0xC00u + 4u * slot);
+        sw(0xC00u + 4u * slot, s.bank);
+        if ((sr(0xC00u + 4u * slot) & 0x300FFu) != s.bank) {
+            sw(0xC00u + 4u * slot, s.old_s2cr[n]);
+            s.slots[n] = 0xFFFFu;
+            continue;
+        }
+        uint32_t masked = 0x80000000u | (kMask << 16) | kSids[n];
+        sw(0x800u + 4u * slot, masked);
+        if (sr(0x800u + 4u * slot) == masked) {
+            routed |= (1u << n);
+            continue;
+        }
+        uint32_t exact = 0x80000000u | kSids[n];
+        sw(0x800u + 4u * slot, exact);
+        if (sr(0x800u + 4u * slot) == exact) {
+            routed |= (1u << n);
+            continue;
+        }
+        sw(0x800u + 4u * slot, 0u);
+        sw(0xC00u + 4u * slot, s.old_s2cr[n]);
+        s.slots[n] = 0xFFFFu;
+    }
+    return (routed != 0u) ? static_cast<int>(routed) : -9;
+}
+
+static uint32_t cam_smmu_unroute_ife(CamSmmuState &s)
+{
+    uint32_t fsr = 0u;
+    if (s.va) {
+        auto sr = [&](uint32_t off) -> uint32_t { return s.va[off / 4u]; };
+        auto sw = [&](uint32_t off, uint32_t v) { s.va[off / 4u] = v; cam_dsb(); };
+        if (s.bank != 0xFFFFu) {
+            fsr = sr(((s.pages + s.bank) << s.shift) + 0x58u);
+        }
+        for (uint32_t n = 0u; n < 4u; ++n) {
+            if (s.slots[n] == 0xFFFFu) continue;
+            sw(0x800u + 4u * s.slots[n], 0u);
+            sw(0xC00u + 4u * s.slots[n], s.old_s2cr[n]);
+            s.slots[n] = 0xFFFFu;
+        }
+        if (s.new_bank) {
+            sw((1u << s.shift) + 4u * s.bank, s.old_bank[2]);
+            sw((1u << s.shift) + 0x800u + 4u * s.bank, s.old_bank[1]);
+            sw((s.pages + s.bank) << s.shift, s.old_bank[0]);
+            s.new_bank = false;
+        }
+    }
+    if (s.map) {
+        s.map->release();
+        s.map = nullptr;
+        s.va = nullptr;
+    }
+    return fsr;
+}
+
+static void cam_capture_front_ov8856_one_frame(volatile uint32_t *camcc,
+                                               struct sm8250_cci *cci1)
+{
+    // Safe Phase 2 1-frame RAW10 capture on Front OV8856 (0x10) via CSIPHY4 + CSID-lite0 + IFE-lite0.
+    // All clocks, SMMU routes, and power rails are strictly torn down before return.
+    enuma_cam_cap_diag[0] = 1u;
+
+    // 1. Read-only refgen check + RPMh ldoa9 (1.2V mipi-csi-vdd).
+    volatile uint32_t *refgen = nullptr;
+    IOMemoryMap *refgen_map = map_phys_window(ENUMA_CAM_REFGEN_PHYS, ENUMA_CAM_REFGEN_SIZE, &refgen);
+    if (refgen_map && refgen) {
+        enuma_cam_cap_diag[2] = (refgen[0x08u / 4u] & 0xFFu) | ((refgen[0x14u / 4u] & 0xFFu) << 8);
+        refgen_map->release();
+    }
+    (void)cam_rpmh_vrm_vote("ldoa9", 1200u, true);
+    IODelay(1000u);
+
+    // 2. Lock CAMCC Lucid PLL0 (1200 MHz -> even 600, odd 400) and enable Phase 2 clocks.
+    if (!cam_pll0_on(camcc)) {
+        enuma_cam_cap_diag[0] = static_cast<uint32_t>(-2);
+        return;
+    }
+    enuma_cam_cap_diag[0] = 2u;
+
+    static const uint32_t kBranches[7] = {
+        ENUMA_CAMCC_CSIPHY4_CBCR,
+        ENUMA_CAMCC_CSI4PHYTIMER_CBCR,
+        ENUMA_CAMCC_IFE_LITE_AHB_CBCR,
+        ENUMA_CAMCC_IFE_LITE_AXI_CBCR,
+        ENUMA_CAMCC_IFE_LITE_CBCR,
+        ENUMA_CAMCC_IFE_LITE_CSID_CBCR,
+        ENUMA_CAMCC_IFE_LITE_CPHY_CBCR,
+    };
+    if (!cam_root_set(camcc, ENUMA_CAMCC_CPHY_RX_RCG, 3u, 1u) ||
+        !cam_root_set(camcc, ENUMA_CAMCC_CSI4PHYTIMER_RCG, 2u, 3u) ||
+        !cam_root_set(camcc, ENUMA_CAMCC_IFE_LITE_RCG, 3u, 1u) ||
+        !cam_root_set(camcc, ENUMA_CAMCC_IFE_LITE_CSID_RCG, 3u, 1u) ||
+        !cam_root_set(camcc, ENUMA_CAMCC_CAMNOC_AXI_RCG, 3u, 1u)) {
+        enuma_cam_cap_diag[0] = static_cast<uint32_t>(-3);
+        cam_pll0_off(camcc);
+        return;
+    }
+    for (uint32_t br : kBranches) {
+        if (!cam_branch_on(camcc, br)) {
+            enuma_cam_cap_diag[0] = static_cast<uint32_t>(-3);
+            for (uint32_t b2 : kBranches) cam_branch_off(camcc, b2);
+            (void)cam_root_xo(camcc, ENUMA_CAMCC_CAMNOC_AXI_RCG);
+            (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_CSID_RCG);
+            (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_RCG);
+            (void)cam_root_xo(camcc, ENUMA_CAMCC_CSI4PHYTIMER_RCG);
+            (void)cam_root_xo(camcc, ENUMA_CAMCC_CPHY_RX_RCG);
+            cam_pll0_off(camcc);
+            return;
+        }
+    }
+    enuma_cam_cap_diag[0] = 3u;
+
+    // 3. Map CSIPHY4, CSID-lite0, IFE-lite0, and pil_cdsp_region@0x87800000.
+    volatile uint32_t *phy4 = nullptr, *csid = nullptr, *ife = nullptr, *frame = nullptr;
+    IOMemoryMap *phy4_map = map_phys_window(SM8250_CSIPHY4_PHYS, SM8250_CSIPHY_SIZE, &phy4);
+    IOMemoryMap *csid_map = map_phys_window(SM8250_CSID_LITE0_PHYS, SM8250_CSID_LITE0_SIZE, &csid);
+    IOMemoryMap *ife_map = map_phys_window(SM8250_IFE_LITE0_PHYS, SM8250_IFE_LITE0_SIZE, &ife);
+    IOMemoryMap *frame_map = map_phys_window(ENUMA_CAM_FRAME_PA, ENUMA_CAM_FRAME_SIZE, &frame);
+    if (!phy4_map || !csid_map || !ife_map || !frame_map || !phy4 || !csid || !ife || !frame) {
+        if (frame_map) frame_map->release();
+        if (ife_map) ife_map->release();
+        if (csid_map) csid_map->release();
+        if (phy4_map) phy4_map->release();
+        for (uint32_t b2 : kBranches) cam_branch_off(camcc, b2);
+        (void)cam_root_xo(camcc, ENUMA_CAMCC_CAMNOC_AXI_RCG);
+        (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_CSID_RCG);
+        (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_RCG);
+        (void)cam_root_xo(camcc, ENUMA_CAMCC_CSI4PHYTIMER_RCG);
+        (void)cam_root_xo(camcc, ENUMA_CAMCC_CPHY_RX_RCG);
+        cam_pll0_off(camcc);
+        enuma_cam_cap_diag[0] = static_cast<uint32_t>(-4);
+        return;
+    }
+
+    enuma_cam_cap_diag[3] = csid[CSID_HW_VERSION / 4u];
+    enuma_cam_cap_diag[8] = ife[IFE_LITE_HW_VERSION / 4u];
+
+    const uint32_t stride = sm8250_raw10_stride_bytes(OV8856_MODE_WIDTH); // 2048
+    const uint32_t lines = OV8856_MODE_HEIGHT; // 1224
+    const uint32_t line_bytes = (OV8856_MODE_WIDTH * 10u) / 8u; // 2040
+    for (uint32_t i = 0u; i < (stride * lines) / 4u; ++i) {
+        frame[i] = 0xA5A5A5A5u;
+    }
+    cam_dsb();
+
+    // 4. Route msm_cam_smmu_ife SMRs to bypass CB (never touching CB4/6/7/8).
+    CamSmmuState smmu = {};
+    int smmu_rc = cam_smmu_route_ife(smmu);
+    if (smmu_rc < 0) {
+        enuma_cam_cap_diag[0] = static_cast<uint32_t>(-5);
+        enuma_cam_cap_diag[9] = static_cast<uint32_t>(smmu_rc);
+    } else {
+        enuma_cam_cap_diag[0] = 4u;
+        struct sm8250_mmio_ops phy_io = { const_cast<uint32_t *>(phy4), cam_mmio_rd32, cam_mmio_wr32, cam_delay_us };
+        struct sm8250_mmio_ops csid_io = { const_cast<uint32_t *>(csid), cam_mmio_rd32, cam_mmio_wr32, cam_delay_us };
+        struct sm8250_mmio_ops ife_io = { const_cast<uint32_t *>(ife), cam_mmio_rd32, cam_mmio_wr32, cam_delay_us };
+        struct sm8250_csiphy phy = {};
+        struct sm8250_csiphy_cfg phy_cfg = {
+            SM8250_CSIPHY_DPHY, OV8856_MODE_LANES, OV8856_MODE_LINK_MHZ, 0u
+        };
+        struct sm8250_camss_rdi_pipe pipe = {};
+        struct sm8250_rdi_format fmt = {
+            OV8856_MODE_WIDTH, OV8856_MODE_HEIGHT, MIPI_CSI2_DT_RAW10, 0u, 4u,
+            OV8856_MODE_LANES, SM8250_CSIPHY_DPHY
+        };
+        const uint64_t iovas[SM8250_CAMSS_RING_FRAMES] = {
+            ENUMA_CAM_FRAME_PA,
+            ENUMA_CAM_FRAME_PA + 0x00400000ULL,
+            ENUMA_CAM_FRAME_PA + 0x00800000ULL,
+            ENUMA_CAM_FRAME_PA + 0x00C00000ULL,
+        };
+        int rc = sm8250_csiphy_init(&phy, 4u, &phy_io, &phy_cfg);
+        if (rc == CAMSS_OK) rc = sm8250_rdi_pipe_init(&pipe, &csid_io, &ife_io);
+        if (rc == CAMSS_OK) rc = sm8250_rdi_ring_bind(&pipe, &fmt, iovas, stride * lines);
+        if (rc == CAMSS_OK) rc = sm8250_rdi_pipe_start(&pipe);
+        if (rc == CAMSS_OK) {
+            enuma_cam_cap_diag[0] = 5u;
+            // 5. Program OV8856 19.2 MHz 2-lane 1640x1232 (720 Mbps/lane) table & stream.
+            int s_rc = sm8250_cci_write_table(
+                cci1, 1u, OV8856_I2C_ADDR7,
+                SM8250_CCI_ADDR_16BIT, SM8250_CCI_DATA_8BIT,
+                k_ov8856_1640x1232_2lane,
+                sizeof(k_ov8856_1640x1232_2lane) / sizeof(k_ov8856_1640x1232_2lane[0]));
+            if (s_rc == CAMSS_OK) {
+                s_rc = sm8250_cci_write_reg(cci1, 1u, OV8856_I2C_ADDR7,
+                                            SM8250_CCI_ADDR_16BIT, OV8856_REG_STREAM_CTRL,
+                                            SM8250_CCI_DATA_8BIT, 1u);
+            }
+            if (s_rc == CAMSS_OK) {
+                enuma_cam_cap_diag[0] = 6u;
+                uint32_t rx_irq_seen = 0u, ife_irq_seen = 0u;
+                bool frame_done = false;
+                for (unsigned t = 0u; t < 200u; ++t) {
+                    IOSleep(5u);
+                    rx_irq_seen |= csid[CSID_CSI2_RX_IRQ_STATUS / 4u];
+                    uint32_t birq = ife[IFE_LITE_BUS_WR_IRQ_STATUS0 / 4u];
+                    ife_irq_seen |= birq;
+                    if (birq != 0u) {
+                        ife[IFE_LITE_BUS_WR_IRQ_CLEAR0 / 4u] = birq;
+                        ife[IFE_LITE_BUS_WR_IRQ_CMD / 4u] = 1u;
+                        cam_dsb();
+                    }
+                    if ((birq & IFE_LITE_IRQ_WM0_FRAME_DONE) != 0u) {
+                        frame_done = true;
+                        break;
+                    }
+                }
+                enuma_cam_cap_diag[4] = rx_irq_seen;
+                enuma_cam_cap_diag[5] = csid[CSID_CSI2_RX_TOTAL_PKTS / 4u];
+                enuma_cam_cap_diag[6] = (csid[CSID_CSI2_RX_ECC_STATS / 4u] & 0xFFFFu) |
+                                        ((csid[CSID_CSI2_RX_CRC_ERRS / 4u] & 0xFFFFu) << 16);
+                enuma_cam_cap_diag[7] = csid[CSID_CSI2_RX_CAPTURED_LONG / 4u];
+                enuma_cam_cap_diag[9] = ife_irq_seen;
+
+                // Stop OV8856 stream first.
+                (void)sm8250_cci_write_reg(cci1, 1u, OV8856_I2C_ADDR7,
+                                           SM8250_CCI_ADDR_16BIT, OV8856_REG_STREAM_CTRL,
+                                           SM8250_CCI_DATA_8BIT, 0u);
+                IOSleep(50u);
+
+                // Measure real pixels in uncached carve-out.
+                const volatile uint8_t *b = reinterpret_cast<const volatile uint8_t *>(frame);
+                uint64_t written = 0u, sum = 0u, n = 0u;
+                uint32_t lo = 255u, hi = 0u;
+                for (uint32_t y = 0u; y < lines; ++y) {
+                    for (uint32_t i = (y * 7u) % 64u; i < line_bytes; i += 64u) {
+                        if (b[y * stride + i] != 0xA5u) ++written;
+                    }
+                }
+                for (uint32_t y = 0u; y < lines; y += 8u) {
+                    for (uint32_t xp = 0u; xp < OV8856_MODE_WIDTH; xp += 8u) {
+                        uint32_t v = b[y * stride + (xp / 4u) * 5u + (xp % 4u)];
+                        sum += v;
+                        ++n;
+                        if (v < lo) lo = v;
+                        if (v > hi) hi = v;
+                    }
+                }
+                enuma_cam_cap_diag[10] = static_cast<uint32_t>(written * 64u);
+                enuma_cam_cap_diag[11] = (n ? static_cast<uint32_t>(sum / n) : 0u) |
+                                         (lo << 8) | (hi << 16);
+                enuma_cam_cap_diag[0] = frame_done ? 7u : 6u;
+            } else {
+                enuma_cam_cap_diag[0] = static_cast<uint32_t>(-7);
+                enuma_cam_cap_diag[9] = static_cast<uint32_t>(s_rc);
+            }
+        } else {
+            enuma_cam_cap_diag[0] = static_cast<uint32_t>(-6);
+            enuma_cam_cap_diag[9] = static_cast<uint32_t>(rc);
+        }
+        (void)sm8250_rdi_pipe_stop(&pipe);
+        (void)sm8250_csiphy_deinit(&phy);
+    }
+
+    uint32_t fsr = cam_smmu_unroute_ife(smmu);
+    enuma_cam_cap_diag[11] = (enuma_cam_cap_diag[11] & 0x00FFFFFFu) | ((fsr & 0xFFu) << 24);
+
+    frame_map->release();
+    ife_map->release();
+    csid_map->release();
+    phy4_map->release();
+
+    for (uint32_t b2 : kBranches) cam_branch_off(camcc, b2);
+    (void)cam_root_xo(camcc, ENUMA_CAMCC_CAMNOC_AXI_RCG);
+    (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_CSID_RCG);
+    (void)cam_root_xo(camcc, ENUMA_CAMCC_IFE_LITE_RCG);
+    (void)cam_root_xo(camcc, ENUMA_CAMCC_CSI4PHYTIMER_RCG);
+    (void)cam_root_xo(camcc, ENUMA_CAMCC_CPHY_RX_RCG);
+    cam_pll0_off(camcc);
+}
 static int cam_probe_pm8008_readonly(void)
 {
     // Assert PM8008 enable GPIO 76 high (per fdt-live.dts pm8008_active) before I2C access.
@@ -285,7 +940,6 @@ static int cam_probe_pm8008_readonly(void)
     rc = pm8008_i2c_read_reg16(&g_cam.pm8008_bus, PM8008_I2C_ADDR_CHIP,
                                PM8008_REVID_PERIPH_TYPE, &periph_type);
     if (rc != 0) {
-        // Leave PM8008 disabled if I2C probe fails.
         (void)cam_tlmm_config_pin(PM8008_GPIO_ENABLE, 0u,
                                   ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA,
                                   true, false);
@@ -311,72 +965,245 @@ static int cam_probe_pm8008_readonly(void)
         return PM8008_ERR_NODEV;
     }
 
-    // Read-only query of LDO L1..L7 enable bits on slave 0x09 (never enables any rail).
-    uint32_t ldo_mask = 0u;
-    for (unsigned i = 1u; i <= PM8008_LDO_COUNT; ++i) {
-        const struct pm8008_ldo_spec *spec = pm8008_get_ldo_spec(static_cast<enum pm8008_ldo_id>(i));
-        if (!spec) continue;
-        uint8_t en_reg = 0u;
-        if (pm8008_i2c_read_reg16(&g_cam.pm8008_bus, PM8008_I2C_ADDR_REGULATOR,
-                                  static_cast<uint16_t>(spec->base_reg + PM8008_LDO_ENABLE_OFF),
-                                  &en_reg) == 0) {
-            if ((en_reg & PM8008_LDO_ENABLE_BIT) != 0u) {
-                ldo_mask |= (1u << (i - 1u));
-            }
-        }
-    }
-    enuma_cam_diag[6] = ldo_mask;
     g_cam.pm8008_ok = true;
     return PM8008_OK;
 }
 
-static int cam_probe_gcc_camcc_and_camss(const struct enuma_geni_io *gcc_io)
+static int cam_probe_gcc_camcc_and_sensors(void)
 {
-    // Safe clock vote on GCC_CAMERA_AHB_CBCR (0x26008) & check GCC_CAMERA_XO_CBCR (0x2602C).
-    // NEVER touch CAMCC (0x0AD0xxxx) unless BOTH AHB and XO clocks are running (MMCX powered),
-    // otherwise SM8250 raises an immediate NoC SError panic.
-    enuma_gcc_vote_bits(gcc_io, ENUMA_GCC_CAMERA_AHB_CBCR, ENUMA_CBCR_CLK_ENABLE);
+    volatile uint32_t *gcc = g_cam.win.gcc;
+    volatile uint32_t *camcc = g_cam.win.camcc;
 
-    bool ahb_on = false;
-    for (unsigned i = 0u; i < ENUMA_CAM_CLK_POLL_LIMIT; ++i) {
-        uint32_t cbcr = gcc_io->rd(gcc_io->ctx, ENUMA_GCC_CAMERA_AHB_CBCR);
-        if (cbcr != 0xFFFFFFFFu && (cbcr & ENUMA_CBCR_CLK_OFF) == 0u) {
-            ahb_on = true;
+    // 1. Verified SM8250 GCC camera clocks (0x0B008 AHB, 0x0B02C HF_AXI, 0x0B030 SF_AXI).
+    if (!cam_branch_on(gcc, ENUMA_GCC_CAMERA_AHB_CBCR)) {
+        return CAMSS_ERR_TIMEOUT;
+    }
+    gcc[ENUMA_GCC_CAMERA_HF_AXI_CBCR / 4u] |= ENUMA_CBCR_CLK_ENABLE;
+    gcc[ENUMA_GCC_CAMERA_SF_AXI_CBCR / 4u] |= ENUMA_CBCR_CLK_ENABLE;
+    cam_dsb();
+
+    // 2. Enable TITAN_TOP_GDSC (0xC144) and poll PWR_ON / CFG_GDSCR[16].
+    uint32_t gdscr = camcc[ENUMA_CAMCC_TITAN_TOP_GDSCR / 4u];
+    if ((gdscr & ENUMA_GDSCR_SW_COLLAPSE) != 0u) {
+        camcc[ENUMA_CAMCC_TITAN_TOP_GDSCR / 4u] = gdscr & ~ENUMA_GDSCR_SW_COLLAPSE;
+        cam_dsb();
+    }
+    bool gdsc_on = false;
+    for (unsigned i = 0u; i < 500u; ++i) {
+        uint32_t g = camcc[ENUMA_CAMCC_TITAN_TOP_GDSCR / 4u];
+        uint32_t c = camcc[ENUMA_CAMCC_TITAN_TOP_CFG_GDSCR / 4u];
+        if ((g & ENUMA_GDSCR_PWR_ON) != 0u || (c & (1u << 16)) != 0u) {
+            gdsc_on = true;
             break;
         }
         IODelay(10u);
     }
-    if (!ahb_on) {
+    if (!gdsc_on) {
         return CAMSS_ERR_TIMEOUT;
     }
 
-    const uint32_t xo_cbcr = gcc_io->rd(gcc_io->ctx, ENUMA_GCC_CAMERA_XO_CBCR);
-    if (xo_cbcr == 0xFFFFFFFFu || (xo_cbcr & ENUMA_CBCR_CLK_OFF) != 0u) {
-        enuma_cam_diag[0] = 4u;
-        enuma_cam_diag[5] = 0u;
-        return CAMSS_OK;
+    // 3. Root clocks on XO 19.2 MHz (no PLL0 needed for Phase 1 ID probe).
+    if (!cam_root_xo(camcc, ENUMA_CAMCC_SLOW_AHB_RCG) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_CAMNOC_AXI_RCG) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_CCI_0_RCG) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_CCI_1_RCG) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_MCLK_RCG(0u)) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_MCLK_RCG(1u)) ||
+        !cam_root_xo(camcc, ENUMA_CAMCC_MCLK_RCG(3u))) {
+        return CAMSS_ERR_TIMEOUT;
     }
 
+    if (!cam_branch_on(camcc, ENUMA_CAMCC_GDSC_CLK_CBCR) ||
+        !cam_branch_on(camcc, ENUMA_CAMCC_CORE_AHB_CBCR) ||
+        !cam_branch_on(camcc, ENUMA_CAMCC_CPAS_AHB_CBCR) ||
+        !cam_branch_on(camcc, ENUMA_CAMCC_CAMNOC_AXI_CBCR) ||
+        !cam_branch_on(camcc, ENUMA_CAMCC_CCI_0_CBCR) ||
+        !cam_branch_on(camcc, ENUMA_CAMCC_CCI_1_CBCR)) {
+        return CAMSS_ERR_TIMEOUT;
+    }
     g_cam.camcc_clocked = true;
     enuma_cam_diag[0] = 4u;
+    enuma_cam_diag[5] = g_cam.win.cpas[ENUMA_CAM_CPAS_HW_VERSION_OFF / 4u];
 
-    // Read-only verify of CAMCC TITAN_TOP GDSC & CPAS/CCI branch clock status.
-    // CRITICAL SAFETY: Only read 0x0AC4xxxx (CAM_CPAS / CCI0 / CCI1) if TITAN_TOP_GDSCR.PWR_ON
-    // is already asserted and the corresponding branch CBCR has CLK_OFF == 0, avoiding SError.
-    const uint32_t gdscr     = g_cam.win.camcc[ENUMA_CAMCC_TITAN_TOP_GDSCR / 4u];
-    const uint32_t cpas_cbcr = g_cam.win.camcc[ENUMA_CAMCC_CPAS_AHB_CBCR / 4u];
-    const uint32_t cci0_cbcr = g_cam.win.camcc[ENUMA_CAMCC_CCI_0_CBCR / 4u];
+    // 4. Vote shared VIO 1.8V (pm8150a_l1 = ldoc1) & PM8008 L1/L2 parent (pm8150a_s8 = smpc8).
+    bool vio_ok = cam_rpmh_vrm_vote("ldoc1", 1800u, true);
+    (void)cam_rpmh_vrm_vote("smpc8", 1352u, true);
+    if (!vio_ok) {
+        IOLog("EnumaCamera: ldoc1 (1.8V VIO) RPMh vote failed\n");
+    }
+    IODelay(2000u);
 
-    uint32_t camss_ver = 0u;
-    if (gdscr != 0xFFFFFFFFu && (gdscr & ENUMA_GDSCR_PWR_ON) != 0u) {
-        if (cpas_cbcr != 0xFFFFFFFFu && (cpas_cbcr & ENUMA_CBCR_CLK_OFF) == 0u) {
-            camss_ver = g_cam.win.cpas[ENUMA_CAM_CPAS_HW_VERSION_OFF / 4u];
-        } else if (cci0_cbcr != 0xFFFFFFFFu && (cci0_cbcr & ENUMA_CBCR_CLK_OFF) == 0u) {
-            camss_ver = g_cam.win.cci0[CCI_HW_VERSION / 4u];
-        }
+    // Configure CCI0/CCI1 TLMM pins (func 1 = cci_i2c).
+    const uint32_t cci_pins[6] = {
+        ENUMA_CAM_CCI0_M0_SDA_GPIO, ENUMA_CAM_CCI0_M0_SCL_GPIO,
+        ENUMA_CAM_CCI0_M1_SDA_GPIO, ENUMA_CAM_CCI0_M1_SCL_GPIO,
+        ENUMA_CAM_CCI1_M1_SDA_GPIO, ENUMA_CAM_CCI1_M1_SCL_GPIO,
+    };
+    for (unsigned i = 0u; i < 6u; ++i) {
+        (void)cam_tlmm_config_pin(cci_pins[i], 1u, ENUMA_CAM_TLMM_PULL_UP,
+                                  ENUMA_CAM_TLMM_DRV_2MA, false, false);
     }
 
-    enuma_cam_diag[5] = camss_ver;
+    // 5. Initialize PM8008 ops & SM8250 CCI0/CCI1.
+    struct pm8008_i2c_ops pm_ops = {
+        &g_cam.pm8008_bus,
+        pm8008_cb_write,
+        pm8008_cb_read,
+        pm8008_cb_set_en,
+        cam_delay_us,
+    };
+    struct pm8008_dev pm_dev = {};
+    uint32_t ldo_mask = 0u;
+    bool pm_inited = (g_cam.pm8008_ok && pm8008_init(&pm_dev, &pm_ops) == PM8008_OK);
+
+    struct sm8250_mmio_ops cci0_io = { const_cast<uint32_t *>(g_cam.win.cci0), cam_mmio_rd32, cam_mmio_wr32, cam_delay_us };
+    struct sm8250_mmio_ops cci1_io = { const_cast<uint32_t *>(g_cam.win.cci1), cam_mmio_rd32, cam_mmio_wr32, cam_delay_us };
+    struct sm8250_cci cci0 = {}, cci1 = {};
+    bool cci0_ok = (sm8250_cci_init(&cci0, 0u, &cci0_io) == CAMSS_OK);
+    bool cci1_ok = (sm8250_cci_init(&cci1, 1u, &cci1_io) == CAMSS_OK);
+
+    // Override both CCI masters to verified 19.2 MHz standard mode (100 kHz).
+    auto set_cci_19m2_100k = [](volatile uint32_t *base, uint32_t m) {
+        base[CCI_I2C_M_SCL_CTL(m) / 4u]   = (78u << 16) | 114u;
+        base[CCI_I2C_M_SDA_CTL_0(m) / 4u] = (28u << 16) | 28u;
+        base[CCI_I2C_M_SDA_CTL_1(m) / 4u] = (10u << 16) | 77u;
+        base[CCI_I2C_M_SDA_CTL_2(m) / 4u] = 118u;
+        base[CCI_I2C_M_MISC_CTL(m) / 4u]  = (0u << 8) | (6u << 4) | 1u;
+        cam_dsb();
+    };
+    if (cci0_ok) { set_cci_19m2_100k(g_cam.win.cci0, 0u); set_cci_19m2_100k(g_cam.win.cci0, 1u); }
+    if (cci1_ok) { set_cci_19m2_100k(g_cam.win.cci1, 0u); set_cci_19m2_100k(g_cam.win.cci1, 1u); }
+
+    // 6. Probe Front sensor (OV8856: CCI1 M1, MCLK3 GPIO 97, RESET GPIO 109, PM8008 L1 1.2V + L5 2.8V).
+    if (pm_inited && cci1_ok) {
+        int r1 = pm8008_ldo_set_voltage_mv(&pm_dev, PM8008_LDO1, 1200u, nullptr);
+        if (r1 == PM8008_OK) r1 = pm8008_ldo_enable(&pm_dev, PM8008_LDO1);
+        int r5 = pm8008_ldo_set_voltage_mv(&pm_dev, PM8008_LDO5, 2800u, nullptr);
+        if (r5 == PM8008_OK) r5 = pm8008_ldo_enable(&pm_dev, PM8008_LDO5);
+        if (r1 == PM8008_OK) ldo_mask |= (1u << 0);
+        if (r5 == PM8008_OK) ldo_mask |= (1u << 4);
+        (void)cam_tlmm_config_pin(ENUMA_CAM_FRONT_MCLK_GPIO, 1u, ENUMA_CAM_TLMM_PULL_NONE, 1u, false, false);
+        (void)cam_branch_on(camcc, ENUMA_CAMCC_MCLK_CBCR(3u));
+        IODelay(3000u);
+        (void)cam_tlmm_config_pin(ENUMA_CAM_FRONT_RESET_GPIO, 0u, ENUMA_CAM_TLMM_PULL_NONE, ENUMA_CAM_TLMM_DRV_2MA, true, true);
+        IODelay(15000u);
+
+        uint16_t hi = 0u, lo = 0u;
+        if (sm8250_cci_read_reg(&cci1, 1u, OV8856_I2C_ADDR7, SM8250_CCI_ADDR_16BIT,
+                                OV8856_REG_CHIP_ID_HI, SM8250_CCI_DATA_8BIT, &hi) == CAMSS_OK &&
+            sm8250_cci_read_reg(&cci1, 1u, OV8856_I2C_ADDR7, SM8250_CCI_ADDR_16BIT,
+                                OV8856_REG_CHIP_ID_LO, SM8250_CCI_DATA_8BIT, &lo) == CAMSS_OK) {
+            uint32_t fid = ((hi & 0xFFu) << 8) | (lo & 0xFFu);
+            enuma_cam_diag[3] = fid;
+            if (fid == OV8856_CHIP_ID) {
+                cam_capture_front_ov8856_one_frame(camcc, &cci1);
+            }
+        } else {
+            // Safe CCI1 M1 fallback scan (0x08..0x77 skipping 0x50..0x5F EEPROMs)
+            for (uint8_t a = 0x08u; a <= 0x77u; ++a) {
+                if (a >= 0x50u && a <= 0x5Fu) continue;
+                uint16_t v = 0u, v2 = 0u;
+                if (sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x300Bu, SM8250_CCI_DATA_8BIT, &v) == CAMSS_OK &&
+                    sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x300Cu, SM8250_CCI_DATA_8BIT, &v2) == CAMSS_OK &&
+                    ((v & 0xFFu) | (v2 & 0xFFu)) != 0u) {
+                    enuma_cam_diag[3] = (0x80000000u | (static_cast<uint32_t>(a) << 16) | ((v & 0xFFu) << 8) | (v2 & 0xFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x0000u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[3] = (0x81000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x0016u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[3] = (0x82000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x0F16u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[3] = (0x83000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci1, 1u, a, SM8250_CCI_ADDR_16BIT, 0x300Au, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK) {
+                    enuma_cam_diag[3] = (0x84000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+            }
+        }
+
+        // Strict reverse power-down immediately after probe.
+        (void)cam_tlmm_config_pin(ENUMA_CAM_FRONT_RESET_GPIO, 0u, ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA, true, false);
+        cam_branch_off(camcc, ENUMA_CAMCC_MCLK_CBCR(3u));
+        (void)cam_tlmm_config_pin(ENUMA_CAM_FRONT_MCLK_GPIO, 0u, ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA, true, false);
+        (void)pm8008_ldo_disable(&pm_dev, PM8008_LDO5);
+        (void)pm8008_ldo_disable(&pm_dev, PM8008_LDO1);
+    }
+
+    // 7. Probe Rear Main sensor (CCI0 M0, MCLK0 GPIO 94, RESET GPIO 93, PM8008 L2 1.2V + L7 2.8V).
+    if (pm_inited && cci0_ok) {
+        int r2 = pm8008_ldo_set_voltage_mv(&pm_dev, PM8008_LDO2, 1200u, nullptr);
+        if (r2 == PM8008_OK) r2 = pm8008_ldo_enable(&pm_dev, PM8008_LDO2);
+        int r7 = pm8008_ldo_set_voltage_mv(&pm_dev, PM8008_LDO7, 2800u, nullptr);
+        if (r7 == PM8008_OK) r7 = pm8008_ldo_enable(&pm_dev, PM8008_LDO7);
+        if (r2 == PM8008_OK) ldo_mask |= (1u << 1);
+        if (r7 == PM8008_OK) ldo_mask |= (1u << 6);
+        (void)cam_tlmm_config_pin(ENUMA_CAM_REAR_MAIN_MCLK_GPIO, 1u, ENUMA_CAM_TLMM_PULL_NONE, 1u, false, false);
+        (void)cam_branch_on(camcc, ENUMA_CAMCC_MCLK_CBCR(0u));
+        IODelay(3000u);
+        (void)cam_tlmm_config_pin(ENUMA_CAM_REAR_MAIN_RESET_GPIO, 0u, ENUMA_CAM_TLMM_PULL_NONE, ENUMA_CAM_TLMM_DRV_2MA, true, true);
+        IODelay(15000u);
+
+        uint16_t bank = 0u, hi = 0u, lo = 0u;
+        if (sm8250_cci_read_reg(&cci0, 0u, OV50C40_I2C_ADDR7, SM8250_CCI_ADDR_16BIT,
+                                OV50C40_REG_CHIP_ID_BANK, SM8250_CCI_DATA_8BIT, &bank) == CAMSS_OK &&
+            sm8250_cci_read_reg(&cci0, 0u, OV50C40_I2C_ADDR7, SM8250_CCI_ADDR_16BIT,
+                                OV50C40_REG_CHIP_ID_HI, SM8250_CCI_DATA_8BIT, &hi) == CAMSS_OK &&
+            sm8250_cci_read_reg(&cci0, 0u, OV50C40_I2C_ADDR7, SM8250_CCI_ADDR_16BIT,
+                                OV50C40_REG_CHIP_ID_LO, SM8250_CCI_DATA_8BIT, &lo) == CAMSS_OK) {
+            enuma_cam_diag[4] = ((bank & 0xFFu) << 16) | ((hi & 0xFFu) << 8) | (lo & 0xFFu);
+        } else {
+            // Safe CCI0 M0 fallback scan (0x08..0x77 skipping 0x50..0x5F EEPROMs)
+            for (uint8_t a = 0x08u; a <= 0x77u; ++a) {
+                if (a >= 0x50u && a <= 0x5Fu) continue;
+                uint16_t v = 0u, v2 = 0u;
+                if (sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x300Bu, SM8250_CCI_DATA_8BIT, &v) == CAMSS_OK &&
+                    sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x300Cu, SM8250_CCI_DATA_8BIT, &v2) == CAMSS_OK &&
+                    ((v & 0xFFu) | (v2 & 0xFFu)) != 0u) {
+                    enuma_cam_diag[4] = (0x80000000u | (static_cast<uint32_t>(a) << 16) | ((v & 0xFFu) << 8) | (v2 & 0xFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x0000u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[4] = (0x81000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x0016u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[4] = (0x82000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x0F16u, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK && v != 0u) {
+                    enuma_cam_diag[4] = (0x83000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+                if (sm8250_cci_read_reg(&cci0, 0u, a, SM8250_CCI_ADDR_16BIT, 0x300Au, SM8250_CCI_DATA_16BIT, &v) == CAMSS_OK) {
+                    enuma_cam_diag[4] = (0x84000000u | (static_cast<uint32_t>(a) << 16) | (v & 0xFFFFu));
+                    break;
+                }
+            }
+        }
+
+        // Strict reverse power-down immediately after probe.
+        (void)cam_tlmm_config_pin(ENUMA_CAM_REAR_MAIN_RESET_GPIO, 0u, ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA, true, false);
+        cam_branch_off(camcc, ENUMA_CAMCC_MCLK_CBCR(0u));
+        (void)cam_tlmm_config_pin(ENUMA_CAM_REAR_MAIN_MCLK_GPIO, 0u, ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA, true, false);
+        (void)pm8008_ldo_disable(&pm_dev, PM8008_LDO7);
+        (void)pm8008_ldo_disable(&pm_dev, PM8008_LDO2);
+    }
+
+    enuma_cam_diag[6] = ldo_mask;
+    // Strict idle/sleep power safety: disable all PM8008 LDOs, pull GPIO 76 low, gate CCI branches.
+    if (pm_inited) {
+        (void)pm8008_disable_all(&pm_dev);
+    }
+    (void)cam_tlmm_config_pin(PM8008_GPIO_ENABLE, 0u, ENUMA_CAM_TLMM_PULL_DOWN, ENUMA_CAM_TLMM_DRV_2MA, true, false);
+    cam_branch_off(camcc, ENUMA_CAMCC_CCI_0_CBCR);
+    cam_branch_off(camcc, ENUMA_CAMCC_CCI_1_CBCR);
     enuma_cam_diag[0] = 5u;
     return CAMSS_OK;
 }
@@ -448,8 +1275,8 @@ static void camera_probe_worker(void *, wait_result_t)
         enuma_cam_diag[0] = 3u;
     }
 
-    // Step 2: Safe GCC camera AHB vote + CAMCC / CamSS HW version check.
-    int camss_rc = cam_probe_gcc_camcc_and_camss(&gcc_io);
+    // Step 2: SM8250 GCC/CAMCC clocks, PM8008 per-slot LDOs, CCI v1.7 real chip-ID probe, reverse power-down.
+    int camss_rc = cam_probe_gcc_camcc_and_sensors();
     if (camss_rc != CAMSS_OK && rc == PM8008_OK) {
         rc = camss_rc;
     }

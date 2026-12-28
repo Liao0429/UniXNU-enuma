@@ -27,7 +27,11 @@ _Static_assert(SM8250_IFE_LITE0_PHYS == 0x0ACD9000ULL, "IFE-lite0 must be 0xacd9
 _Static_assert(SM8250_CSID_LITE0_PHYS == 0x0ACD9200ULL, "CSID-lite0 must be 0xacd9200");
 _Static_assert(ENUMA_CAM_REAR_MAIN_MCLK_GPIO == 94u, "Rear Main MCLK0 must be GPIO 94");
 _Static_assert(ENUMA_CAM_REAR_MAIN_RESET_GPIO == 93u, "Rear Main RESET0 must be GPIO 93");
-_Static_assert(ENUMA_CAM_REAR_DEPTH_MCLK_GPIO == 95u, "Rear Depth MCLK2 must be GPIO 95");
+_Static_assert(ENUMA_CAM_REAR_DEPTH_MCLK_GPIO == 95u, "Rear Depth MCLK1 must be GPIO 95");
+_Static_assert(CCI_QUEUE_START == 0x0008u, "SM8250 CCI QUEUE_START must be 0x008");
+_Static_assert(CCI_I2C_M_SCL_CTL(0u) == 0x0100u, "SM8250 CCI M0 SCL_CTL must be 0x100");
+_Static_assert(CCI_I2C_M_Q_LOAD_DATA(0u, 0u) == 0x0310u, "SM8250 CCI M0 Q0 LOAD_DATA must be 0x310");
+_Static_assert(CCI_CMD_I2C_WRITE == 9u && CCI_CMD_I2C_READ == 10u, "SM8250 CCI v1.7 WRITE/READ opcodes");
 _Static_assert(ENUMA_CAM_REAR_DEPTH_RESET_GPIO == 26u, "Rear Depth RESET2 must be GPIO 26");
 _Static_assert(ENUMA_CAM_FRONT_MCLK_GPIO == 97u, "Front MCLK3 must be GPIO 97");
 _Static_assert(ENUMA_CAM_FRONT_RESET_GPIO == 109u, "Front RESET3 must be GPIO 109");
@@ -127,8 +131,10 @@ struct mock_i2c_sensor {
 
 struct mock_cci_hw {
     uint32_t regs[SM8250_CCI_SIZE / 4u];
-    uint32_t fifo[2][16];
-    unsigned fifo_len[2];
+    uint32_t fifo[2][2][16];
+    unsigned fifo_len[2][2];
+    uint16_t last_reg[2];
+    unsigned last_addr_len[2];
     struct mock_i2c_sensor sensors[2]; // One active sensor per master (0 or 1)
     bool inject_nack;
     bool inject_timeout;
@@ -136,18 +142,18 @@ struct mock_cci_hw {
     unsigned total_writes;
 };
 
-static void mock_cci_exec_queue(struct mock_cci_hw *hw, uint8_t m) {
+static void mock_cci_exec_queue(struct mock_cci_hw *hw, uint8_t m, uint8_t q) {
     uint32_t done_bit = (m == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_Q0_DONE : CCI_IRQ_STATUS_0_I2C_M1_Q0_DONE;
     uint32_t rd_bit = (m == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_RD_DONE : CCI_IRQ_STATUS_0_I2C_M1_RD_DONE;
     uint32_t err_bit = (m == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_ERROR : CCI_IRQ_STATUS_0_I2C_M1_ERROR;
 
     if (hw->inject_timeout) {
-        hw->fifo_len[m] = 0u;
+        hw->fifo_len[m][q] = 0u;
         return;
     }
     if (hw->inject_nack) {
         hw->regs[CCI_IRQ_STATUS_0 / 4u] |= err_bit;
-        hw->fifo_len[m] = 0u;
+        hw->fifo_len[m][q] = 0u;
         return;
     }
 
@@ -157,19 +163,19 @@ static void mock_cci_exec_queue(struct mock_cci_hw *hw, uint8_t m) {
     bool did_read = false;
     unsigned read_len = 0u;
 
-    for (unsigned i = 0u; i < hw->fifo_len[m]; i++) {
-        uint32_t w = hw->fifo[m][i];
+    for (unsigned i = 0u; i < hw->fifo_len[m][q]; i++) {
+        uint32_t w = hw->fifo[m][q][i];
         uint32_t op = w & 0xFu;
         if (op == CCI_CMD_SET_I2C_ADDR) {
-            addr7 = (uint8_t)(((w >> 4) & 0xFFu) >> 1);
+            addr7 = (uint8_t)((w >> 4) & 0x7Fu);
         } else if (op == CCI_CMD_I2C_WRITE) {
             write_len = (w >> 4) & 0xFu;
             for (unsigned b = 0u; b < write_len && b < 3u; b++) {
                 write_buf[b] = (uint8_t)((w >> (8u + b * 8u)) & 0xFFu);
             }
-            if (write_len > 3u && (i + 1u) < hw->fifo_len[m]) {
+            if (write_len > 3u && (i + 1u) < hw->fifo_len[m][q]) {
                 i++;
-                uint32_t wnext = hw->fifo[m][i];
+                uint32_t wnext = hw->fifo[m][q][i];
                 write_buf[3] = (uint8_t)(wnext & 0xFFu);
             }
         } else if (op == CCI_CMD_I2C_READ) {
@@ -177,7 +183,7 @@ static void mock_cci_exec_queue(struct mock_cci_hw *hw, uint8_t m) {
             read_len = (w >> 4) & 0xFu;
         }
     }
-    hw->fifo_len[m] = 0u;
+    hw->fifo_len[m][q] = 0u;
 
     struct mock_i2c_sensor *s = &hw->sensors[m];
     if (!s->present || s->addr7 != addr7) {
@@ -186,16 +192,28 @@ static void mock_cci_exec_queue(struct mock_cci_hw *hw, uint8_t m) {
     }
 
     if (did_read) {
-        uint16_t reg = (write_len == 2u)
-                           ? (uint16_t)(((uint16_t)write_buf[0] << 8) | write_buf[1])
-                           : (uint16_t)write_buf[0];
-        uint32_t out = s->mem[reg];
+        uint16_t reg = hw->last_reg[m];
+        /* SM8250 CCI v1.7 echoes slave address in byte 0 of READ_DATA! */
+        uint32_t out = (uint32_t)((addr7 << 1) | 1u);
+        out |= ((uint32_t)s->mem[reg] << 8);
         if (read_len == 2u) {
-            out |= ((uint32_t)s->mem[(uint16_t)(reg + 1u)] << 8);
+            out |= ((uint32_t)s->mem[(uint16_t)(reg + 1u)] << 16);
         }
         hw->regs[CCI_I2C_M_READ_DATA(m) / 4u] = out;
         hw->regs[CCI_IRQ_STATUS_0 / 4u] |= rd_bit;
+    } else if (q == 0u && write_len == 1u) {
+        hw->last_reg[m] = (uint16_t)write_buf[0];
+        hw->last_addr_len[m] = 1u;
+        hw->regs[CCI_IRQ_STATUS_0 / 4u] |= done_bit;
     } else if (write_len >= 2u) {
+        if (q == 0u && write_len == 2u) {
+            hw->last_reg[m] = (uint16_t)(((uint16_t)write_buf[0] << 8) | write_buf[1]);
+            hw->last_addr_len[m] = 2u;
+            if (write_buf[0] == 0u && write_buf[1] == 0u) {
+                hw->regs[CCI_IRQ_STATUS_0 / 4u] |= done_bit;
+                return;
+            }
+        }
         hw->total_writes++;
         if (hw->fail_after_writes > 0u && hw->total_writes >= hw->fail_after_writes) {
             hw->regs[CCI_IRQ_STATUS_0 / 4u] |= err_bit;
@@ -234,19 +252,23 @@ static void mock_cci_wr32(void *ctx, uint32_t off, uint32_t val) {
         hw->regs[CCI_IRQ_STATUS_0 / 4u] |= CCI_IRQ_STATUS_0_RST_DONE;
     } else if (off == CCI_IRQ_CLEAR_0) {
         hw->regs[CCI_IRQ_STATUS_0 / 4u] &= ~val;
-    } else if (off == CCI_I2C_M_Q0_LOAD_DATA(0u)) {
-        assert(hw->fifo_len[0] < 16u);
-        hw->fifo[0][hw->fifo_len[0]++] = val;
-    } else if (off == CCI_I2C_M_Q0_LOAD_DATA(1u)) {
-        assert(hw->fifo_len[1] < 16u);
-        hw->fifo[1][hw->fifo_len[1]++] = val;
+    } else if (off == CCI_I2C_M_Q_LOAD_DATA(0u, 0u)) {
+        assert(hw->fifo_len[0][0] < 16u);
+        hw->fifo[0][0][hw->fifo_len[0][0]++] = val;
+    } else if (off == CCI_I2C_M_Q_LOAD_DATA(0u, 1u)) {
+        assert(hw->fifo_len[0][1] < 16u);
+        hw->fifo[0][1][hw->fifo_len[0][1]++] = val;
+    } else if (off == CCI_I2C_M_Q_LOAD_DATA(1u, 0u)) {
+        assert(hw->fifo_len[1][0] < 16u);
+        hw->fifo[1][0][hw->fifo_len[1][0]++] = val;
+    } else if (off == CCI_I2C_M_Q_LOAD_DATA(1u, 1u)) {
+        assert(hw->fifo_len[1][1] < 16u);
+        hw->fifo[1][1][hw->fifo_len[1][1]++] = val;
     } else if (off == CCI_QUEUE_START) {
-        if ((val & CCI_QUEUE_START_M0_Q0) != 0u) {
-            mock_cci_exec_queue(hw, 0u);
-        }
-        if ((val & CCI_QUEUE_START_M1_Q0) != 0u) {
-            mock_cci_exec_queue(hw, 1u);
-        }
+        if ((val & CCI_QUEUE_START_M0_Q0) != 0u) mock_cci_exec_queue(hw, 0u, 0u);
+        if ((val & CCI_QUEUE_START_M0_Q1) != 0u) mock_cci_exec_queue(hw, 0u, 1u);
+        if ((val & CCI_QUEUE_START_M1_Q0) != 0u) mock_cci_exec_queue(hw, 1u, 0u);
+        if ((val & CCI_QUEUE_START_M1_Q1) != 0u) mock_cci_exec_queue(hw, 1u, 1u);
     }
 }
 
@@ -280,7 +302,11 @@ static void mock_block_wr32(void *ctx, uint32_t off, uint32_t val) {
         }
     }
     if (b->is_ife) {
-        if (off == IFE_LITE_BUS_WR_IRQ_CLEAR0) {
+        if (off == IFE_LITE_GLOBAL_RESET_CMD && (val & (1u << 1)) != 0u) {
+            b->regs[IFE_LITE_TOP_IRQ_STATUS / 4u] |= IFE_LITE_TOP_IRQ_RST_ACK;
+        } else if (off == IFE_LITE_TOP_IRQ_CLEAR) {
+            b->regs[IFE_LITE_TOP_IRQ_STATUS / 4u] &= ~val;
+        } else if (off == IFE_LITE_BUS_WR_IRQ_CLEAR0) {
             b->regs[IFE_LITE_BUS_WR_IRQ_STATUS0 / 4u] &= ~val;
         } else if (off == IFE_LITE_WM0_REG_UPDATE && val != 0u) {
             b->reg_update_count++;
@@ -507,8 +533,7 @@ static void test_camss_csiphy_and_rdi_ring(void) {
     struct sm8250_csiphy_cfg cphy_cfg = { SM8250_CSIPHY_CPHY_3PHASE, 3u, 1500u, 0u };
     assert(sm8250_csiphy_init(&phy, 1u, &phy_io, &cphy_cfg) == CAMSS_OK);
     assert(phy_hw.regs[CSIPHY_COMMON_MODE_CFG / 4u] == CSIPHY_MODE_CPHY_3PHASE);
-    assert(phy_hw.regs[CSIPHY_COMMON_LANE_EN / 4u] == 0x07u);
-    assert(phy_hw.regs[CSIPHY_LN_CPHY_CFG(2u) / 4u] == CSIPHY_LN_CPHY_3PHASE_EN);
+    assert(phy_hw.regs[CSIPHY_COMMON_LANE_EN / 4u] == (0x80u | 0x01u | 0x04u | 0x10u));
 
     // RDI 4-frame ring setup & unaligned IOVA rejection.
     struct sm8250_camss_rdi_pipe pipe;
@@ -670,8 +695,8 @@ static void test_front_and_rear_cameras_h6isp(void) {
     memset(&cci0_hw.sensors[0], 0, sizeof(cci0_hw.sensors[0]));
     cci0_hw.sensors[0].present = true;
     cci0_hw.sensors[0].addr7 = OV50C40_I2C_ADDR7;
-    cci0_hw.sensors[0].mem[OV50C40_REG_CHIP_ID_HI] = 0x56u;
-    cci0_hw.sensors[0].mem[OV50C40_REG_CHIP_ID_LO] = 0x50u;
+    cci0_hw.sensors[0].mem[OV50C40_REG_CHIP_ID_HI] = 0x50u;
+    cci0_hw.sensors[0].mem[OV50C40_REG_CHIP_ID_LO] = 0x43u;
     assert(enuma_cam_open(&rear) == ENUMA_CAM_OK);
     assert(rear.model == ENUMA_SENSOR_OV50C40);
     assert(rear.probed_chip_id == OV50C40_CHIP_ID);

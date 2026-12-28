@@ -657,14 +657,28 @@ extern "C" int native_ufs_store_writev (const NativeUfsStoreRun *runs, uint32_t 
       const uint32_t chunk = (rem > (ENUMA_UFS_XFER_MAX_BYTES / 4096U)) ? (ENUMA_UFS_XFER_MAX_BYTES / 4096U) : rem;
       lbas[n] = gStoreRegionFirst + rel; blks[n] = chunk; srcs[n] = src; n++;
       if (n == wCap) {
-        if (hostZcBatchLocked (0, ENUMA_UFS_DIR_WRITE, lbas, blks, srcs, n) != kIOReturnSuccess) return 0;
+        IOReturn rc = hostZcBatchLocked (0, ENUMA_UFS_DIR_WRITE, lbas, blks, srcs, n);
+        if (rc == kIOReturnNotAligned) {
+          for (uint32_t j = 0; j < n; ++j) {
+            if (!native_ufs_store_write (lbas[j] - gStoreRegionFirst, blks[j], srcs[j])) return 0;
+          }
+        } else if (rc != kIOReturnSuccess) {
+          return 0;
+        }
         n = 0;
       }
       rel += chunk; src += chunk * 4096ULL; rem -= chunk;
     }
   }
   if (n > 0) {
-    if (hostZcBatchLocked (0, ENUMA_UFS_DIR_WRITE, lbas, blks, srcs, n) != kIOReturnSuccess) return 0;
+    IOReturn rc = hostZcBatchLocked (0, ENUMA_UFS_DIR_WRITE, lbas, blks, srcs, n);
+    if (rc == kIOReturnNotAligned) {
+      for (uint32_t j = 0; j < n; ++j) {
+        if (!native_ufs_store_write (lbas[j] - gStoreRegionFirst, blks[j], srcs[j])) return 0;
+      }
+    } else if (rc != kIOReturnSuccess) {
+      return 0;
+    }
   }
   return 1;
 }

@@ -59,6 +59,7 @@ int proc_selfpid(void);
 ipc_space_t get_task_ipcspace(task_t task);
 kern_return_t mach_port_deallocate(ipc_space_t space, mach_port_name_t name);
 void enuma_venus_dcache_sync(const void *va, uint32_t len) __attribute__((weak_import));
+void enuma_venus_dcache_sync_desc(void *iomem_desc, uint64_t offset, uint64_t len) __attribute__((weak_import));
 
 // For the boot log: sessions made, frames given, frames emitted, errors; the last error's stage and value.
 volatile uint32_t vt_host_sessions, vt_host_frames_in, vt_host_frames_out, vt_host_errors;
@@ -803,7 +804,13 @@ bool takeSurface(Session *s, unsigned index) {
     }
     // The device writes the pages by DMA, past the guest's caches: whatever lines of them the guest holds dirty (the pool's own
     // clearing, an earlier frame's reader) go to memory now, before the device's frame would be overwritten by their eviction.
-    memory->performOperation(kIOMemoryIncoherentIOFlush, 0, m.length);
+    // Use broadcast dc civac by VA instead of performOperation(kIOMemoryIncoherentIOFlush), which on SM8250 (FEAT_CCIDX=1)
+    // degrades to single-core Set-0 DC CISW and leaves stale 0x00 UV cache lines visible to IO-coherent GPU TPL1.
+    if (&enuma_venus_dcache_sync_desc) {
+        enuma_venus_dcache_sync_desc(memory, 0, m.length);
+    } else {
+        memory->performOperation(kIOMemoryIncoherentIOFlush, 0, m.length);
+    }
     m.bytes = reinterpret_cast<uint8_t *>(uintptr_t(view.base + view.plane[0].offset));   // echoed by the device, never read here
     memcpy(m.uuid, uuid, 16);
     return true;
@@ -979,7 +986,13 @@ bool emitFrame(Session *s, unsigned index, int64_t frame, uint32_t bytesused) {
         }
         // Decoded in place: the surface goes as it is, once no line the guest's caches hold of it (prefetched while the device
         // wrote) can stand in for what the device put there.
-        if (buffer.memory) buffer.memory->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
+        if (buffer.memory) {
+            if (&enuma_venus_dcache_sync_desc) {
+                enuma_venus_dcache_sync_desc(buffer.memory, 0, buffer.length);
+            } else {
+                buffer.memory->performOperation(kIOMemoryIncoherentIOFlush, 0, buffer.length);
+            }
+        }
         const bool sync = syncFrame(s, frame);
         const uint64_t request = __atomic_fetch_add(&s->nextHostRequest, 1, __ATOMIC_RELAXED);
         Writer e(message, sizeof message);
@@ -2213,6 +2226,15 @@ void closeDevice(Session *s) {
     s->open = s->outputStreaming = s->captureStreaming = s->fast = s->direct = false;
     s->captureCount = 0;
     s->captureStartedAt = 0;
+    /* Release IOSurface client refs on idle/evict close too, not only teardown(). */
+    if (s->surfaces) {
+        IOLockLock(s->surfaceLock);
+        s->surfaces->clientClose();
+        OSSafeReleaseNULL(s->surfaces);
+        s->knownCount = 0;
+        IOLockUnlock(s->surfaceLock);
+    }
+    OSSafeReleaseNULL(s->holder);
 }
 
 void teardown(Session *s) {

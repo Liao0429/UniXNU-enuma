@@ -743,6 +743,7 @@ static int start_hfi_session_locked(MediaSession *s)
     if (s->hfi_open) return 0;
     if (!enuma_venus_is_ready()) return 19;
     ensure_rx_thread_locked();
+    enuma_venus_ensure_mvs0_on();
     uint8_t pkt[64];
     size_t plen = 0u;
     uint32_t err_w = 0u;
@@ -1225,7 +1226,7 @@ int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer,
             slot.length = len;
             slot.user = vb->plane.m;
             slot.mapped = true;
-            memory->performOperation(kIOMemoryIncoherentIOFlush, 0, slot.length);
+            enuma_venus_dcache_sync_desc(memory, 0, slot.length);
         }
         int rc = 0;
         if (s->cap_streaming && !slot.queued) {

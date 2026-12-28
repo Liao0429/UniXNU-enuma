@@ -290,7 +290,7 @@ def build_gpu(output, record, diag_level=2):
                 '    volatile uint32_t *fp = __atomic_load_n(&enuma_adreno_ring0_fence_ptr, __ATOMIC_ACQUIRE);\n'
                 '    if (!fp) return false;\n'
                 '    const uint32_t ep1 = __atomic_load_n(&gStatusLine->recovery_epoch, __ATOMIC_ACQUIRE);\n'
-                '    const uint32_t d0  = __atomic_load_n(fp, __ATOMIC_ACQUIRE);\n'
+                '    const uint32_t d0  = __atomic_load_n(fp + 1, __ATOMIC_ACQUIRE);\n'
                 '    const uint32_t ep2 = __atomic_load_n(&gStatusLine->recovery_epoch, __ATOMIC_ACQUIRE);\n'
                 '    if (ep1 != ep2) {\n'
                 '        __atomic_fetch_add(&enuma_adreno_lf_diag[2], 1u, __ATOMIC_RELAXED);\n'
@@ -303,6 +303,21 @@ def build_gpu(output, record, diag_level=2):
                 '    return true;\n'
                 '}\n'
                 '/* Publishes the service once.',
+            )
+            # Fix permanent system-BO leak in AGXDeviceUserClient::dropViews():
+            # removeMappingForDescriptor() returns a retained (+1) IOMemoryMap*, so
+            # unconditionally release it for both pool and system BOs (not only pool).
+            pub_src = one(
+                pub_src,
+                '        const bool pool=OSDynamicCast(NativeAdrenoPoolView,view)!=nullptr;\n'
+                '        while(IOMemoryMap *map=removeMappingForDescriptor(view)) {\n'
+                '            native_adreno_metal_diag.forced_unmaps=native_adreno_metal_diag.forced_unmaps+1;\n'
+                '            if(pool)map->release();\n'
+                '        }',
+                '        while(IOMemoryMap *map=removeMappingForDescriptor(view)) {\n'
+                '            native_adreno_metal_diag.forced_unmaps=native_adreno_metal_diag.forced_unmaps+1;\n'
+                '            map->release();\n'
+                '        }',
             )
             # Gate hot-path mach_absolute_time() in lockTimed/unlockTimed/microseconds.
             pub_src = one(

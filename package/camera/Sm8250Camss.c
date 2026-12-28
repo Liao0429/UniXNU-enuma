@@ -2,7 +2,7 @@
 // SM8250 (kona) Camera Subsystem (CamSS) HAL: CCI I2C, CSIPHY v1.2.1, CSID-lite 480, IFE-lite 480 RDI.
 #include "Sm8250Camss.h"
 
-#define CAMSS_DEFAULT_POLL_LIMIT 200u
+#define CAMSS_DEFAULT_POLL_LIMIT 2000u
 
 // Exact CCI timing tables from .cache/firmware/fdt-live.dts (37.5 MHz source clock).
 static const struct sm8250_cci_timing k_cci_timings[3] = {
@@ -46,17 +46,15 @@ int sm8250_cci_init(struct sm8250_cci *cci, uint8_t bus_id, const struct sm8250_
 
     cci->hw_version = cci->io.rd32(cci->io.ctx, CCI_HW_VERSION);
 
-    // Clear & unmask reset/queue/read/error IRQs.
-    uint32_t irq_mask = CCI_IRQ_STATUS_0_RST_DONE |
-                        CCI_IRQ_STATUS_0_I2C_M0_RD_DONE | CCI_IRQ_STATUS_0_I2C_M0_Q0_DONE |
-                        CCI_IRQ_STATUS_0_I2C_M1_RD_DONE | CCI_IRQ_STATUS_0_I2C_M1_Q0_DONE |
-                        CCI_IRQ_STATUS_0_I2C_M0_ERROR | CCI_IRQ_STATUS_0_I2C_M1_ERROR;
+    // Clear & unmask reset/queue/read/error IRQs (SM8250 i2c-qcom-cci v1.7).
+    uint32_t irq_mask = 0x07111111u |
+                        CCI_IRQ_STATUS_0_I2C_M0_ERROR |
+                        CCI_IRQ_STATUS_0_I2C_M1_ERROR;
     cci->io.wr32(cci->io.ctx, CCI_IRQ_MASK_0, irq_mask);
     cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, 0xFFFFFFFFu);
     cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
 
     // Trigger global CCI reset and wait for RST_DONE.
-    cci->io.wr32(cci->io.ctx, CCI_RESET_MASK, CCI_RESET_CMD_RMSK);
     cci->io.wr32(cci->io.ctx, CCI_RESET_CMD, CCI_RESET_CMD_RMSK);
 
     bool rst_ok = false;
@@ -106,6 +104,24 @@ int sm8250_cci_configure_master(struct sm8250_cci *cci, uint8_t master, enum sm8
     return CAMSS_OK;
 }
 
+static void cci_reset_master(struct sm8250_cci *cci, uint8_t master) {
+    cci->io.wr32(cci->io.ctx, CCI_HALT_REQ, (1u << master));
+    mmio_delay(&cci->io, 1000u);
+    cci->io.wr32(cci->io.ctx, CCI_RESET_CMD,
+                 (master == 0u) ? 0x000003F1u : 0x0003F001u);
+    for (unsigned r = 0u; r < 2000u; r++) {
+        uint32_t rs = cci->io.rd32(cci->io.ctx, CCI_IRQ_STATUS_0);
+        if (rs != 0u) {
+            cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, rs);
+            cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
+        }
+        if ((rs & CCI_IRQ_STATUS_0_RST_DONE) != 0u) {
+            break;
+        }
+        mmio_delay(&cci->io, 10u);
+    }
+}
+
 static int cci_wait_irq(struct sm8250_cci *cci, uint8_t master, uint32_t done_bit) {
     uint32_t err_bit = (master == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_ERROR
                                       : CCI_IRQ_STATUS_0_I2C_M1_ERROR;
@@ -113,18 +129,20 @@ static int cci_wait_irq(struct sm8250_cci *cci, uint8_t master, uint32_t done_bi
 
     for (unsigned i = 0u; i < limit; i++) {
         uint32_t st = cci->io.rd32(cci->io.ctx, CCI_IRQ_STATUS_0);
-        if ((st & err_bit) != 0u) {
-            cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, err_bit | done_bit);
+        if (st != 0u) {
+            cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, st);
             cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
+        }
+        if ((st & err_bit) != 0u) {
+            cci_reset_master(cci, master);
             return CAMSS_ERR_NACK;
         }
         if ((st & done_bit) != 0u) {
-            cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, done_bit);
-            cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
             return CAMSS_OK;
         }
-        mmio_delay(&cci->io, 5u);
+        mmio_delay(&cci->io, 10u);
     }
+    cci_reset_master(cci, master);
     return CAMSS_ERR_TIMEOUT;
 }
 
@@ -158,8 +176,8 @@ int sm8250_cci_write_reg(struct sm8250_cci *cci, uint8_t master, uint8_t slave_a
     cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, done_bit | err_bit);
     cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
 
-    // Word 0: SET_I2C_ADDR (bits [11:4] = 8-bit write address = slave_addr7 << 1).
-    uint32_t w0 = CCI_CMD_SET_I2C_ADDR | (((uint32_t)slave_addr7 << 1) << 4);
+    // Word 0: SET_I2C_ADDR (bits [10:4] = 7-bit slave address on SM8250 CCI v1.7).
+    uint32_t w0 = CCI_CMD_SET_I2C_ADDR | (((uint32_t)slave_addr7 & 0x7Fu) << 4);
     cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_LOAD_DATA(master), w0);
 
     // Word 1: I2C_WRITE opcode + payload_len in bits [7:4] + up to 3 bytes in bits [31:8].
@@ -180,7 +198,9 @@ int sm8250_cci_write_reg(struct sm8250_cci *cci, uint8_t master, uint8_t slave_a
     cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_LOAD_DATA(master), CCI_CMD_REPORT | (1u << 8));
     word_cnt++;
 
-    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_EXEC_WORD_CNT(master), word_cnt);
+    uint32_t exec_cnt = cci->io.rd32(cci->io.ctx, CCI_I2C_M_Q_CUR_WORD_CNT(master, 0u));
+    if (exec_cnt == 0u) exec_cnt = word_cnt;
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_EXEC_WORD_CNT(master), exec_cnt);
     cci->io.wr32(cci->io.ctx, CCI_QUEUE_START,
                  (master == 0u) ? CCI_QUEUE_START_M0_Q0 : CCI_QUEUE_START_M1_Q0);
 
@@ -199,18 +219,19 @@ int sm8250_cci_read_reg(struct sm8250_cci *cci, uint8_t master, uint8_t slave_ad
         return CAMSS_ERR_INVAL;
     }
 
+    // Phase 1 (Queue 0): write register address (1 or 2 bytes, big-endian).
+    uint32_t q0_done = (master == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_Q0_DONE
+                                      : CCI_IRQ_STATUS_0_I2C_M1_Q0_DONE;
     uint32_t rd_done = (master == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_RD_DONE
                                       : CCI_IRQ_STATUS_0_I2C_M1_RD_DONE;
     uint32_t err_bit = (master == 0u) ? CCI_IRQ_STATUS_0_I2C_M0_ERROR
                                       : CCI_IRQ_STATUS_0_I2C_M1_ERROR;
-    cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, rd_done | err_bit);
+    cci->io.wr32(cci->io.ctx, CCI_IRQ_CLEAR_0, q0_done | rd_done | err_bit);
     cci->io.wr32(cci->io.ctx, CCI_IRQ_GLOBAL_CLEAR_CMD, 1u);
 
-    // Word 0: SET_I2C_ADDR.
-    uint32_t w0 = CCI_CMD_SET_I2C_ADDR | (((uint32_t)slave_addr7 << 1) << 4);
-    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_LOAD_DATA(master), w0);
+    uint32_t w0 = CCI_CMD_SET_I2C_ADDR | (((uint32_t)slave_addr7 & 0x7Fu) << 4);
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_LOAD_DATA(master, 0u), w0);
 
-    // Word 1: I2C_WRITE register address (1 or 2 bytes, big-endian).
     uint32_t addr_len = (uint32_t)addr_w;
     uint32_t w1 = CCI_CMD_I2C_WRITE | ((addr_len & 0xFu) << 4);
     if (addr_w == SM8250_CCI_ADDR_16BIT) {
@@ -219,29 +240,42 @@ int sm8250_cci_read_reg(struct sm8250_cci *cci, uint8_t master, uint8_t slave_ad
     } else {
         w1 |= ((uint32_t)(reg & 0xFFu) << 8);
     }
-    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_LOAD_DATA(master), w1);
-
-    // Word 2: I2C_READ (data_w bytes).
-    uint32_t w2 = CCI_CMD_I2C_READ | (((uint32_t)data_w & 0xFu) << 4);
-    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_LOAD_DATA(master), w2);
-
-    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q0_EXEC_WORD_CNT(master), 3u);
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_LOAD_DATA(master, 0u), w1);
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_LOAD_DATA(master, 0u), CCI_CMD_REPORT | (1u << 8));
+    uint32_t exec_q0 = cci->io.rd32(cci->io.ctx, CCI_I2C_M_Q_CUR_WORD_CNT(master, 0u));
+    if (exec_q0 == 0u) exec_q0 = 3u;
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_EXEC_WORD_CNT(master, 0u), exec_q0);
     cci->io.wr32(cci->io.ctx, CCI_QUEUE_START,
                  (master == 0u) ? CCI_QUEUE_START_M0_Q0 : CCI_QUEUE_START_M1_Q0);
 
-    int rc = cci_wait_irq(cci, master, rd_done);
+    int rc = cci_wait_irq(cci, master, q0_done);
     if (rc != CAMSS_OK) {
         return rc;
     }
 
+    // Phase 2 (Queue 1): read data_w bytes.
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_LOAD_DATA(master, 1u), w0);
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_LOAD_DATA(master, 1u),
+                 CCI_CMD_I2C_READ | (((uint32_t)data_w & 0xFu) << 4));
+    uint32_t exec_q1 = cci->io.rd32(cci->io.ctx, CCI_I2C_M_Q_CUR_WORD_CNT(master, 1u));
+    if (exec_q1 == 0u) exec_q1 = 2u;
+    cci->io.wr32(cci->io.ctx, CCI_I2C_M_Q_EXEC_WORD_CNT(master, 1u), exec_q1);
+    cci->io.wr32(cci->io.ctx, CCI_QUEUE_START,
+                 (master == 0u) ? CCI_QUEUE_START_M0_Q1 : CCI_QUEUE_START_M1_Q1);
+
+    rc = cci_wait_irq(cci, master, rd_done);
+    if (rc != CAMSS_OK) {
+        return rc;
+    }
+
+    // On SM8250 CCI v1.7, byte 0 of the first READ_DATA word echoes the slave address.
     uint32_t raw = cci->io.rd32(cci->io.ctx, CCI_I2C_M_READ_DATA(master));
     if (data_w == SM8250_CCI_DATA_16BIT) {
-        // First byte received is MSB in bits [7:0], second byte is LSB in bits [15:8].
-        uint8_t hi = (uint8_t)(raw & 0xFFu);
-        uint8_t lo = (uint8_t)((raw >> 8) & 0xFFu);
+        uint8_t hi = (uint8_t)((raw >> 8) & 0xFFu);
+        uint8_t lo = (uint8_t)((raw >> 16) & 0xFFu);
         *out_val = (uint16_t)(((uint16_t)hi << 8) | lo);
     } else {
-        *out_val = (uint16_t)(raw & 0xFFu);
+        *out_val = (uint16_t)((raw >> 8) & 0xFFu);
     }
     return CAMSS_OK;
 }
@@ -279,9 +313,9 @@ uint8_t sm8250_csiphy_calc_settle_cnt(uint32_t link_freq_mhz, enum sm8250_csiphy
     if (mode == SM8250_CSIPHY_CPHY_3PHASE) {
         settle = (link_freq_mhz >= 1500u) ? 0x12u : 0x18u;
     } else {
-        // Approximate T_HS_SETTLE = 85ns + 6*UI at 300 MHz timer (3.33ns/tick).
+        // T_HS_SETTLE = (85ns + 6*UI) / 3.333ns - 6 at 300 MHz timer.
         uint32_t ui_ticks = (6u * 300u) / link_freq_mhz;
-        settle = 25u + ui_ticks;
+        settle = (25u + ui_ticks > 6u) ? (25u + ui_ticks - 6u) : 0x10u;
         if (settle < 0x10u) {
             settle = 0x10u;
         }
@@ -329,33 +363,73 @@ int sm8250_csiphy_init(struct sm8250_csiphy *phy, uint8_t phy_id,
 
     // 1. Assert & release CSIPHY software reset.
     phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, CSIPHY_CTRL0_SW_RESET);
-    mmio_delay(&phy->io, 10u);
+    mmio_delay(&phy->io, 6000u);
     phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, 0u);
 
-    // 2. Program PHY mode (D-PHY vs C-PHY 3-phase) and lane enable mask.
+    // 2. Enable active lanes in CTRL5 (0x814), power up CTRL6 (0x818), mode CTRL7 (0x81C).
+    uint32_t ctrl5 = 0x80u;
+    for (uint8_t l = 0u; l < 4u; l++) {
+        if ((lane_mask & (1u << l)) != 0u) {
+            ctrl5 |= (1u << (2u * l));
+        }
+    }
+    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_LANE_EN, ctrl5);
+    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_PWRDN_B, 1u);
     phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_MODE_CFG,
                  (cfg->mode == SM8250_CSIPHY_CPHY_3PHASE) ? CSIPHY_MODE_CPHY_3PHASE
                                                           : CSIPHY_MODE_DPHY);
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_LANE_EN, lane_mask);
+    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, 0u);
 
-    // 3. Configure each active lane/trio.
-    for (uint8_t l = 0u; l < 5u; l++) {
-        if ((lane_mask & (1u << l)) == 0u) {
-            continue;
-        }
-        phy->io.wr32(phy->io.ctx, CSIPHY_LN_CFG0(l), 0x01u);
-        phy->io.wr32(phy->io.ctx, CSIPHY_LN_CFG1(l),
-                     (cfg->mode == SM8250_CSIPHY_CPHY_3PHASE) ? 0x17u : 0x0Fu);
-        phy->io.wr32(phy->io.ctx, CSIPHY_LN_CFG2(l), 0x01u);
-        phy->io.wr32(phy->io.ctx, CSIPHY_LN_SETTLE_CNT(l), phy->settle_cnt);
-        phy->io.wr32(phy->io.ctx, CSIPHY_LN_CPHY_CFG(l),
-                     (cfg->mode == SM8250_CSIPHY_CPHY_3PHASE) ? CSIPHY_LN_CPHY_3PHASE_EN : 0u);
+    // 3. Configure SM8250 gen2 data lanes (0..3) and clock lane (0x700 + 0xC80).
+    for (uint8_t l = 0u; l < 4u; l++) {
+        uint32_t b = (uint32_t)l * CSIPHY_LANE_STRIDE;
+        uint32_t aux = CSIPHY_LN_AUX_BASE(l);
+        phy->io.wr32(phy->io.ctx, b + 0x30u, 0x00u);
+        phy->io.wr32(phy->io.ctx, aux + 0x00u, 0x05u);
+        phy->io.wr32(phy->io.ctx, aux + 0x08u, 0x10u);
+        phy->io.wr32(phy->io.ctx, aux + 0x04u, 0x00u);
+        phy->io.wr32(phy->io.ctx, aux + 0x04u, 0x07u);
+        phy->io.wr32(phy->io.ctx, b + 0x04u, 0x0Cu);
+        phy->io.wr32(phy->io.ctx, b + 0x2Cu, 0x01u);
+        phy->io.wr32(phy->io.ctx, b + 0x34u, 0x07u);
+        phy->io.wr32(phy->io.ctx, b + 0x10u, 0x02u);
+        phy->io.wr32(phy->io.ctx, b + 0x1Cu, 0x08u);
+        phy->io.wr32(phy->io.ctx, b + 0x3Cu, 0xB8u);
+        phy->io.wr32(phy->io.ctx, b + 0x08u, phy->settle_cnt);
+        phy->io.wr32(phy->io.ctx, b + 0x00u, 0x8Du);
+        phy->io.wr32(phy->io.ctx, b + 0x38u, 0xFEu);
+        phy->io.wr32(phy->io.ctx, b + 0x14u, 0x60u);
+        phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, CSIPHY_CTRL0_ENABLE);
+        phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CFG_DONE, 0x01u);
+    }
+    if (cfg->mode == SM8250_CSIPHY_DPHY) {
+        uint32_t cb = CSIPHY_CLK_LN_BASE;
+        uint32_t caux = CSIPHY_CLK_LN_AUX_BASE;
+        phy->io.wr32(phy->io.ctx, cb + 0x30u, 0x00u);
+        phy->io.wr32(phy->io.ctx, caux + 0x00u, 0x05u);
+        phy->io.wr32(phy->io.ctx, caux + 0x08u, 0x10u);
+        phy->io.wr32(phy->io.ctx, caux + 0x04u, 0x00u);
+        phy->io.wr32(phy->io.ctx, caux + 0x04u, 0x07u);
+        phy->io.wr32(phy->io.ctx, cb + 0x04u, 0x0Cu);
+        phy->io.wr32(phy->io.ctx, cb + 0x2Cu, 0x01u);
+        phy->io.wr32(phy->io.ctx, cb + 0x34u, 0x07u);
+        phy->io.wr32(phy->io.ctx, cb + 0x10u, 0x02u);
+        phy->io.wr32(phy->io.ctx, cb + 0x1Cu, 0x08u);
+        phy->io.wr32(phy->io.ctx, cb + 0x3Cu, 0xB8u);
+        phy->io.wr32(phy->io.ctx, cb + 0x08u, phy->settle_cnt);
+        phy->io.wr32(phy->io.ctx, cb + 0x00u, 0x80u);
+        phy->io.wr32(phy->io.ctx, cb + 0x0Cu, 0xA5u);
+        phy->io.wr32(phy->io.ctx, cb + 0x38u, 0x1Fu);
+        phy->io.wr32(phy->io.ctx, cb + 0x14u, 0x60u);
+        phy->io.wr32(phy->io.ctx, cb + 0x28u, 0x04u);
+        phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, CSIPHY_CTRL0_ENABLE);
+        phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CFG_DONE, 0x01u);
     }
 
-    // 4. Clear & enable common IRQs, then enable PHY.
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_IRQ_CLEAR, 0xFFFFFFFFu);
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_IRQ_MASK, 0x000000FFu);
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, CSIPHY_CTRL0_ENABLE);
+    // 4. Mask PHY IRQs (offsets 0x82C..0x854).
+    for (uint32_t n = 11u; n < 22u; n++) {
+        phy->io.wr32(phy->io.ctx, 0x800u + 4u * n, 0u);
+    }
 
     phy->streaming = true;
     return CAMSS_OK;
@@ -365,10 +439,8 @@ int sm8250_csiphy_deinit(struct sm8250_csiphy *phy) {
     if (phy == NULL || !mmio_ops_valid(&phy->io)) {
         return CAMSS_ERR_INVAL;
     }
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_IRQ_MASK, 0u);
     phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_LANE_EN, 0u);
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, CSIPHY_CTRL0_SW_RESET);
-    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_CTRL0, 0u);
+    phy->io.wr32(phy->io.ctx, CSIPHY_COMMON_PWRDN_B, 0u);
     phy->active_lane_mask = 0u;
     phy->streaming = false;
     return CAMSS_OK;
@@ -469,9 +541,8 @@ int sm8250_rdi_ring_bind(struct sm8250_camss_rdi_pipe *pipe,
 
 static void ife_program_wm0_slot(struct sm8250_camss_rdi_pipe *pipe, uint8_t slot) {
     const struct sm8250_rdi_frame *f = &pipe->ring[slot];
-    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IMAGE_ADDR, (uint32_t)(f->iova & 0xFFFFFFFFULL));
-    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_ADDR_CFG, (uint32_t)((f->iova >> 32) & 0xFFULL));
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_FRAME_INCR, f->size_bytes);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IMAGE_ADDR, (uint32_t)(f->iova & 0xFFFFFFFFULL));
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_REG_UPDATE, 1u);
 }
 
@@ -481,9 +552,9 @@ int sm8250_rdi_pipe_start(struct sm8250_camss_rdi_pipe *pipe) {
     }
 
     // 1. Reset CSID-lite0 and wait for TOP_IRQ_RST_DONE.
-    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_TOP_IRQ_MASK, CSID_TOP_IRQ_RST_DONE);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_TOP_IRQ_CLEAR, CSID_TOP_IRQ_RST_DONE);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_IRQ_CMD, 1u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_TOP_IRQ_MASK, CSID_TOP_IRQ_RST_DONE);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RST_STROBES, CSID_RST_STROBES_SW_RST);
 
     unsigned limit = (pipe->poll_limit != 0u) ? pipe->poll_limit : CAMSS_DEFAULT_POLL_LIMIT;
@@ -501,40 +572,74 @@ int sm8250_rdi_pipe_start(struct sm8250_camss_rdi_pipe *pipe) {
         return CAMSS_ERR_TIMEOUT;
     }
 
-    // 2. Configure CSID-lite0 CSI2 RX (phy_sel, lane count, D-PHY/C-PHY mode).
+    // 2. Configure CSID-lite0 CSI2 RX (phy_sel, lane count, D-PHY/C-PHY mode, DL0..3 map 0x3210).
     uint32_t rx_cfg0 = ((uint32_t)(pipe->fmt.num_lanes - 1u) & 0x3u) |
+                       (0x3210u << 4) |
                        (((uint32_t)pipe->fmt.phy_sel & 0x7u) << 20) |
                        ((pipe->fmt.phy_mode == SM8250_CSIPHY_CPHY_3PHASE) ? (1u << 24) : 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_IRQ_MASK, 0x0FFFFFFFu);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CFG0, rx_cfg0);
-    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CFG1, 0x00000001u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CFG1, (1u << 0) | (1u << 6));
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CAPTURE_CTRL,
+                       0x03u | (((uint32_t)pipe->fmt.mipi_dt & 0x3Fu) << 4));
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_IRQ_CLEAR, 0x0FFFFFFFu);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_IRQ_CMD, 1u);
 
     // 3. Configure CSID-lite0 RDI0 path for MIPI RAW10 (DT=0x2B, VC).
-    uint32_t rdi_cfg0 = ((uint32_t)pipe->fmt.mipi_dt << 16) |
-                        ((uint32_t)pipe->fmt.vc << 22) |
-                        (1u << 31); // RDI0 path enable
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_IRQ_MASK, 0x00007FFFu);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_RPP_VCROP, 0u);
+    uint32_t rdi_cfg0 = (1u << 0) | (1u << 1) | (1u << 2) | (0xFu << 12) |
+                        ((uint32_t)pipe->fmt.mipi_dt << 16) |
+                        ((uint32_t)pipe->fmt.vc << 22);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CFG0, rdi_cfg0);
-    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CFG1, 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CFG1, 2u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_FRM_DROP_PERIOD, 1u);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_FRM_DROP_PATTERN, 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_IRQ_SUBSPL_PERIOD, 1u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_IRQ_SUBSPL_PATTERN, 0u);
 
-    // 4. Configure IFE-lite0 WM0 for RAW10 packed DMA and program slot 0.
-    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_GLOBAL_RESET_CMD, 1u);
+    // 4. Reset & configure IFE-lite0 WM0 for RAW10 packed DMA and program slot 0.
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_MASK, IFE_LITE_TOP_IRQ_RST_ACK);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_GLOBAL_RESET_CMD, (1u << 1));
+    bool ife_rst = false;
+    for (unsigned i = 0u; i < limit; i++) {
+        if ((pipe->ife_io.rd32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_STATUS) & IFE_LITE_TOP_IRQ_RST_ACK) != 0u) {
+            ife_rst = true;
+            break;
+        }
+        mmio_delay(&pipe->ife_io, 10u);
+    }
+    if (!ife_rst) {
+        return CAMSS_ERR_TIMEOUT;
+    }
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_CLEAR, IFE_LITE_TOP_IRQ_RST_ACK);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_CMD, 1u);
+
     uint32_t stride = pipe->ring[0].stride_bytes;
-    uint32_t img_cfg0 = ((pipe->fmt.height & 0xFFFFu) << 16) | (stride & 0xFFFFu);
-    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IMAGE_CFG_0, img_cfg0);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_BUS_CGC_OVRD, 0x03FFFFFFu);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_BURST_LIMIT, 0xFu);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IMAGE_CFG_0, 0xFFFFu);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IMAGE_CFG_2, stride);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_PACKER_CFG, IFE_LITE_WM0_PACKER_RAW10);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_FRMDROP_PERIOD, 0u);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_FRMDROP_PATTERN, 1u);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IRQ_SUBSPL_PERIOD, 0u);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_IRQ_SUBSPL_PATTERN, 1u);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_CFG, IFE_LITE_WM0_CFG_EN);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_MASK,
+                      IFE_LITE_TOP_IRQ_RST_ACK | IFE_LITE_TOP_IRQ_BUS);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_BUS_WR_IRQ_CLEAR0, 0xFFFFFFFFu);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_BUS_WR_IRQ_CMD, 1u);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_BUS_WR_IRQ_MASK0,
-                      IFE_LITE_IRQ_WM0_FRAME_DONE | IFE_LITE_IRQ_WM0_OVERFLOW);
+                      IFE_LITE_IRQ_RUP_DONE | IFE_LITE_IRQ_WM0_FRAME_DONE | IFE_LITE_IRQ_WM0_OVERFLOW);
 
     pipe->active_slot = 0u;
     ife_program_wm0_slot(pipe, pipe->active_slot);
-    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_CFG, IFE_LITE_WM0_CFG_EN);
 
-    // 5. Resume CSID-lite0 RDI0 at next frame boundary.
-    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_IRQ_MASK, 0x0000000Fu);
+    // 5. Resume CSID-lite0 RDI0 at next frame boundary, then enable path bit 31.
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CTRL, 0u);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CTRL, CSID_RDI0_CTRL_RESUME_AT_FRAME);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CFG0, rdi_cfg0 | (1u << 31));
 
     pipe->streaming = true;
     return CAMSS_OK;
@@ -546,9 +651,14 @@ int sm8250_rdi_pipe_stop(struct sm8250_camss_rdi_pipe *pipe) {
     }
 
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CTRL, CSID_RDI0_CTRL_HALT_IMMEDIATE);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_CFG0, 0u);
     pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_RDI0_IRQ_MASK, 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CAPTURE_CTRL, 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_CFG0, 0u);
+    pipe->csid_io.wr32(pipe->csid_io.ctx, CSID_CSI2_RX_IRQ_MASK, 0u);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_WM0_CFG, 0u);
     pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_BUS_WR_IRQ_MASK0, 0u);
+    pipe->ife_io.wr32(pipe->ife_io.ctx, IFE_LITE_TOP_IRQ_MASK, 0u);
     pipe->streaming = false;
     return CAMSS_OK;
 }

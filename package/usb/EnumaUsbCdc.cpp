@@ -79,6 +79,19 @@ extern "C" void enuma_wifi_stack_snapshot(char *out, size_t cap) __attribute__((
 extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_cam_cap_diag[12] __attribute__((weak_import));
+extern "C" uint64_t compressor_pool_size __attribute__((weak_import));
+extern "C" uint32_t compressor_thrashing_threshold_per_10msecs __attribute__((weak_import));
+extern "C" uint32_t compressor_thrashing_min_per_10msecs __attribute__((weak_import));
+extern "C" unsigned int vm_page_free_target __attribute__((weak_import));
+extern "C" unsigned int memorystatus_available_pages __attribute__((weak_import));
+extern "C" unsigned int memorystatus_available_pages_critical __attribute__((weak_import));
+extern "C" unsigned int vm_page_free_count __attribute__((weak_import));
+extern "C" unsigned int vm_page_wire_count __attribute__((weak_import));
+extern "C" unsigned int vm_page_active_count __attribute__((weak_import));
+extern "C" unsigned int vm_page_inactive_count __attribute__((weak_import));
+extern "C" unsigned int vm_page_internal_count __attribute__((weak_import));
+extern "C" unsigned int vm_page_pageable_external_count __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_clk_diag[2] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_venus_media_diag[14] __attribute__((weak_import));
@@ -217,7 +230,13 @@ extern volatile uint32_t native_adreno_pool_state[12] __attribute__((weak_import
 extern volatile uint32_t native_adreno_pool_fallbacks[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_pool_views[5] __attribute__((weak_import));
 extern volatile uint32_t enuma_adreno_lf_diag[3] __attribute__((weak_import));
-extern volatile uint32_t native_adreno_method_stats[24][4] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_method_stats[20][4] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_bo_memory[8] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_bo_owners[24][4] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_bo_sizes[6][2] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_import_memory[4] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_import_owners[24][4] __attribute__((weak_import));
+extern volatile uint64_t native_adreno_import_live[3 + 8 * 4] __attribute__((weak_import));
 }
 
 // Exported USB diagnostic counters: [0]=stage, [1]=gsnpsid, [2]=dsts, [3]=events, [4]=tx_bytes, [5]=rx_bytes
@@ -887,7 +906,7 @@ extern "C" void enuma_lasthang_capture_lockless(uint32_t reason)
         r->gpu_meth[1] = native_adreno_method_stats[19][0];
         r->gpu_meth[2] = native_adreno_method_stats[6][0];
         r->gpu_meth[3] = native_adreno_method_stats[8][0];
-        r->gpu_meth[4] = native_adreno_method_stats[20][0];
+        r->gpu_meth[4] = native_adreno_method_stats[4][0];
     }
     if (&native_adreno_fence_wait) {
         for (unsigned i = 0; i < 8u; ++i) r->gpu_fence[i] = native_adreno_fence_wait[i];
@@ -2840,6 +2859,24 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
             snprintf(line, sizeof(line), "ORIENT_OK o=%u rc=%d\r\n", o, rc);
             tx_enqueue_str(c, line);
         }
+    } else if (strcmp(cmd, "vm") == 0) {
+        char line[320];
+        snprintf(line, sizeof(line),
+                 "VM_4K pg=%lu comp_pool=%llu thr=%u/%u free_tgt=%u avail=%u crit=%u free=%u wire=%u act=%u inact=%u int=%u ext=%u\r\n",
+                 static_cast<unsigned long>(page_size),
+                 &compressor_pool_size ? static_cast<unsigned long long>(compressor_pool_size) : 0ULL,
+                 &compressor_thrashing_threshold_per_10msecs ? compressor_thrashing_threshold_per_10msecs : 0u,
+                 &compressor_thrashing_min_per_10msecs ? compressor_thrashing_min_per_10msecs : 0u,
+                 &vm_page_free_target ? vm_page_free_target : 0u,
+                 &memorystatus_available_pages ? memorystatus_available_pages : 0u,
+                 &memorystatus_available_pages_critical ? memorystatus_available_pages_critical : 0u,
+                 &vm_page_free_count ? vm_page_free_count : 0u,
+                 &vm_page_wire_count ? vm_page_wire_count : 0u,
+                 &vm_page_active_count ? vm_page_active_count : 0u,
+                 &vm_page_inactive_count ? vm_page_inactive_count : 0u,
+                 &vm_page_internal_count ? vm_page_internal_count : 0u,
+                 &vm_page_pageable_external_count ? vm_page_pageable_external_count : 0u);
+        tx_enqueue_str(c, line);
     } else if (strcmp(cmd, "cam") == 0) {
         char line[192];
         if (&enuma_cam_diag) {
@@ -2849,6 +2886,20 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      enuma_cam_diag[2], enuma_cam_diag[3], enuma_cam_diag[4],
                      enuma_cam_diag[5], enuma_cam_diag[6], enuma_cam_diag[7]);
             tx_enqueue_str(c, line);
+            if (&enuma_cam_cap_diag) {
+                snprintf(line, sizeof(line),
+                         "CAM_CAP st=%d pll0=0x%08x refgen=0x%08x csid=0x%08x rxirq=0x%08x pkts=%u ecc=0x%x crc=%u hdr=0x%08x ife=0x%08x irq=0x%08x bytes=%u mmm=0x%06x fsr=0x%x\r\n",
+                         static_cast<int32_t>(enuma_cam_cap_diag[0]),
+                         enuma_cam_cap_diag[1], enuma_cam_cap_diag[2],
+                         enuma_cam_cap_diag[3], enuma_cam_cap_diag[4],
+                         enuma_cam_cap_diag[5], enuma_cam_cap_diag[6] & 0xFFFFu,
+                         (enuma_cam_cap_diag[6] >> 16) & 0xFFFFu,
+                         enuma_cam_cap_diag[7], enuma_cam_cap_diag[8],
+                         enuma_cam_cap_diag[9], enuma_cam_cap_diag[10],
+                         enuma_cam_cap_diag[11] & 0xFFFFFFu,
+                         (enuma_cam_cap_diag[11] >> 24) & 0xFFu);
+                tx_enqueue_str(c, line);
+            }
         } else {
             tx_enqueue_str(c, "CAM not linked\r\n");
         }
@@ -3020,11 +3071,69 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         }
         if (&native_adreno_method_stats) {
             snprintf(line, sizeof(line),
-                     "GPU_METH sub5=%u sub19=%u wait6=%u stat8=%u gen20=%u\r\n",
+                     "GPU_METH sub5=%u sub19=%u wait6=%u stat8=%u free4=%u\r\n",
                      native_adreno_method_stats[5][0], native_adreno_method_stats[19][0],
                      native_adreno_method_stats[6][0], native_adreno_method_stats[8][0],
-                     native_adreno_method_stats[20][0]);
+                     native_adreno_method_stats[4][0]);
             tx_enqueue_str(c, line);
+            snprintf(line, sizeof(line),
+                     "BO_METH alloc=%u/%u(0x%x) free=%u/%u(0x%x) map=%u/%u(0x%x) unmap=%u/%u(0x%x)\r\n",
+                     native_adreno_method_stats[2][0], native_adreno_method_stats[2][1], native_adreno_method_stats[2][2],
+                     native_adreno_method_stats[4][0], native_adreno_method_stats[4][1], native_adreno_method_stats[4][2],
+                     native_adreno_method_stats[13][0], native_adreno_method_stats[13][1], native_adreno_method_stats[13][2],
+                     native_adreno_method_stats[14][0], native_adreno_method_stats[14][1], native_adreno_method_stats[14][2]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_bo_memory) {
+            snprintf(line, sizeof(line),
+                     "BO_MEM alloc=%u ref=%u(0x%x) live=%uM peak=%uM spans=%u/%u\r\n",
+                     native_adreno_bo_memory[0], native_adreno_bo_memory[2],
+                     native_adreno_bo_memory[3], native_adreno_bo_memory[4],
+                     native_adreno_bo_memory[5], native_adreno_bo_memory[1],
+                     native_adreno_bo_memory[7]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_bo_sizes) {
+            snprintf(line, sizeof(line),
+                     "BO_SZ <=64K:%u(%uK) <=1M:%u(%uK) <=4M:%u(%uK) <=16M:%u(%uK) <=64M:%u(%uK) >64M:%u(%uK)\r\n",
+                     native_adreno_bo_sizes[0][0], native_adreno_bo_sizes[0][1],
+                     native_adreno_bo_sizes[1][0], native_adreno_bo_sizes[1][1],
+                     native_adreno_bo_sizes[2][0], native_adreno_bo_sizes[2][1],
+                     native_adreno_bo_sizes[3][0], native_adreno_bo_sizes[3][1],
+                     native_adreno_bo_sizes[4][0], native_adreno_bo_sizes[4][1],
+                     native_adreno_bo_sizes[5][0], native_adreno_bo_sizes[5][1]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_bo_owners) {
+            for (unsigned i = 0; i < 24u; ++i) {
+                if (native_adreno_bo_owners[i][2] != 0u || native_adreno_bo_owners[i][3] != 0u) {
+                    snprintf(line, sizeof(line),
+                             "BO_OWN pid=%u live=%uK cnt=%u peak=%uK\r\n",
+                             native_adreno_bo_owners[i][0], native_adreno_bo_owners[i][1],
+                             native_adreno_bo_owners[i][2], native_adreno_bo_owners[i][3]);
+                    tx_enqueue_str(c, line);
+                }
+            }
+        }
+        if (&native_adreno_import_memory) {
+            snprintf(line, sizeof(line),
+                     "IMP_MEM live=%u(%uK) peak=%uK tot=%u fref=%llu(0x%llx)\r\n",
+                     native_adreno_import_memory[0], native_adreno_import_memory[1],
+                     native_adreno_import_memory[2], native_adreno_import_memory[3],
+                     (&native_adreno_import_live) ? static_cast<unsigned long long>(native_adreno_import_live[1]) : 0ULL,
+                     (&native_adreno_import_live) ? static_cast<unsigned long long>(native_adreno_import_live[2]) : 0ULL);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_import_owners) {
+            for (unsigned i = 0; i < 24u; ++i) {
+                if (native_adreno_import_owners[i][2] != 0u || native_adreno_import_owners[i][3] != 0u) {
+                    snprintf(line, sizeof(line),
+                             "IMP_OWN pid=%u live=%uK cnt=%u peak=%uK\r\n",
+                             native_adreno_import_owners[i][0], native_adreno_import_owners[i][1],
+                             native_adreno_import_owners[i][2], native_adreno_import_owners[i][3]);
+                    tx_enqueue_str(c, line);
+                }
+            }
         }
         if (&enuma_gpu_mem_diag != nullptr) {
             snprintf(line, sizeof(line),

@@ -35,6 +35,7 @@ bool enuma_apps_smmu_lock(void) __attribute__((weak_import));
 void enuma_apps_smmu_unlock(void) __attribute__((weak_import));
 extern volatile uint32_t enuma_audio_diag[8] __attribute__((weak_import));
 int vt_paravirt_attach(void) __attribute__((weak_import));
+vm_offset_t phystokv(uint64_t pa);
 
 volatile uint32_t enuma_venus_diag[8] = {0};
 char enuma_venus_fw_ver[64] = "(none)";
@@ -1903,6 +1904,40 @@ extern "C" void enuma_venus_ensure_mvs0_on(void)
 extern "C" void enuma_venus_dcache_sync(const void *va, uint32_t len)
 {
     venus_dcache_clean_inv(va, static_cast<size_t>(len));
+}
+
+/* Broadcast Inner-Shareable dc civac by VA across every physical segment of an
+ * IOMemoryDescriptor, bypassing XNU's dcache_incoherent_io_flush64() which on
+ * SM8250 (FEAT_CCIDX=1 without arm64-ccidx-cache-info) degrades to single-core
+ * Set-0 DC CISW. Matches NativeAdrenoMaintainPhysicalPages() pattern. */
+extern "C" void enuma_venus_dcache_sync_desc(void *iomem_desc, uint64_t offset, uint64_t len)
+{
+    IOMemoryDescriptor *desc = reinterpret_cast<IOMemoryDescriptor *>(iomem_desc);
+    if (!desc || len == 0u) return;
+    const uint64_t desc_len = static_cast<uint64_t>(desc->getLength());
+    if (offset >= desc_len) return;
+    if (len > desc_len - offset) len = desc_len - offset;
+    uint64_t cur = offset;
+    uint64_t end = offset + len;
+    while (cur < end) {
+        IOByteCount seg_len = 0u;
+        addr64_t pa = desc->getPhysicalSegment(static_cast<IOByteCount>(cur),
+                                               &seg_len, kIOMemoryMapperNone);
+        if (pa == 0u || seg_len == 0u) break;
+        uint64_t chunk = static_cast<uint64_t>(seg_len);
+        if (chunk > end - cur) chunk = end - cur;
+        if (pa >= 0x80000000ULL) {
+            vm_offset_t kva = phystokv(static_cast<uint64_t>(pa));
+            uintptr_t start = static_cast<uintptr_t>(kva) & ~static_cast<uintptr_t>(63u);
+            uintptr_t vend = (static_cast<uintptr_t>(kva) + static_cast<size_t>(chunk) + 63u) &
+                             ~static_cast<uintptr_t>(63u);
+            for (uintptr_t p = start; p < vend; p += 64u) {
+                __asm__ volatile("dc civac, %0" : : "r"(p) : "memory");
+            }
+        }
+        cur += chunk;
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
 }
 
 extern "C" int enuma_venus_send_cmd(const uint8_t *pkt, uint32_t len)

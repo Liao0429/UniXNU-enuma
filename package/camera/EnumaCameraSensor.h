@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Xiaomi Pad 5 Pro 5G (enuma / SM8250-AC) camera sensor power sequencing, chip-ID probe,
 // RAW10 streaming register tables (OV8856 front, S5KJN1 / OV50C40 rear main), and
-// 4-frame ring bridge for 21H461 H6ISPCaptureDevice.
+// 4-frame ring bridge for 21H461 AppleH9CameraInterface (AppleH9CamIn).
 // Board topology verified against .cache/firmware/fdt-live.dts.
 #ifndef ENUMA_CAMERA_SENSOR_H
 #define ENUMA_CAMERA_SENSOR_H
@@ -22,13 +22,13 @@ extern "C" {
 
 #define ENUMA_CAM_REAR_MAIN_MCLK_GPIO   94u         // 0x5e (CAMIF_MCLK0)
 #define ENUMA_CAM_REAR_MAIN_RESET_GPIO  93u         // 0x5d (CAM_RESET0)
-#define ENUMA_CAM_REAR_DEPTH_MCLK_GPIO  95u         // 0x5f (CAMIF_MCLK2)
+#define ENUMA_CAM_REAR_DEPTH_MCLK_GPIO  95u         // 0x5f (CAMIF_MCLK1, index 1)
 #define ENUMA_CAM_REAR_DEPTH_RESET_GPIO 26u         // 0x1a (CAM_RESET2)
 #define ENUMA_CAM_FRONT_MCLK_GPIO       97u         // 0x61 (CAMIF_MCLK3)
 #define ENUMA_CAM_FRONT_RESET_GPIO      109u        // 0x6d (CAM_RESET3)
 
-// Sensor I2C 7-bit addresses & verified chip IDs.
-#define OV8856_I2C_ADDR7                0x36u
+// Sensor I2C 7-bit addresses & verified chip IDs (probed on real enuma hardware).
+#define OV8856_I2C_ADDR7                0x10u
 #define OV8856_REG_CHIP_ID_HI           0x300Bu
 #define OV8856_REG_CHIP_ID_LO           0x300Cu
 #define OV8856_CHIP_ID                  0x885Au
@@ -39,10 +39,11 @@ extern "C" {
 #define S5KJN1_CHIP_ID                  0x38E1u
 #define S5KJN1_REG_STREAM_CTRL          0x0100u
 
-#define OV50C40_I2C_ADDR7               0x36u
-#define OV50C40_REG_CHIP_ID_HI          0x300Au
-#define OV50C40_REG_CHIP_ID_LO          0x300Bu
-#define OV50C40_CHIP_ID                 0x5650u
+#define OV50C40_I2C_ADDR7               0x10u
+#define OV50C40_REG_CHIP_ID_BANK        0x300Au       // 0x56
+#define OV50C40_REG_CHIP_ID_HI          0x300Bu       // 0x50
+#define OV50C40_REG_CHIP_ID_LO          0x300Cu       // 0x43
+#define OV50C40_CHIP_ID                 0x5043u
 #define OV50C40_REG_STREAM_CTRL         0x0100u
 
 // FourCC for MIPI RAW10 packed buffer handoff to 21H461 H6ISPCaptureDevice.
