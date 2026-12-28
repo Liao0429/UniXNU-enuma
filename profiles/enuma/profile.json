@@ -2611,7 +2611,9 @@
         "--sched-prim",
         "{node:sched-prim-object}",
         "--tg-iso",
-        "{node:tg-iso-objects}"
+        "{node:tg-iso-objects}",
+        "--net-log",
+        "{node:net-log-objects}"
       ],
       "inputs": [
         {
@@ -2732,7 +2734,7 @@
         },
         {
           "path": "profiles/enuma/link-support.py",
-          "sha256": "a02ebbb7ac5fdfe431bcc01a8cb874abe354f03be11c53c9618b3fdb169460b4",
+          "sha256": "58ed38a27ad569f4003b43a10bcd3c00f79050e143fd2357a037d428bbb6d661",
           "kind": "source"
         },
         {
@@ -2773,6 +2775,10 @@
         },
         {
           "node": "tg-iso-objects",
+          "kind": "generated"
+        },
+        {
+          "node": "net-log-objects",
           "kind": "generated"
         }
       ],
@@ -2820,6 +2826,9 @@
         "{out}/result/thread_group.o",
         "{out}/result/coalition.o",
         "{out}/result/task.o",
+        "{out}/result/tcp_log.o",
+        "{out}/result/udp_log.o",
+        "{out}/result/uipc_socket.o",
         "{out}/result/kern_trustcache.o",
         "{out}/result/mac_base.o",
         "{out}/result/hvg_sysctl.o",
@@ -2954,7 +2963,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         }
       ],
       "outputs": [
@@ -3547,7 +3556,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "profiles/enuma/cc-kext.py",
@@ -3633,7 +3642,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "profiles/enuma/cc-kext.py",
@@ -3885,7 +3894,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         }
       ],
       "outputs": [
@@ -3989,7 +3998,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -4130,7 +4139,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -4275,7 +4284,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -4454,7 +4463,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "node": "gpu-binding"
@@ -4779,7 +4788,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -5047,7 +5056,7 @@
         {
           "path": "profiles/enuma/merge-filelist.py",
           "kind": "source",
-          "sha256": "7543199ee035d2b10f68137562d3cf8e1453e88119badbb1a3ac030d5fbd61bc"
+          "sha256": "35583470647d307f35ea48a839fc044e35aa0c654a2aa8fdd98cb94a18715838"
         },
         {
           "path": "scripts/enuma_core_common.py",
@@ -5930,6 +5939,64 @@
         "{out}/result/thread_group.o",
         "{out}/result/coalition.o",
         "{out}/result/task.o"
+      ],
+      "relocatable": true,
+      "object_cache": true
+    },
+    "net-log-objects": {
+      "command": [
+        "python3",
+        "-B",
+        "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/profiles/enuma/net-log-objects.py",
+        "--headers",
+        "{node:headers}",
+        "--output",
+        "{out}/result"
+      ],
+      "inputs": [
+        {
+          "node": "headers",
+          "kind": "generated"
+        },
+        {
+          "path": "profiles/enuma/net-log-objects.py",
+          "kind": "source",
+          "sha256": "3f41e35b0e5d8bd7a9cf49e215aeca983a59c8d3c83ba912d53f28dbb894c9ef"
+        },
+        {
+          "path": "profiles/enuma/kdebug-object.py",
+          "kind": "source",
+          "sha256": "6eacad0808bdb971ba1a810fa2d90f7483d01b8509578851f1341d7bb3f3e38b"
+        },
+        {
+          "path": "scripts/enuma_core_common.py",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/rebuild-kernel-objects-20261202.py",
+          "kind": "source"
+        },
+        {
+          "path": "scripts/rebuild-sheng-ufs-generated-20261202.py",
+          "kind": "source"
+        },
+        {
+          "tree": "xnu",
+          "path": "bsd/netinet/tcp_log.c"
+        },
+        {
+          "tree": "xnu",
+          "path": "bsd/netinet/udp_log.c"
+        },
+        {
+          "tree": "xnu",
+          "path": "bsd/kern/uipc_socket.c"
+        }
+      ],
+      "outputs": [
+        "{out}/result/tcp_log.o",
+        "{out}/result/udp_log.o",
+        "{out}/result/uipc_socket.o"
       ],
       "relocatable": true,
       "object_cache": true

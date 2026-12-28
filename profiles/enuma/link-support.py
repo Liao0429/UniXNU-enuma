@@ -42,6 +42,7 @@ GROUPS = {
     "vm-object": ("vm_object.o",),
     "sched-prim": ("sched_prim.o",),
     "tg-iso": ("thread_group.o", "coalition.o", "task.o"),
+    "net-log": ("tcp_log.o", "udp_log.o", "uipc_socket.o"),
     "kern-trustcache": ("kern_trustcache.o",),
     "mac-base": ("mac_base.o",),
     "hvg-sysctl": ("hvg_sysctl.o",),
