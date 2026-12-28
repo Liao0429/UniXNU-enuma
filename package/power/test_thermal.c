@@ -13,9 +13,23 @@ static void test_tsens_decode(void)
     assert(dc == 352);
     assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0u, &dc) == 1);
     assert(dc == 0);
-    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x3CEu, &dc) == 1);
-    assert(dc == -50);
-    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x20Cu, &dc) == 0);
+    /* 12-bit signed temperatures above 51.1 C (previously overflowed 10-bit sign bit 0x200) */
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x200u, &dc) == 1);
+    assert(dc == 512);
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x282u, &dc) == 1);
+    assert(dc == 642);
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x2CAu, &dc) == 1);
+    assert(dc == 714);
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x356u, &dc) == 1);
+    assert(dc == 854);
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x41Au, &dc) == 1);
+    assert(dc == 1050);
+    /* 12-bit negative temperature (-10.0 C = 0xF9C) */
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0xF9Cu, &dc) == 1);
+    assert(dc == -100);
+    /* Out-of-range clamp (> +150.0 C and < -40.0 C) */
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0x5DDu, &dc) == 0); /* 150.1 C */
+    assert(enuma_tsens_decode_status(SM8250_TSENS_STATUS_VALID | 0xE6Fu, &dc) == 0); /* -40.1 C */
     printf("PASS: test_tsens_decode\n");
 }
 

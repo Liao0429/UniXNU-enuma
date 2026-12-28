@@ -9,16 +9,16 @@ int enuma_tsens_decode_status(uint32_t raw, int32_t *out_dc)
     if ((raw & SM8250_TSENS_STATUS_VALID) == 0u)
         return 0;
 
-    int32_t raw10 = (int32_t)(raw & SM8250_TSENS_STATUS_TEMP_MSK);
-    // 10-bit two's-complement sign extension (bit 9 = 0x200)
-    if (raw10 & 0x200)
-        raw10 |= ~0x3FF;
+    int32_t raw12 = (int32_t)(raw & SM8250_TSENS_STATUS_TEMP_MSK);
+    // 12-bit two's-complement sign extension (bit 11 = 0x800)
+    if (raw12 & 0x800)
+        raw12 |= ~0xFFF;
 
     // Sanity-clamp plausible physical range (-40.0 C .. +150.0 C)
-    if (raw10 < -400 || raw10 > 1500)
+    if (raw12 < -400 || raw12 > 1500)
         return 0;
 
-    *out_dc = raw10;
+    *out_dc = raw12;
     return 1;
 }
 

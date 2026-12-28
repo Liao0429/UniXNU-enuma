@@ -5446,7 +5446,7 @@
         {
           "path": "package/power/EnumaThermal.h",
           "kind": "source",
-          "sha256": "49d7e51f9440116abbcb94bf166a4149d20acb2d612d11e37ac5dcd27b6856eb"
+          "sha256": "4c65278c740ecd3966960aeb858fc9eb58aaf044fe83dd20de56b9184daf1dda"
         },
         {
           "path": "package/power/EnumaThermal.cpp",
@@ -5456,7 +5456,7 @@
         {
           "path": "package/power/EnumaThermalCore.c",
           "kind": "source",
-          "sha256": "579c173a4aaee7539a5682cd5c70c66ff5cc11d466258faa679ed06db74ef2db"
+          "sha256": "344473960df4e88196aeaa11377ab8b6abe8b85d309e4f2f036448e72861d51b"
         }
       ],
       "outputs": [
