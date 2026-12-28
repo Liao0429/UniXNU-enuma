@@ -188,11 +188,11 @@ int main(void) {
 
         // Short probe until lsd finishes system registration instead of blind sleep(20).
         if (hasIsInstalled) {
-            for (int w = 0; w < 30; ++w) {
+            for (int w = 0; w < 150; ++w) {
                 if ([ws applicationIsInstalled:@"com.apple.Preferences"]) {
                     break;
                 }
-                sleep(1);
+                usleep(200000);
             }
         }
 

@@ -26,6 +26,7 @@ extern "C" {
 #include "EnumaAutotestCore.h"
 #include "EnumaLastHangCore.h"
 #include "EnumaCpuTraceCore.h"
+#include "../EnumaBootTiming.h"
 }
 #include "EnumaSpmiLock.h"
 #include "AppsSmmuLock.h"
@@ -53,6 +54,25 @@ extern "C" volatile uint32_t native_ufs_peak_busy __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_write_zc_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_bounce_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_irq_mode __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_ufs_link_diag[8] __attribute__((weak_import));
+extern "C" int enuma_ufs_bench_run(void *out) __attribute__((weak_import));
+static struct enuma_boot_timing_state g_boot_timing;
+static bool g_boot_timing_inited = false;
+static uint64_t read_cntpct_el0(void) {
+    uint64_t v = 0ULL;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(v));
+    return v;
+}
+extern "C" void enuma_boot_timing_mark_now(unsigned id) {
+    if (!g_boot_timing_inited) {
+        enuma_boot_timing_reset(&g_boot_timing);
+        g_boot_timing_inited = true;
+    }
+    uint64_t t = 0ULL, ns = 0ULL;
+    clock_get_uptime(&t);
+    absolutetime_to_nanoseconds(t, &ns);
+    enuma_boot_timing_mark(&g_boot_timing, id, ns);
+}
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_rej_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_last_diag[16] __attribute__((weak_import));
@@ -2372,7 +2392,7 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         emit_status_line(c);
         tx_enqueue_str(c, "=== END STATUS ===\r\n");
     } else if (strcmp(cmd, "ufs") == 0) {
-        char line[160];
+        char line[192];
         if (&enuma_ufs_gate_diag) {
             snprintf(line, sizeof(line),
                      "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x\r\n",
@@ -2383,7 +2403,69 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
         } else {
             tx_enqueue_str(c, "UFS gate_diag unavailable\r\n");
         }
+        if (&enuma_ufs_link_diag) {
+            snprintf(line, sizeof(line),
+                     "UFS_LINK mask=0x%x txG=%u rxG=%u lanes=%u hs=%u wb=%u ia=0x%x ia_rst=%u\r\n",
+                     enuma_ufs_link_diag[7], enuma_ufs_link_diag[0], enuma_ufs_link_diag[1],
+                     enuma_ufs_link_diag[2], enuma_ufs_link_diag[3], enuma_ufs_link_diag[4],
+                     enuma_ufs_link_diag[5], enuma_ufs_link_diag[6]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_ufs_readv_ops) {
+            snprintf(line, sizeof(line),
+                     "UFS_Q slots=%u zc=%u wzc=%u bounce=%u readv=%u batches=%u pkB=%u pkBusy=%u irqMode=%u irq=%u sleep=%u\r\n",
+                     (&native_ufs_slots) ? native_ufs_slots : 0u,
+                     (&native_ufs_zc_ops) ? native_ufs_zc_ops : 0u,
+                     (&native_ufs_write_zc_ops) ? native_ufs_write_zc_ops : 0u,
+                     (&native_ufs_bounce_ops) ? native_ufs_bounce_ops : 0u,
+                     native_ufs_readv_ops,
+                     (&native_ufs_readv_batches) ? native_ufs_readv_batches : 0u,
+                     (&native_ufs_peak_batch) ? native_ufs_peak_batch : 0u,
+                     (&native_ufs_peak_busy) ? native_ufs_peak_busy : 0u,
+                     (&native_ufs_irq_mode) ? native_ufs_irq_mode : 0u,
+                     (&native_ufs_irq_count) ? native_ufs_irq_count : 0u,
+                     (&native_ufs_sleep_count) ? native_ufs_sleep_count : 0u);
+            tx_enqueue_str(c, line);
+        }
         tx_enqueue_str(c, "=== END UFS ===\r\n");
+    } else if (strcmp(cmd, "ufs-bench") == 0) {
+        char line[192];
+        if (!&enuma_ufs_bench_run) {
+            tx_enqueue_str(c, "UFS_BENCH unavailable\r\n=== END UFS_BENCH ===\r\n");
+        } else {
+            uint32_t res[8] = {};
+            const int rc = enuma_ufs_bench_run(res);
+            snprintf(line, sizeof(line),
+                     "UFS_BENCH ok=%u seq1=%u.%uMB/s seq8=%u.%uMB/s r4k1=%uIOPS(%uus) r4k16=%uIOPS(%u.%uMB/s) ms=%u rc=%d\r\n",
+                     res[0], res[1] / 10u, res[1] % 10u, res[2] / 10u, res[2] % 10u,
+                     res[3], res[4], res[5], res[6] / 10u, res[6] % 10u, res[7], rc);
+            tx_enqueue_str(c, line);
+            tx_enqueue_str(c, "=== END UFS_BENCH ===\r\n");
+        }
+    } else if (strcmp(cmd, "boot-timing") == 0) {
+        char line[192];
+        uint64_t t = 0ULL, up_ns = 0ULL;
+        clock_get_uptime(&t);
+        absolutetime_to_nanoseconds(t, &up_ns);
+        const uint64_t cnt_ns = enuma_boot_timing_cntpct_to_ns(read_cntpct_el0());
+        const uint64_t pre_xnu_ns = (cnt_ns > up_ns) ? (cnt_ns - up_ns) : 0ULL;
+        const uint32_t pre_t = enuma_boot_timing_tenths(pre_xnu_ns);
+        const uint32_t up_t = enuma_boot_timing_tenths(up_ns);
+        const uint32_t tot_t = enuma_boot_timing_tenths(cnt_ns);
+        snprintf(line, sizeof(line),
+                 "BOOT_TIMING pre_xnu=%u.%us xnu_up=%u.%us cntpct=%u.%us\r\n",
+                 pre_t / 10u, pre_t % 10u, up_t / 10u, up_t % 10u, tot_t / 10u, tot_t % 10u);
+        tx_enqueue_str(c, line);
+        if (g_boot_timing_inited) {
+            for (unsigned i = 0u; i < ENUMA_BM_COUNT; ++i) {
+                if (!g_boot_timing.marks_ns[i]) continue;
+                const uint32_t mt = enuma_boot_timing_tenths(g_boot_timing.marks_ns[i]);
+                snprintf(line, sizeof(line), "BM %s=%u.%us\r\n",
+                         enuma_boot_mark_name(i), mt / 10u, mt % 10u);
+                tx_enqueue_str(c, line);
+            }
+        }
+        tx_enqueue_str(c, "=== END BOOT_TIMING ===\r\n");
     } else if (strcmp(cmd, "dpu") == 0) {
         emit_dpu_probe(c);
         tx_enqueue_str(c, g_last_snap_dbg);
@@ -3748,6 +3830,8 @@ extern "C" void enuma_usb_cdc_start(void)
     if (!PE_parse_boot_argn("enuma-usb-cdc", &mode, sizeof(mode)) || mode < 1u)
         return;
     started = true;
+    enuma_boot_timing_mark_now(ENUMA_BM_USB_CDC_READY);
+    g_boot_timing.cntpct_at_pe = read_cntpct_el0();
     thread_t th = THREAD_NULL;
     if (kernel_thread_start(usb_cdc_worker, nullptr, &th) == KERN_SUCCESS && th)
         thread_deallocate(th);

@@ -253,6 +253,38 @@ static void test_scsi_retry(void)
     printf("PASS test_scsi_retry\n");
 }
 
+static void test_utriacr_and_irq_bypass(void)
+{
+    uint32_t cfg = enuma_ufs_utriacr_cfg(6u, 2u);
+    assert(cfg == 0x81010602u);
+    assert((cfg & ENUMA_UFS_UTRIACR_IAEN) != 0u);
+    assert((cfg & ENUMA_UFS_UTRIACR_IAPWEN) != 0u);
+    assert((cfg & ENUMA_UFS_UTRIACR_CTR) != 0u);
+    assert(((cfg >> 8) & 0x1Fu) == 6u);
+    assert((cfg & 0xFFu) == 2u);
+
+    /* Clamping bounds */
+    uint32_t clamped = enuma_ufs_utriacr_cfg(99u, 999u);
+    assert(((clamped >> 8) & 0x1Fu) == 31u);
+    assert((clamped & 0xFFu) == 255u);
+    uint32_t mincfg = enuma_ufs_utriacr_cfg(0u, 0u);
+    assert(((mincfg >> 8) & 0x1Fu) == 1u);
+
+    /* Reset must NOT set IAPWEN */
+    uint32_t rst = enuma_ufs_utriacr_reset();
+    assert(rst == 0x80010000u);
+    assert((rst & ENUMA_UFS_UTRIACR_IAPWEN) == 0u);
+
+    /* Low-QD / SYNC / FUA bypass; high-QD coalesces */
+    assert(enuma_ufs_utrd_want_irq(0u, false) == true);
+    assert(enuma_ufs_utrd_want_irq(3u, false) == true);
+    assert(enuma_ufs_utrd_want_irq(4u, false) == false);
+    assert(enuma_ufs_utrd_want_irq(16u, false) == false);
+    assert(enuma_ufs_utrd_want_irq(16u, true) == true);
+
+    printf("PASS test_utriacr_and_irq_bypass\n");
+}
+
 int main(void)
 {
     test_prdt_packing();
@@ -262,6 +294,7 @@ int main(void)
     test_irq_done_mask_and_ooo();
     test_validate_response();
     test_scsi_retry();
+    test_utriacr_and_irq_bypass();
     printf("ALL UFS QUEUE TESTS PASS\n");
     return 0;
 }

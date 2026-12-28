@@ -378,6 +378,51 @@ static inline bool enuma_ufs_validate_response(
     return true;
 }
 
+/* ============================================================================
+ * Wave 3 (#46): UFSHCI UTRIACR (0x4C) hardware interrupt aggregation & bench
+ * ============================================================================ */
+#define ENUMA_UFS_UTRIACR_IAEN      (1u << 31)
+#define ENUMA_UFS_UTRIACR_IAPWEN    (1u << 24)
+#define ENUMA_UFS_UTRIACR_IACT      (1u << 20)
+#define ENUMA_UFS_UTRIACR_CTR       (1u << 16)
+#define ENUMA_UFS_UTRIACR_IACTH_MAX 31u
+#define ENUMA_UFS_UTRIACR_IATOV_MAX 255u
+#define ENUMA_UFS_IA_LOW_QD_THRESH  4u
+
+static inline uint32_t enuma_ufs_utriacr_cfg(uint32_t iacth, uint32_t iatoval)
+{
+    if (iacth == 0u) iacth = 1u;
+    if (iacth > ENUMA_UFS_UTRIACR_IACTH_MAX) iacth = ENUMA_UFS_UTRIACR_IACTH_MAX;
+    if (iatoval > ENUMA_UFS_UTRIACR_IATOV_MAX) iatoval = ENUMA_UFS_UTRIACR_IATOV_MAX;
+    return ENUMA_UFS_UTRIACR_IAEN | ENUMA_UFS_UTRIACR_IAPWEN |
+           ENUMA_UFS_UTRIACR_CTR | (iacth << 8) | iatoval;
+}
+
+static inline uint32_t enuma_ufs_utriacr_reset(void)
+{
+    /* Do NOT set IAPWEN when resetting counter/timer from ISR. */
+    return ENUMA_UFS_UTRIACR_IAEN | ENUMA_UFS_UTRIACR_CTR;
+}
+
+/* Low-QD (busy < 4) or SYNC/FUA/admin sets UTRD DW0[24]=1 to bypass UTRIACR
+ * for zero added latency; high-QD clears it so hardware coalesces SPI 297. */
+static inline bool enuma_ufs_utrd_want_irq(uint32_t busy_slots, bool force_immediate)
+{
+    if (force_immediate) return true;
+    return busy_slots < ENUMA_UFS_IA_LOW_QD_THRESH;
+}
+
+struct enuma_ufs_bench_result {
+    uint32_t ok;
+    uint32_t seq_mbps_x10;
+    uint32_t seq_qd8_mbps_x10;
+    uint32_t rand4k_qd1_iops;
+    uint32_t rand4k_qd1_avg_us;
+    uint32_t rand4k_qd16_iops;
+    uint32_t rand4k_qd16_mbps_x10;
+    uint32_t elapsed_ms;
+};
+
 #ifdef __cplusplus
 }
 #endif

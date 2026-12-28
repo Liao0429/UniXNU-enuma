@@ -70,7 +70,24 @@ def build(headers, output):
     candidate = runpy.run_path(str(STORE / "build.py"))
     live = runpy.run_path(str(STORE / "live.py"))
     source = base / "source/NativeRamBlock.cpp"
-    source.write_text(live["stage_ram"](source.read_text(), candidate["replace_once"]))
+    ram_txt = live["stage_ram"](source.read_text(), candidate["replace_once"])
+    ram_txt = candidate["replace_once"](
+        ram_txt,
+        "  static constexpr uint32_t kStagePool = 16, kRanges = 32;",
+        "  static constexpr uint32_t kStagePool = 24, kRanges = 32;",
+    )
+    ram_txt = candidate["replace_once"](
+        ram_txt,
+        "  static constexpr unsigned kReadExtra = 3;",
+        "  static constexpr unsigned kReadExtra = 15;",
+    )
+    source.write_text(ram_txt)
+    direct_hdr = base / "source/DirectDisk.h"
+    direct_hdr.write_text(candidate["replace_once"](
+        direct_hdr.read_text(),
+        "static constexpr unsigned kDirectMaxExtra = 7;",
+        "static constexpr unsigned kDirectMaxExtra = 15;",
+    ))
     overlay_hdr = base / "source/PersistOverlay.h"
     overlay_hdr.write_text(patch_persist_overlay(overlay_hdr.read_text(), candidate["replace_once"]))
     lines = (base / "command.txt").read_text().splitlines()

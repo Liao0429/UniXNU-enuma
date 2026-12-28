@@ -243,10 +243,10 @@ extern "C" volatile uint32_t native_ufs_sleep_count = 0;
 extern "C" volatile uint32_t native_ufs_peak_busy = 0;
 extern "C" volatile uint32_t native_ufs_write_zc_ops = 0;
 extern "C" volatile uint32_t native_ufs_bounce_ops = 0;
+extern "C" volatile uint32_t enuma_ufs_link_diag[8] = {}; /* [0]=txGear [1]=rxGear [2]=lanes [3]=hsSeries [4]=wbEn [5]=iaCfg [6]=iaResets [7]=validMask */
 
 enum : uint32_t {
   kEnumaUfsIrq = 297u, // SM8250-AC SPI 265 + 32 (level-high)
-  kReadvSlots = 8,
   kReadvUcdBytes = 512,
   kReadvRspOff = 64,
   kReadvPrdtOff = 464,
@@ -279,6 +279,45 @@ static volatile uint32_t gUfsOutstanding = 0u;
 static volatile uint32_t gUfsSlotGen[ENUMA_UFS_MAX_SLOTS] = {};
 static volatile uint32_t gUfsAsyncErrLogs = 0u;
 static volatile bool gUfsIrqTried = false;
+static volatile bool gUfsIaEnabled = false;
+static volatile uint32_t gUfsLinkProbed = 0u;
+
+/* Read-only UniPro DME_GET helper. Never poisons gHost; caller must hold StoreTransportGuard or ensure idle UIC. */
+static bool enumaUfsDmeGet (uint16_t attr, uint32_t *outVal) {
+  if (!gHost.hc || !gHost.ready || gHost.poisoned || !outVal) return false;
+  if ((read32 (gHost.hc, 0x34) & (1u << 3)) == 0u) return false; // HCS.UCRDY
+  write32 (gHost.hc, 0x20, (1u << 10)); // Clear stale IS.UCCS
+  write32 (gHost.hc, 0x94, static_cast<uint32_t> (attr) << 16); // UICCMDARG1 = MIBattr[31:16] | GenSelIndex[15:0]=0
+  write32 (gHost.hc, 0x98, 0u);
+  write32 (gHost.hc, 0x9c, 0u);
+  __asm__ volatile ("dsb sy" ::: "memory");
+  write32 (gHost.hc, 0x90, 0x01u); // UIC_CMD_DME_GET
+  uint64_t deadline = 0u;
+  clock_interval_to_deadline (20000u, kMicrosecondScale, &deadline);
+  while ((read32 (gHost.hc, 0x20) & (1u << 10)) == 0u) {
+    if (mach_absolute_time () >= deadline) return false;
+    IODelay (10);
+  }
+  const uint32_t res = read32 (gHost.hc, 0x98) & 0xffu;
+  const uint32_t val = read32 (gHost.hc, 0x9c);
+  write32 (gHost.hc, 0x20, (1u << 10)); // Clear IS.UCCS
+  if (res != 0u) return false;
+  *outVal = val;
+  return true;
+}
+
+static void enumaUfsProbeLinkTelemetry (void) {
+  if (__atomic_exchange_n (&gUfsLinkProbed, 1u, __ATOMIC_ACQ_REL)) return;
+  uint32_t mask = 0u, v = 0u;
+  if (enumaUfsDmeGet (0x1568u, &v)) { enuma_ufs_link_diag[0] = v; mask |= (1u << 0); } // PA_TxGear
+  if (enumaUfsDmeGet (0x1583u, &v)) { enuma_ufs_link_diag[1] = v; mask |= (1u << 1); } // PA_RxGear
+  if (enumaUfsDmeGet (0x1560u, &v)) { enuma_ufs_link_diag[2] = v; mask |= (1u << 2); } // PA_ActiveTxDataLanes
+  if (enumaUfsDmeGet (0x156au, &v)) { enuma_ufs_link_diag[3] = v; mask |= (1u << 3); } // PA_HSSeries
+  enuma_ufs_link_diag[7] = mask;
+  IOLog ("[enuma ufs] link diag mask=0x%x txG=%u rxG=%u lanes=%u hs=%u\n",
+         mask, enuma_ufs_link_diag[0], enuma_ufs_link_diag[1],
+         enuma_ufs_link_diag[2], enuma_ufs_link_diag[3]);
+}
 
 static uint64_t enumaUfsVtophysCb (void *, uint64_t va) {
   return static_cast<uint64_t> (ml_vtophys (static_cast<vm_offset_t> (va)));
@@ -317,6 +356,10 @@ static void enumaUfsIsr (void *) {
   if ((is & 1u) == 0u) return;
   // Level-triggered order invariant: W1C IS.UTRCS + dsb sy BEFORE reading UTRLDBR.
   write32 (gHost.hc, 0x20, 1u);
+  if (__atomic_load_n (&gUfsIaEnabled, __ATOMIC_RELAXED)) {
+    write32 (gHost.hc, 0x4c, enuma_ufs_utriacr_reset ());
+    __atomic_add_fetch (&enuma_ufs_link_diag[6], 1u, __ATOMIC_RELAXED);
+  }
   __asm__ volatile ("dsb sy" ::: "memory");
   const uint32_t dbr = read32 (gHost.hc, 0x58);
   const uint32_t outstanding = __atomic_load_n (&gUfsOutstanding, __ATOMIC_ACQUIRE);
@@ -351,15 +394,21 @@ static void enumaUfsInitConcurrentLocked (uint32_t entries) {
     IOLog ("[enuma ufs] SPI %u attach failed rc=0x%x, using poll fallback\n", kEnumaUfsIrq, irc);
     return;
   }
-  hostWrite (0x4c, 0u); // UTRIACR = 0 (disable interrupt aggregation)
+  enumaUfsProbeLinkTelemetry ();
+  uint32_t iaArg = 0u; /* Default OFF: SM8250 UFSHCI 3.0 UTRIACR CTR re-asserts SPI 297 (2.7-6.9x IRQ/op). */
+  PE_parse_boot_argn ("enuma-ufs-ia", &iaArg, sizeof (iaArg));
+  const uint32_t iaCfg = iaArg ? enuma_ufs_utriacr_cfg (6u, 2u) : 0u;
+  hostWrite (0x4c, iaCfg); // UTRIACR: IAEN|IAPWEN|CTR|IACTH=6|IATOVAL=2 (~80us)
+  __atomic_store_n (&gUfsIaEnabled, iaArg != 0u, __ATOMIC_RELEASE);
+  enuma_ufs_link_diag[5] = iaCfg;
   hostWrite (0x20, 1u); // Clear stale UTRCS before unmask
   hostWrite (0x24, 1u); // IE = UTRCE only
   __asm__ volatile ("dsb sy" ::: "memory");
   if (&armcpu_spi_mask) (void)armcpu_spi_mask (kEnumaUfsIrq, false);
   __atomic_store_n (&gUfsIrqMode, true, __ATOMIC_RELEASE);
   __atomic_store_n (&native_ufs_irq_mode, 1u, __ATOMIC_RELEASE);
-  IOLog ("[enuma ufs] async 31-slot IRQ mode enabled: SPI %u (level-high) rb=0x%x router=0x%llx\n",
-         kEnumaUfsIrq, rb, static_cast<unsigned long long> (router));
+  IOLog ("[enuma ufs] async 31-slot IRQ mode enabled: SPI %u (level-high) rb=0x%x router=0x%llx ia=0x%x\n",
+         kEnumaUfsIrq, rb, static_cast<unsigned long long> (router), iaCfg);
 }
 
 static bool enumaUfsTryInitWcPoolLocked () {
@@ -585,8 +634,10 @@ static IOReturn enumaUfsSlotIssue (uint32_t slot, uint8_t lun, uint32_t dir, uin
   }
 
   const bool irqMode = __atomic_load_n (&gUfsIrqMode, __ATOMIC_ACQUIRE);
+  const bool iaMode = __atomic_load_n (&gUfsIaEnabled, __ATOMIC_RELAXED);
+  const bool wantIrq = irqMode && (!iaMode || enuma_ufs_utrd_want_irq (enumaUfsBusySlots () + 1u, fua || opcode == 0x35u));
   volatile uint32_t *utrd = reinterpret_cast<volatile uint32_t *> (gUfsWcVirt + slot * 32u);
-  utrd[0] = 0x10000000U | (dir << 25) | (irqMode ? (1u << 24) : 0u);
+  utrd[0] = 0x10000000U | (dir << 25) | (wantIrq ? (1u << 24) : 0u);
   utrd[1] = 0u;
   utrd[2] = 0x0fU;
   utrd[3] = 0u;
@@ -897,6 +948,85 @@ extern "C" int native_ufs_store_writev (const NativeUfsStoreRun *runs, uint32_t 
     __atomic_add_fetch (&native_ufs_writev_ops, 1u, __ATOMIC_RELAXED);
   }
   return 1;
+}
+
+/* Strictly read-only UFS benchmark via READ(10) inside [0, min(gStoreRegionBlocks, 65536)). */
+extern "C" int enuma_ufs_bench_run (struct enuma_ufs_bench_result *out)
+{
+  if (!out) return 0;
+  bzero (out, sizeof (*out));
+  if (!gHost.ready || gHost.poisoned || !gStoreRegionBlocks || gStoreRegionBlocks < 2048u) return 0;
+  const uint64_t span = (gStoreRegionBlocks < 65536u) ? gStoreRegionBlocks : 65536u;
+  constexpr uint32_t kBufBytes = 16u * 65536u; // 1 MiB page-aligned
+  uint8_t *buf = static_cast<uint8_t *> (IOMallocAligned (kBufBytes, 4096u));
+  if (!buf) return 0;
+
+  uint64_t tStart = mach_absolute_time (), t0 = 0u, t1 = 0u, ns = 0u;
+  bool ok = true;
+
+  // 1) Seq 64 KiB QD=1 (16 MiB)
+  t0 = mach_absolute_time ();
+  for (uint32_t i = 0; i < 256u && ok; ++i) {
+    const uint64_t rel = (uint64_t (i) * 16u) % (span - 16u);
+    ok = enumaUfsExecIo (rel, 16u, buf, nullptr, false);
+  }
+  t1 = mach_absolute_time ();
+  absolutetime_to_nanoseconds (t1 - t0, &ns);
+  if (ok && ns >= 1000ULL) out->seq_mbps_x10 = static_cast<uint32_t> (160000000ULL / (ns / 1000ULL));
+
+  // 2) Seq 64 KiB QD=8 (16 MiB)
+  t0 = mach_absolute_time ();
+  for (uint32_t b = 0; b < 32u && ok; ++b) {
+    NativeUfsStoreRun runs[8];
+    for (uint32_t j = 0; j < 8u; ++j) {
+      runs[j].rel = (uint64_t (b * 8u + j) * 16u) % (span - 16u);
+      runs[j].blocks = 16u;
+      runs[j].dst = buf + j * 65536u;
+    }
+    ok = (native_ufs_store_readv (runs, 8u) != 0);
+  }
+  t1 = mach_absolute_time ();
+  absolutetime_to_nanoseconds (t1 - t0, &ns);
+  if (ok && ns >= 1000ULL) out->seq_qd8_mbps_x10 = static_cast<uint32_t> (160000000ULL / (ns / 1000ULL));
+
+  // 3) Rand 4K QD=1 (512 ops)
+  uint32_t rng = 0x51a7c3d9u;
+  t0 = mach_absolute_time ();
+  for (uint32_t i = 0; i < 512u && ok; ++i) {
+    rng = rng * 1664525u + 1013904223u;
+    ok = enumaUfsExecIo (rng % (span - 1u), 1u, buf, nullptr, false);
+  }
+  t1 = mach_absolute_time ();
+  absolutetime_to_nanoseconds (t1 - t0, &ns);
+  if (ok && ns) {
+    out->rand4k_qd1_iops = static_cast<uint32_t> ((512ULL * 1000000000ULL) / ns);
+    out->rand4k_qd1_avg_us = static_cast<uint32_t> (ns / (512ULL * 1000ULL));
+  }
+
+  // 4) Rand 4K QD=16 (1024 ops)
+  t0 = mach_absolute_time ();
+  for (uint32_t b = 0; b < 64u && ok; ++b) {
+    NativeUfsStoreRun runs[16];
+    for (uint32_t j = 0; j < 16u; ++j) {
+      rng = rng * 1664525u + 1013904223u;
+      runs[j].rel = rng % (span - 1u);
+      runs[j].blocks = 1u;
+      runs[j].dst = buf + j * 4096u;
+    }
+    ok = (native_ufs_store_readv (runs, 16u) != 0);
+  }
+  t1 = mach_absolute_time ();
+  absolutetime_to_nanoseconds (t1 - t0, &ns);
+  if (ok && ns >= 1000ULL) {
+    out->rand4k_qd16_iops = static_cast<uint32_t> ((1024ULL * 1000000000ULL) / ns);
+    out->rand4k_qd16_mbps_x10 = static_cast<uint32_t> (40000000ULL / (ns / 1000ULL));
+  }
+
+  absolutetime_to_nanoseconds (mach_absolute_time () - tStart, &ns);
+  out->elapsed_ms = static_cast<uint32_t> (ns / 1000000ULL);
+  out->ok = ok ? 1u : 0u;
+  IOFreeAligned (buf, kBufBytes);
+  return ok ? 1 : 0;
 }
 '''
     text = replace_once(
