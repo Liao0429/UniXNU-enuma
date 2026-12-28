@@ -154,7 +154,7 @@ components = ["ArmDTPlatform"]
 inputs = ["Adreno 650", "wh1stl3/NativeMetal feat/enuma-a650", "7,645 precompiled air-cache.nmpack entries"]
 configuration = ["GPU LLCC mode=2", "GPU IFPC en=1 fto=0", "UBWC 4.0 rotated logical twin", "BO_MEM ledger"]
 procedure = ["Initialize Adreno 650 via ZAP/GMU, run zero-Vulkan NativeMetal frontend with UBWC 4.0 scanout twins and precompiled shader cache."]
-findings = ["Unlocked 2560x1600 home/CC hits 119.9 fps (p50=8.33 ms, j16=0, j33=0) landscape and 118.3 fps portrait; GPU_REC=0, fsr=0x400, idle drops to lvl=1, BO_MEM live=38M."]
+findings = ["Unlocked 2560x1600 home/CC hits 119.9 fps (p50=8.33 ms, j16=0, j33=0) landscape and 118.3 fps portrait; GPU_REC=0, fsr=0x400, idle drops to lvl=1, BO_MEM live=38M.", "NativeMetal 6fef6f2 restores TPL1 {Z,X,Y,ONE} swizzle for 2-plane YCbCr 420v/420f/P010 (MTLPixelFormat 540/543), eliminating App Store screenshot magenta/green cast (user-confirmed)."]
 completion = ["Full 120 Hz Metal UI acceleration verified across portrait and landscape with zero GPU recovery faults."]
 limits = ["NativeMetal is maintained in wh1stl3/NativeMetal (feat/enuma-a650) and staged locally as an addon bundle."]
 next_action = ["Verify 4K/60fps video playback color/perf and continue monitoring GPU BO ledger during Camera Phase 3."]
@@ -165,6 +165,13 @@ reference = "docs/goal-120hz-ufs-bt-prox-20261228-observation.md"
 command = "python scripts/enuma_autotest.py"
 revision = "c65cbf475d64a500cfbbf7db89c17fe5e486da11"
 result = "L1_1st 119.9 fps p50=8.33ms j16=0 j33=0; GPU_REC=0 fsr=0x400 GPU_MEM credit_ok=2156 err=0."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/wave1-ycbcr-swizzle-20261228-observation.md"
+command = "fastboot boot out/current/bootimg-0.bin"
+revision = "53b3d64fdd64e035920cda2949bf5ed437bef645"
+result = "NativeMetal 6fef6f2 pm4_a650_test PASS; App Store static screenshot colors restored (user-confirmed); GPU err=0 rc=0."
 
 [[area]]
 id = "network"

@@ -98,7 +98,7 @@ NUMERIC_PHASE_MAP: dict[str, str] = {
     "4": "X",
 }
 
-VALID_KEYS = ("power", "volup", "voldown")
+VALID_KEYS = ("power", "volup", "voldown", "home")
 
 
 class AutotestError(RuntimeError):
