@@ -32,8 +32,7 @@ def command(headers, source, output):
     fakeroot = headers / "fakeroot"
     definitions = common.KERNEL_DEFINES
     argv = [str(core.CLANG), "--no-default-config", "-xc++", str(source), "-o", str(output),
-            *common.FLAGS, f"-fsanitize-ignorelist={objroot / 'san/kasan-blacklist-arm64'}",
-            "-fsanitize=signed-integer-overflow", *common.define_flags(common.DEFINES[:1]),
+            *common.FLAGS, *common.define_flags(common.DEFINES[:1]),
             "-arch", "arm64", *common.define_flags(common.DEFINES[1:]), "-U",
             "ARM_LARGE_MEMORY", "-momit-leaf-frame-pointer", "-fno-strict-aliasing",
             *common.define_flags(definitions[:1]), "-mkernel", *common.define_flags(definitions[1:2]),

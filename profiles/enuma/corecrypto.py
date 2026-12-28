@@ -116,7 +116,9 @@ def patch_build_script(text):
         "            cmd.append(tok)\n"
         "        cmd.extend(['-march=armv8-a+crypto', '-D__apple_build_version__=15000000', '-x', 'assembler-with-cpp'])\n"
         "        if '-include' in command:\n"
-        "            cmd.append('-D_AccelerateCrypto_SHA256_compress=_cc14_AccelerateCrypto_SHA256_compress')\n"
+        "            ns_hdr = Path(command[command.index('-include') + 1]).read_text()\n"
+        "            if '_cc14_AccelerateCrypto_SHA256_compress' in ns_hdr:\n"
+        "                cmd.append('-D_AccelerateCrypto_SHA256_compress=_cc14_AccelerateCrypto_SHA256_compress')\n"
         "    elif relative in SHA256_HW_C_SOURCES:\n"
         "        cmd = [('-DCC_USE_ASM=1' if tok == '-DCC_USE_ASM=0' else tok) for tok in command]\n"
         "        cmd.append('-march=armv8-a+crypto')\n"
@@ -134,8 +136,9 @@ def patch_build_script(text):
         text,
         "defined = names(archive, '-U')\n",
         "defined = names(archive, '-U')\n"
+        "ns_has_sha = ('-include' in command and '_cc14_AccelerateCrypto_SHA256_compress' in Path(command[command.index('-include') + 1]).read_text())\n"
         "req_hw = (('_cc14_AccelerateCrypto_SHA256_compress', '_AccelerateCrypto_SHA256_compress_arm64neon')\n"
-        "          if '-include' in command else "
+        "          if ns_has_sha else "
         f"{SHA256_HW_REQUIRED_SYMBOLS!r})\n"
         "missing_hw = [s for s in req_hw if s not in defined]\n"
         "if missing_hw:\n"

@@ -52,10 +52,9 @@ def command(headers, source, output):
     objroot = headers / "build/ios-obj"
     fakeroot = headers / "fakeroot"
     definitions = [value for value in common.KERNEL_DEFINES if value not in kernel.EXEC_OMIT]
-    definitions.insert(definitions.index("IOKITSTATS"), "IOKITCPP")
+    definitions.insert(definitions.index("CONFIG_SLEEP"), "IOKITCPP")
     argv = [str(core.CLANG), "--no-default-config", "-xc", str(source), "-o", str(output),
-            *kernel.COMMON_FLAGS, f"-fsanitize-ignorelist={objroot / 'san/kasan-blacklist-arm64'}",
-            "-fsanitize=signed-integer-overflow", *common.define_flags(common.DEFINES[:1]),
+            *kernel.COMMON_FLAGS, *common.define_flags(common.DEFINES[:1]),
             "-arch", "arm64", *common.define_flags(common.DEFINES[1:]), "-U",
             "ARM_LARGE_MEMORY", "-momit-leaf-frame-pointer", "-fno-strict-aliasing",
             *common.define_flags(definitions[:1]), "-mkernel", "-O2", "-mios-version-min=17.0",

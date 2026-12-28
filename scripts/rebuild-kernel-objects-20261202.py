@@ -24,7 +24,7 @@ COMMON_FLAGS = shlex.split("""\
 --target=arm64-apple-ios17.0 -mllvm -disable-atexit-based-global-dtor-lowering
 -c -g -nostdlibinc -ferror-limit=10000 -fno-builtin -fno-common
 -ftrivial-auto-var-init=zero -fsigned-bitfields -fmerge-all-constants
--fc++-static-destructors=none -fsanitize-minimal-runtime
+-fc++-static-destructors=none -march=armv8.2-a
 """)
 WARNINGS = shlex.split("""\
 -Weverything -Wundef-prefix=TARGET_OS_ -Wundef-prefix=LCK_GRP_USE_ARG
@@ -123,13 +123,11 @@ def main():
         cwd = objroot / f"DEVELOPMENT_ARM64_BCM2837/{part}/DEVELOPMENT"
         definitions = [v for v in common.KERNEL_DEFINES if v not in
                        (EXEC_OMIT if is_exec else CONSOLE_OMIT)]
-        definitions.insert(definitions.index("IOKITSTATS"), "IOKITCPP")
+        definitions.insert(definitions.index("CONFIG_SLEEP"), "IOKITCPP")
         if not is_exec:
             definitions.insert(definitions.index("SOCKETS") + 1, "NETWORKING")
         command = [str(args.toolchain.absolute()), "--no-default-config", "-xc", str(unit),
                    "-o", str(obj), *COMMON_FLAGS,
-                   f"-fsanitize-ignorelist={objroot / 'san/kasan-blacklist-arm64'}",
-                   "-fsanitize=signed-integer-overflow",
                    *common.define_flags(common.DEFINES[:1]), "-arch", "arm64",
                    *common.define_flags(common.DEFINES[1:]), "-U", "ARM_LARGE_MEMORY",
                    "-momit-leaf-frame-pointer", "-fno-strict-aliasing",

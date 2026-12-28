@@ -264,9 +264,9 @@ def make_arguments(tree):
         "ubc_subr.o_CFLAGS_ADD=-DXNU_NATIVE_CS_HASH_CACHE=1",
         "zalloc.o_CFLAGS_ADD=-DXNU_ZONE_PGZ_ALIGNMENT_PROBE=0",
         "start.o_SFLAGS_ADD=-DXNU_NATIVE_ARCH_TIMER=1",
-        "copyio.o_CFLAGS_ADD=-march=armv8.1-a",
-        "pcb.o_CFLAGS_ADD=-march=armv8.1-a",
-        "platform_tests.o_CFLAGS_ADD=-march=armv8.1-a",
+        "copyio.o_CFLAGS_ADD=-march=armv8.2-a",
+        "pcb.o_CFLAGS_ADD=-march=armv8.2-a",
+        "platform_tests.o_CFLAGS_ADD=-march=armv8.2-a",
         f"vm_tests.o_CFLAGS_ADD=-O0 -g -fsanitize-undefined-strip-path-components={len(tree.parts)}",
         f"bsd_init.o_CFLAGS_ADD={BSD_INIT_FLAGS}",
         "IOUserClient.cpo_CFLAGS_ADD=-DXNU_NATIVE_MOBILE_DISPLAY=0 -DXNU_NATIVE_LEGACY_DISPLAY=1",
@@ -283,6 +283,8 @@ def component_objects(objpath):
         listing = root / component / "DEVELOPMENT" / f"{component}.filelist"
         lines = listing.read_text().splitlines()
         if not lines:
+            if component == "san":
+                continue
             raise ValueError(f"empty XNU component filelist: {listing}")
         for line in lines:
             source = Path(line)

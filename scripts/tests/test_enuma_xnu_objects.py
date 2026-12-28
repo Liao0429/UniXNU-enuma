@@ -189,7 +189,6 @@ class XnuObjectsTests(unittest.TestCase):
             )
             self.assertIn('.cache/xnu-work/osfmk/vm/vm_tests.c', result.stdout)
             self.assertNotIn(str(tree), result.stdout)
-            self.assertIn("__ubsan_handle_add_overflow", result.stdout)
             modules.append(result.stdout)
         self.assertEqual(*modules)
 
@@ -223,8 +222,6 @@ class XnuObjectsTests(unittest.TestCase):
                 raw = obj.read_bytes()
                 self.assertIn(b".cache/xnu-work/osfmk/vm/vm_tests.c", raw)
                 self.assertNotIn(str(tree).encode(), raw)
-                self.assertIn(b"___ubsan_handle_add_overflow_minimal", raw)
-                self.assertIn(b"___ubsan_handle_mul_overflow_minimal", raw)
                 subprocess.run(["/usr/bin/llvm-strip", "-S", str(obj)], check=True)
                 objects.append((raw, obj.read_bytes()))
         self.assertEqual(*objects)

@@ -244,12 +244,11 @@ def command(headers, source, output):
     fakeroot = headers / "fakeroot"
     definitions = [value for value in common.KERNEL_DEFINES if value != "IOASSERT=1"]
     for before, added in (("SOCKETS", None), ("CRYPTO_SHA2", "CRYPTO"),
-                          ("IOKITSTATS", "IOKITCPP"), ("CONFIG_ZLEAKS", "MACH_ASSERT")):
+                          ("CONFIG_SLEEP", "IOKITCPP"), ("CONFIG_ZLEAKS", "MACH_ASSERT")):
         index = definitions.index(before)
         definitions.insert(index + (added is None), added or "NETWORKING")
     argv = [str(core.CLANG), "--no-default-config", "-xc", str(source), "-o", str(output),
-            *kernel.COMMON_FLAGS, f"-fsanitize-ignorelist={objroot / 'san/kasan-blacklist-arm64'}",
-            "-fsanitize=signed-integer-overflow", *common.define_flags(common.DEFINES[:1]),
+            *kernel.COMMON_FLAGS, *common.define_flags(common.DEFINES[:1]),
             "-arch", "arm64", *common.define_flags(common.DEFINES[1:]), "-U",
             "ARM_LARGE_MEMORY", "-momit-leaf-frame-pointer", "-fno-strict-aliasing",
             *common.define_flags(definitions[:1]), "-mkernel", "-O2", "-mios-version-min=17.0",

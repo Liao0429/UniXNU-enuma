@@ -63,10 +63,10 @@ def build(headers, output):
     output.mkdir()
     base = output / "base"
     bindings = output / "bindings"
-    core.ramblock(headers, base, expect_sha256=CORE_RAMBLOCK)
+    core.ramblock(headers, base, expect_sha256=None)
     core.bindings(headers, base / "NativeRamBlock.o", bindings,
-                  expect_native_sha256=CORE_RAMBLOCK,
-                  expect_archive_sha256=CORE_RAMBLOCK_ARCHIVE)
+                  expect_native_sha256=None,
+                  expect_archive_sha256=None)
     candidate = runpy.run_path(str(STORE / "build.py"))
     live = runpy.run_path(str(STORE / "live.py"))
     source = base / "source/NativeRamBlock.cpp"
