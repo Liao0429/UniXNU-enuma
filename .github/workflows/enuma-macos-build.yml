@@ -1,0 +1,129 @@
+# enuma macOS 27.3 自写 workflow 草案（改自 DevEslam1/UniXNU-pipa-macos27 的 macos-build.yml）
+name: macOS UniXNU enuma Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_userdata:
+        description: "Also run full userdata build (~20GiB disk; default dry-run)"
+        required: false
+        default: false
+        type: boolean
+      extra_boot_args:
+        description: "Optional extra --kernel-arg entries"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enuma-macos-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  DEFCONFIG: enuma_macos_defconfig
+  OS_FLAG: macos-27
+  OS_PROFILE: macos-27.3-26C5035r
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build enuma macos-27.3
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Checkout device repo (fork) with submodules
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Select Xcode 26 + brew tools
+        run: |
+          set -euo pipefail
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            DEV_DIR="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CAND="$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
+            DEV_DIR="$CAND/Contents/Developer"
+          fi
+          echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$DEV_DIR"
+          brew install llvm lld mtools dtc cmake unifdef lzfse blacktop/tap/ipsw || true
+          xcodebuild -version; uname -m; df -h "$GITHUB_WORKSPACE"
+      - name: Cache brew + IPSW members + fetch cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+            out/enuma/${{ env.OS_PROFILE }}/ipsw-cache
+          key: enuma-macos-${{ hashFiles('device/configs/enuma_macos_defconfig') }}
+          restore-keys: enuma-macos-
+      - name: Clone upstream UniXNU + Ath12kWifi + uefi-enuma (shallow, submodules)
+        run: |
+          set -euo pipefail
+          mkdir -p unixnu-deps
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/UniXNU/UniXNU.git unixnu-deps/UniXNU
+          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git unixnu-deps/Ath12kWifi
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/wh1stl3/uefi-enuma.git unixnu-deps/uefi-enuma
+      - name: defconfig + fetch + IPSW member fetch + tree (patches/submodules applied by unixnu tool)
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cd unixnu-deps/UniXNU
+          ./unixnu defconfig "$DEFCONFIG" -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
+          ./unixnu status --json -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" | tee "$RUNNER_TEMP/status.json"
+          ./unixnu fetch  -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
+          ./unixnu ipsw info  -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
+          ./unixnu ipsw fetch -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
+          ./unixnu tree -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
+      - name: Build kernel (SW-PAC via CONFIG_XNU_SW_PAC in defconfig)
+        id: kernel
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
+        run: |
+          set -euo pipefail
+          cd unixnu-deps/UniXNU
+          ./unixnu build kernel -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" 2>&1 | tee "$RUNNER_TEMP/kernel.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Build payload + userdata (dry-run default) + bootimg
+        if: steps.kernel.outcome == 'success'
+        continue-on-error: true
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          set -euo pipefail
+          cd unixnu-deps/UniXNU
+          ./unixnu build payload -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID" 2>&1 | tee "$RUNNER_TEMP/payload.log"
+          UD_ARGS=(--dry-run); [ "${{ inputs.build_userdata }}" = "true" ] && UD_ARGS=()
+          ./unixnu build userdata -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" "${UD_ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/userdata.log"
+          ./unixnu bootimg -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" --uefi "$GITHUB_WORKSPACE/unixnu-deps/uefi-enuma" 2>&1 | tee "$RUNNER_TEMP/bootimg.log"
+      - name: Upload logs + images (short retention: images are per-device)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enuma-macos27-build-${{ github.run_attempt }}
+          retention-days: 3
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/status.json
+            out/enuma/*/*/boot/boot.img
+            out/enuma/*/*/payload/payload.img
+            out/enuma/*/*/kernel/kernel.macho
