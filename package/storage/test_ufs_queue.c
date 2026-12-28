@@ -75,11 +75,13 @@ static void test_prdt_packing(void)
     m.pas[192] = 0x140000000ULL + 192ULL * 8192u;
     assert(enuma_ufs_build_prdt(m.base_va, 193u * 4096u, &lim, mock_vtophys, &m, prdt) == 0u);
 
-    /* Out-of-owned / unaligned / zero PA rejected */
+    /* Out-of-owned / above dma_limit / unaligned / zero PA rejected */
     m.count = 4u;
-    m.pas[0] = 0x70000000ULL; /* below owned_base */
+    m.pas[0] = 0x70000000ULL;
     assert(enuma_ufs_build_prdt(m.base_va, 4096u, &lim, mock_vtophys, &m, prdt) == 0u);
-    m.pas[0] = 0x100000100ULL; /* unaligned */
+    m.pas[0] = 0x1000000000ULL; /* >= dma_limit */
+    assert(enuma_ufs_build_prdt(m.base_va, 4096u, &lim, mock_vtophys, &m, prdt) == 0u);
+    m.pas[0] = 0x100000100ULL;
     assert(enuma_ufs_build_prdt(m.base_va, 4096u, &lim, mock_vtophys, &m, prdt) == 0u);
     m.pas[0] = 0ULL;
     assert(enuma_ufs_build_prdt(m.base_va, 4096u, &lim, mock_vtophys, &m, prdt) == 0u);
@@ -92,8 +94,9 @@ static void test_slot_pool_fairness(void)
     struct enuma_ufs_slot_pool pool;
     enuma_ufs_slot_pool_init(&pool, 32u);
     assert(pool.pool_slots == 31u);
-    assert(pool.write_cap == 15u); /* 31 / 2 = 15, >= 16 read slots reserved */
+    assert(pool.write_cap == 15u);
     assert((pool.valid_mask & 1u) == 0u);
+    assert(pool.quarantined_mask == 0u);
 
     uint32_t wslots[32];
     for (uint32_t i = 0u; i < 15u; ++i) {
@@ -101,7 +104,6 @@ static void test_slot_pool_fairness(void)
         assert(s >= 1u && s <= 31u);
         wslots[i] = s;
     }
-    /* 16th write MUST fail while reads still succeed! */
     assert(enuma_ufs_slot_try_take(&pool, true) == 0u);
 
     uint32_t rslots[32];
@@ -110,16 +112,14 @@ static void test_slot_pool_fairness(void)
         assert(s >= 1u && s <= 31u);
         rslots[i] = s;
     }
-    /* Now all 31 slots busy */
     assert(enuma_ufs_slot_try_take(&pool, false) == 0u);
     assert(pool.peak_busy == 31u);
+    assert(enuma_ufs_slot_busy_count(&pool) == 31u);
 
-    /* Reject double-free and slot 0 */
     assert(!enuma_ufs_slot_free(&pool, 0u, false));
     assert(enuma_ufs_slot_free(&pool, wslots[0], true));
     assert(!enuma_ufs_slot_free(&pool, wslots[0], true));
 
-    /* Free remaining */
     for (uint32_t i = 1u; i < 15u; ++i) assert(enuma_ufs_slot_free(&pool, wslots[i], true));
     for (uint32_t i = 0u; i < 16u; ++i) assert(enuma_ufs_slot_free(&pool, rslots[i], false));
     assert(pool.busy_count == 0u);
@@ -129,12 +129,127 @@ static void test_slot_pool_fairness(void)
     printf("PASS test_slot_pool_fairness\n");
 }
 
+static void test_slot_quarantine(void)
+{
+    struct enuma_ufs_slot_pool pool;
+    enuma_ufs_slot_pool_init(&pool, 32u);
+
+    uint32_t q = enuma_ufs_slot_try_take(&pool, true);
+    assert(q >= 1u && q <= 31u);
+    assert(pool.busy_count == 1u && pool.write_inflight == 1u);
+
+    /* Quarantine timed-out slot: must never be freed or reallocated. */
+    assert(enuma_ufs_slot_quarantine(&pool, q, true));
+    assert(!enuma_ufs_slot_quarantine(&pool, q, true)); /* idempotent reject */
+    assert(!enuma_ufs_slot_quarantine(&pool, 0u, false));
+    assert(!enuma_ufs_slot_free(&pool, q, true));
+    assert(pool.busy_count == 0u && pool.write_inflight == 0u);
+    assert((pool.quarantined_mask & (1u << q)) != 0u);
+    assert((pool.valid_mask & (1u << q)) == 0u);
+
+    uint32_t taken[32];
+    uint32_t n = 0u;
+    for (;;) {
+        uint32_t s = enuma_ufs_slot_try_take(&pool, false);
+        if (!s) break;
+        assert(s != q);
+        taken[n++] = s;
+    }
+    assert(n == 30u);
+    for (uint32_t i = 0u; i < n; ++i) assert(enuma_ufs_slot_free(&pool, taken[i], false));
+
+    printf("PASS test_slot_quarantine\n");
+}
+
+static void test_wait_decide(void)
+{
+    assert(enuma_ufs_adaptive_spin_ticks(200u, 1u) == 200u);
+    assert(enuma_ufs_adaptive_spin_ticks(200u, 5u) == 200u);
+    assert(enuma_ufs_adaptive_spin_ticks(200u, 6u) == 0u);
+    assert(enuma_ufs_adaptive_spin_ticks(200u, 31u) == 0u);
+
+    /* !irq_mode or !can_block always yields PAUSE */
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, false, true, false, 0u, 200u) == ENUMA_UFS_WAIT_PAUSE);
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, true, false, false, 0u, 200u) == ENUMA_UFS_WAIT_PAUSE);
+    /* Explicit modes */
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_SLEEP, true, true, false, 0u, 200u) == ENUMA_UFS_WAIT_SLEEP);
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_SPIN, true, true, true, 999u, 0u) == ENUMA_UFS_WAIT_SPIN);
+    /* Paced mode transitions */
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, true, true, false, 50u, 200u) == ENUMA_UFS_WAIT_SPIN);
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, true, true, true, 50u, 200u) == ENUMA_UFS_WAIT_SLEEP);
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, true, true, false, 200u, 200u) == ENUMA_UFS_WAIT_SLEEP);
+    assert(enuma_ufs_wait_decide(ENUMA_UFS_WAIT_MODE_PACED, true, true, false, 0u, 0u) == ENUMA_UFS_WAIT_SLEEP);
+
+    printf("PASS test_wait_decide\n");
+}
+
+static void test_irq_done_mask_and_ooo(void)
+{
+    uint32_t outstanding = (1u << 1) | (1u << 4) | (1u << 7) | (1u << 15);
+    /* Early ISR while all still in DBR -> 0 done */
+    assert(enuma_ufs_irq_done_mask(outstanding, outstanding) == 0u);
+    /* Out-of-order completion of slots 7 and 15 */
+    uint32_t dbr = (1u << 1) | (1u << 4);
+    assert(enuma_ufs_irq_done_mask(outstanding, dbr) == ((1u << 7) | (1u << 15)));
+    /* Unrelated slot 0 cleared in DBR must not report in outstanding mask */
+    assert(enuma_ufs_irq_done_mask(outstanding, dbr | (1u << 2)) == ((1u << 7) | (1u << 15)));
+    /* All completed */
+    assert(enuma_ufs_irq_done_mask(outstanding, 0u) == outstanding);
+
+    printf("PASS test_irq_done_mask_and_ooo\n");
+}
+
+static void test_validate_response(void)
+{
+    uint8_t rsp[64];
+    struct enuma_ufs_rsp_info info;
+
+    /* Healthy command response */
+    memset(rsp, 0, sizeof(rsp));
+    rsp[0] = ENUMA_UFS_UPIU_CMD_RSP;
+    rsp[2] = 0u; /* LUN 0 */
+    rsp[3] = 5u; /* tag 5 */
+    assert(enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    assert(info.ok && info.scsi_status == 0u && !info.has_sense);
+
+    /* Bad OCS */
+    assert(!enuma_ufs_validate_response(0x0fu, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    /* Wrong tag / LUN / UPIU type */
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 6u, &info));
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 1u, 5u, &info));
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_QUERY_RSP, 0u, 5u, &info));
+
+    /* Underflow / nonzero residual */
+    rsp[1] = ENUMA_UFS_RSP_UNDERFLOW;
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    rsp[1] = 0u;
+    rsp[15] = 16u;
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    rsp[15] = 0u;
+
+    /* CHECK CONDITION with fixed sense (0x70) */
+    rsp[7] = ENUMA_UFS_SCSI_CHECK_COND;
+    rsp[10] = 0u; rsp[11] = 20u; /* data segment len = 20 */
+    rsp[32] = 0u; rsp[33] = 18u; /* sense len = 18 */
+    rsp[34] = 0x70u; rsp[36] = 0x05u; rsp[46] = 0x21u; rsp[47] = 0x00u;
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    assert(info.has_sense && info.sense_key == 0x05u && info.asc == 0x21u && info.ascq == 0x00u);
+
+    /* Descriptor sense (0x72) */
+    memset(rsp + 34, 0, 20);
+    rsp[34] = 0x72u; rsp[35] = 0x03u; rsp[36] = 0x11u; rsp[37] = 0x04u;
+    assert(!enuma_ufs_validate_response(0u, rsp, sizeof(rsp), ENUMA_UFS_UPIU_CMD_RSP, 0u, 5u, &info));
+    assert(info.has_sense && info.sense_key == 0x03u && info.asc == 0x11u && info.ascq == 0x04u);
+
+    printf("PASS test_validate_response\n");
+}
+
 static void test_scsi_retry(void)
 {
     assert(enuma_ufs_scsi_should_retry(ENUMA_UFS_SCSI_BUSY, 0u, 50u));
     assert(enuma_ufs_scsi_should_retry(ENUMA_UFS_SCSI_TASK_FULL, 49u, 50u));
     assert(!enuma_ufs_scsi_should_retry(ENUMA_UFS_SCSI_BUSY, 50u, 50u));
-    assert(!enuma_ufs_scsi_should_retry(0x02u, 0u, 50u)); /* CHECK CONDITION */
+    assert(!enuma_ufs_scsi_should_retry(ENUMA_UFS_SCSI_CHECK_COND, 0u, 50u));
     printf("PASS test_scsi_retry\n");
 }
 
@@ -142,6 +257,10 @@ int main(void)
 {
     test_prdt_packing();
     test_slot_pool_fairness();
+    test_slot_quarantine();
+    test_wait_decide();
+    test_irq_done_mask_and_ooo();
+    test_validate_response();
     test_scsi_retry();
     printf("ALL UFS QUEUE TESTS PASS\n");
     return 0;

@@ -47,6 +47,12 @@ extern "C" volatile uint32_t native_ufs_readv_batches __attribute__((weak_import
 extern "C" volatile uint32_t native_ufs_zc_ops __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_slots __attribute__((weak_import));
 extern "C" volatile uint32_t native_ufs_peak_batch __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_irq_count __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_sleep_count __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_peak_busy __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_write_zc_ops __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_bounce_ops __attribute__((weak_import));
+extern "C" volatile uint32_t native_ufs_irq_mode __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_bl_wake_diag[4] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_rej_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_disp_last_diag[16] __attribute__((weak_import));
@@ -1233,7 +1239,7 @@ static void emit_status_line(UsbCdcContext *c)
     tx_enqueue_str(c, line);
     if (&enuma_ufs_gate_diag) {
         snprintf(line, sizeof(line),
-                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x rv=%u/%u zc=%u/%u pk=%u\r\n",
+                 "UFS hci=0x%x hw=0x%x fua=%u s35=%u/%u sense=0x%x rv=%u/%u zc=%u/%u pk=%u irq=%u/%u slp=%u pkb=%u wzc=%u bnc=%u\r\n",
                  enuma_ufs_gate_diag[0], enuma_ufs_gate_diag[1],
                  enuma_ufs_gate_diag[2], enuma_ufs_gate_diag[3],
                  enuma_ufs_gate_diag[4], enuma_ufs_gate_diag[5],
@@ -1241,7 +1247,13 @@ static void emit_status_line(UsbCdcContext *c)
                  (&native_ufs_readv_batches) ? native_ufs_readv_batches : 0u,
                  (&native_ufs_zc_ops) ? native_ufs_zc_ops : 0u,
                  (&native_ufs_slots) ? native_ufs_slots : 0u,
-                 (&native_ufs_peak_batch) ? native_ufs_peak_batch : 0u);
+                 (&native_ufs_peak_batch) ? native_ufs_peak_batch : 0u,
+                 (&native_ufs_irq_mode) ? native_ufs_irq_mode : 0u,
+                 (&native_ufs_irq_count) ? native_ufs_irq_count : 0u,
+                 (&native_ufs_sleep_count) ? native_ufs_sleep_count : 0u,
+                 (&native_ufs_peak_busy) ? native_ufs_peak_busy : 0u,
+                 (&native_ufs_write_zc_ops) ? native_ufs_write_zc_ops : 0u,
+                 (&native_ufs_bounce_ops) ? native_ufs_bounce_ops : 0u);
         tx_enqueue_str(c, line);
     }
 }

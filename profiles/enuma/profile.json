@@ -89,7 +89,7 @@
     },
     {
       "path": "package/usb/EnumaUsbCdc.cpp",
-      "sha256": "715e12a6274bf8b7eef6a4962452e7df873c70203175cabcdddcaca5097694d8",
+      "sha256": "20c0337e62159f8bc8bd3ca1c49c2ed6b63c1722c901fcfaef73ab2c1809d5bf",
       "bytes": 166948
     },
     {
@@ -382,7 +382,7 @@
         },
         {
           "path": "profiles/enuma/store-ufs.py",
-          "sha256": "a23a6fb8432cccc6821fbbfef6dc18ca50972eb3d74d2717269bfca6f02df509",
+          "sha256": "9dcf2940fa1b1d659a0cdeaffef997a2c1ecc8663340cf93cfe26e98fd141eb6",
           "kind": "source"
         },
         {

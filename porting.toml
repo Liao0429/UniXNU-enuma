@@ -94,7 +94,7 @@ components = ["ShengUfs", "RamBlock", "VirtioMmioBlock", "VerifiedRoot"]
 inputs = ["SM8250-AC UFS 3.1", "docs/persistent-boot-slot-plan.md"]
 configuration = ["31-slot zero-copy concurrent queue", "768 KiB bounce cap", "persistent userdata APFS root"]
 procedure = ["Mount verified persistent OS root and writable Data overlay directly on internal UFS 3.1 with 31-slot zero-copy transfers."]
-findings = ["Verified zero-copy UFS operation (zc=1383/31, pk=8, sense=0x0) across cold boots, app launches, and video playback."]
+findings = ["Verified zero-copy UFS operation (zc=1383/31, pk=8, sense=0x0) across cold boots, app launches, and video playback.", "Wave 2 (#39) upgraded to cross-thread 31-slot async pool + GICv3 SPI 297 level-high IRQ completion + concurrent write path (zero-copy 54,172 ops, 51,845 IRQs, 13,783 ZC writes, pkb=7, slp=5,820, bnc=1, sense=0x0)."]
 completion = ["Persistent UFS root and writable Data overlay survive reboots with zero SCSI sense errors."]
 limits = ["Cross-boot LaunchServices .csstore persistence over /Applications bindfs remains open under ISSUES.md #7."]
 next_action = ["Keep ls_opt=1 safe default until lsd recognizes /Applications bindfs volume across boots."]
@@ -105,6 +105,13 @@ reference = "docs/goal-bili-4k-camera-20261228-observation.md"
 command = "COM4 ufs"
 revision = "c65cbf475d64a500cfbbf7db89c17fe5e486da11"
 result = "UFS zc=1383/31 sense=0x0 with zero I/O errors across multi-app playback."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/wave2-ufs-async-20261228-observation.md"
+command = "COM4 status"
+revision = "b26a318"
+result = "UFS hci=0x300 hw=0x40020000 fua=0 s35=389/0 sense=0x0 rv=1180/550 zc=54172/31 pk=4 irq=1/51845 slp=5820 pkb=7 wzc=13783 bnc=1."
 
 [[area]]
 id = "display"

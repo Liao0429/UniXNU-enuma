@@ -35,10 +35,46 @@ extern "C" {
 #define ENUMA_UFS_DIR_WRITE         1u
 #define ENUMA_UFS_DIR_READ          2u
 
+#define ENUMA_UFS_SCSI_GOOD         0x00u
+#define ENUMA_UFS_SCSI_CHECK_COND   0x02u
 #define ENUMA_UFS_SCSI_BUSY         0x08u
 #define ENUMA_UFS_SCSI_TASK_FULL    0x28u
 
-#define ENUMA_UFS_FATAL_IS_MASK     (0x0003f780u) /* SBF/HCFES/DFES/UTPES/UCCS/ULSS/UE/UPMS */
+#define ENUMA_UFS_UPIU_CMD_RSP      0x21u
+#define ENUMA_UFS_UPIU_QUERY_RSP    0x36u
+#define ENUMA_UFS_RSP_UNDERFLOW     0x20u
+#define ENUMA_UFS_RSP_OVERFLOW      0x40u
+
+#define ENUMA_UFS_FATAL_IS_MASK     (0x00071880u) /* UIC/DFES/UTPES/HCFES/HCS/SBF matching SM8250-AC */
+#define ENUMA_UFS_WAIT_QD_SLEEP     6u
+
+enum enuma_ufs_wait_mode {
+    ENUMA_UFS_WAIT_MODE_PACED = 0,
+    ENUMA_UFS_WAIT_MODE_SPIN  = 1,
+    ENUMA_UFS_WAIT_MODE_SLEEP = 2,
+};
+
+enum enuma_ufs_wait_step {
+    ENUMA_UFS_WAIT_PAUSE = 0,
+    ENUMA_UFS_WAIT_SPIN  = 1,
+    ENUMA_UFS_WAIT_SLEEP = 2,
+};
+
+struct enuma_ufs_rsp_info {
+    uint32_t ocs;
+    uint8_t  upiu_type;
+    uint8_t  response;
+    uint8_t  flags;
+    uint8_t  lun;
+    uint8_t  task_tag;
+    uint8_t  scsi_status;
+    uint32_t residual;
+    uint8_t  sense_key;
+    uint8_t  asc;
+    uint8_t  ascq;
+    bool     has_sense;
+    bool     ok;
+};
 
 struct enuma_ufs_prdt_entry {
     uint32_t base_lo;
@@ -139,15 +175,16 @@ static inline uint32_t enuma_ufs_build_prdt(
 }
 
 struct enuma_ufs_slot_pool {
-    uint32_t total_slots;     /* 1..32, slot 0 reserved for admin/panic */
-    uint32_t pool_slots;      /* total_slots - 1 */
-    uint32_t valid_mask;      /* bits 1..(total_slots-1) */
-    uint32_t free_mask;       /* free bits within valid_mask */
-    uint32_t write_inflight;  /* active write slots */
-    uint32_t write_cap;       /* max concurrent writes */
-    uint32_t busy_count;      /* total active pooled slots */
-    uint32_t peak_busy;       /* high-water mark */
-    uint32_t next_hint;       /* round-robin hint in 1..total_slots-1 */
+    uint32_t total_slots;      /* 1..32, slot 0 reserved for admin/panic */
+    uint32_t pool_slots;       /* total_slots - 1 */
+    uint32_t valid_mask;       /* bits 1..(total_slots-1) minus quarantined */
+    uint32_t free_mask;        /* free bits within valid_mask */
+    uint32_t quarantined_mask; /* timed-out/fatal slots never reissued */
+    uint32_t write_inflight;   /* active write slots */
+    uint32_t write_cap;        /* max concurrent writes */
+    uint32_t busy_count;       /* total active pooled slots */
+    uint32_t peak_busy;        /* high-water mark */
+    uint32_t next_hint;        /* round-robin hint in 1..total_slots-1 */
 };
 
 static inline void enuma_ufs_slot_pool_init(struct enuma_ufs_slot_pool *p, uint32_t total_slots)
@@ -159,11 +196,31 @@ static inline void enuma_ufs_slot_pool_init(struct enuma_ufs_slot_pool *p, uint3
     p->pool_slots = total_slots - 1u;
     p->valid_mask = enuma_ufs_pool_mask(total_slots);
     p->free_mask = p->valid_mask;
+    p->quarantined_mask = 0u;
     p->write_inflight = 0u;
     p->write_cap = enuma_ufs_write_slot_cap(p->pool_slots);
     p->busy_count = 0u;
     p->peak_busy = 0u;
     p->next_hint = (total_slots > 1u) ? 1u : 0u;
+}
+
+static inline uint32_t enuma_ufs_slot_busy_count(const struct enuma_ufs_slot_pool *p)
+{
+    return p ? p->busy_count : 0u;
+}
+
+/* Permanently retire a slot whose hardware completion timed out or faulted. */
+static inline bool enuma_ufs_slot_quarantine(struct enuma_ufs_slot_pool *p, uint32_t slot, bool is_write)
+{
+    if (!p || slot == 0u || slot >= p->total_slots) return false;
+    uint32_t bit = (1u << slot);
+    if ((p->valid_mask & bit) == 0u) return false;
+    p->valid_mask &= ~bit;
+    p->free_mask &= ~bit;
+    p->quarantined_mask |= bit;
+    if (p->busy_count > 0u) --p->busy_count;
+    if (is_write && p->write_inflight > 0u) --p->write_inflight;
+    return true;
 }
 
 /* Non-blocking slot acquire respecting write fairness cap. Returns 0 on failure, else slot 1..31. */
@@ -205,6 +262,120 @@ static inline bool enuma_ufs_scsi_should_retry(uint8_t scsi_status, uint32_t att
 {
     return attempt < max_retries &&
            (scsi_status == ENUMA_UFS_SCSI_BUSY || scsi_status == ENUMA_UFS_SCSI_TASK_FULL);
+}
+
+static inline uint32_t enuma_ufs_irq_done_mask(uint32_t outstanding, uint32_t dbr)
+{
+    return outstanding & ~dbr;
+}
+
+static inline uint64_t enuma_ufs_adaptive_spin_ticks(uint64_t base_ticks, uint32_t busy_slots)
+{
+    return (busy_slots >= ENUMA_UFS_WAIT_QD_SLEEP) ? 0u : base_ticks;
+}
+
+static inline enum enuma_ufs_wait_step enuma_ufs_wait_decide(
+    enum enuma_ufs_wait_mode mode,
+    bool irq_mode,
+    bool can_block,
+    bool preempt_pending,
+    uint64_t elapsed_ticks,
+    uint64_t eff_spin_ticks)
+{
+    if (!irq_mode || !can_block) {
+        return ENUMA_UFS_WAIT_PAUSE;
+    }
+    if (mode == ENUMA_UFS_WAIT_MODE_SLEEP) {
+        return ENUMA_UFS_WAIT_SLEEP;
+    }
+    if (mode == ENUMA_UFS_WAIT_MODE_SPIN) {
+        return ENUMA_UFS_WAIT_SPIN;
+    }
+    if (preempt_pending || elapsed_ticks >= eff_spin_ticks) {
+        return ENUMA_UFS_WAIT_SLEEP;
+    }
+    return ENUMA_UFS_WAIT_SPIN;
+}
+
+/* Validate UFSHCI UTRD OCS + Response UPIU header, residual, and SCSI sense. */
+static inline bool enuma_ufs_validate_response(
+    uint32_t ocs,
+    const uint8_t *rsp,
+    uint32_t rsp_len,
+    uint8_t expected_type,
+    uint8_t expected_lun,
+    uint8_t expected_tag,
+    struct enuma_ufs_rsp_info *out)
+{
+    struct enuma_ufs_rsp_info tmp;
+    tmp.ocs = ocs;
+    tmp.upiu_type = 0u;
+    tmp.response = 0u;
+    tmp.flags = 0u;
+    tmp.lun = 0u;
+    tmp.task_tag = 0u;
+    tmp.scsi_status = 0u;
+    tmp.residual = 0u;
+    tmp.sense_key = 0u;
+    tmp.asc = 0u;
+    tmp.ascq = 0u;
+    tmp.has_sense = false;
+    tmp.ok = false;
+
+    if (!rsp || rsp_len < 32u || (ocs & 0xffu) != 0u) {
+        if (out) *out = tmp;
+        return false;
+    }
+
+    tmp.upiu_type   = rsp[0];
+    tmp.flags       = rsp[1];
+    tmp.lun         = rsp[2];
+    tmp.task_tag    = rsp[3];
+    tmp.response    = rsp[6];
+    tmp.scsi_status = rsp[7];
+    tmp.residual = ((uint32_t)rsp[12] << 24) | ((uint32_t)rsp[13] << 16) |
+                   ((uint32_t)rsp[14] << 8)  |  (uint32_t)rsp[15];
+
+    if (tmp.upiu_type != expected_type ||
+        tmp.lun != expected_lun ||
+        tmp.task_tag != expected_tag ||
+        tmp.response != 0u) {
+        if (out) *out = tmp;
+        return false;
+    }
+
+    if (rsp_len >= 34u) {
+        uint32_t seg_len = ((uint32_t)rsp[10] << 8) | (uint32_t)rsp[11];
+        if (seg_len >= 2u && 32u + seg_len <= rsp_len) {
+            uint32_t sense_len = ((uint32_t)rsp[32] << 8) | (uint32_t)rsp[33];
+            const uint8_t *sd = rsp + 34;
+            if (sense_len >= 14u && 34u + sense_len <= rsp_len) {
+                uint8_t fmt = sd[0] & 0x7fu;
+                if (fmt == 0x70u || fmt == 0x71u) {
+                    tmp.has_sense = true;
+                    tmp.sense_key = sd[2] & 0x0fu;
+                    tmp.asc = sd[12];
+                    tmp.ascq = sd[13];
+                } else if (fmt == 0x72u || fmt == 0x73u) {
+                    tmp.has_sense = true;
+                    tmp.sense_key = sd[1] & 0x0fu;
+                    tmp.asc = sd[2];
+                    tmp.ascq = sd[3];
+                }
+            }
+        }
+    }
+
+    if ((tmp.flags & (ENUMA_UFS_RSP_UNDERFLOW | ENUMA_UFS_RSP_OVERFLOW)) != 0u ||
+        tmp.residual != 0u ||
+        tmp.scsi_status != ENUMA_UFS_SCSI_GOOD) {
+        if (out) *out = tmp;
+        return false;
+    }
+
+    tmp.ok = true;
+    if (out) *out = tmp;
+    return true;
 }
 
 #ifdef __cplusplus
