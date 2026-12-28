@@ -48,7 +48,7 @@ struct enuma_thermal_state {
     volatile int32_t  t_wlan_dc;       // WLAN temp (0.1 degC)
     volatile int32_t  t_soc_max_dc;    // overall SoC max temp (0.1 degC)
     volatile int32_t  t_batt_dc;       // dual-pack max battery temp (0.1 degC)
-    volatile uint32_t level;           // active throttle level 0..4
+    volatile uint32_t level;           // active throttle level 0..5
     volatile uint32_t transitions;     // total level transitions
     volatile uint32_t cpu_max_khz[3];  // active kHz ceilings for Silver/Gold/Prime (0 = uncapped)
     volatile uint32_t gpu_max_perf;    // active GPU perf ceiling (1..7)
@@ -58,15 +58,29 @@ struct enuma_thermal_state {
     volatile int32_t  tsens1_dc[SM8250_TSENS1_NUM_SENSORS];
 };
 
+// TSENS sensor-loss fail-safe state (forces >= L3 after 2 consecutive invalid ticks).
+struct enuma_tsens_failsafe {
+    uint32_t invalid_ticks;
+    uint32_t active;
+};
+
+#define ENUMA_THERMAL_FAILSAFE_TICKS 2u
+#define ENUMA_THERMAL_FAILSAFE_LEVEL 3u
+
 // Decode a raw TSENS v2.4 SN_STATUS register into 0.1 degC (deci-Celsius).
 // Returns 1 if VALID bit is set and temp is in plausible range [-400..1500] (-40..150 C), else 0.
 int enuma_tsens_decode_status(uint32_t raw, int32_t *out_dc);
 
-// Evaluate hysteresis state machine given current level (0..4), CPU max (0.1 C), GPU max (0.1 C),
-// SoC max (0.1 C), and battery max (0.1 C). Returns new level (0..4).
+// Evaluate hysteresis state machine given current level (0..5), CPU max (0.1 C), GPU max (0.1 C),
+// SoC max (0.1 C), and battery max (0.1 C). Returns new level (0..5).
 uint32_t enuma_thermal_eval_level(uint32_t cur_level,
                                   int32_t cpu_dc, int32_t gpu_dc,
                                   int32_t soc_max_dc, int32_t batt_dc);
+
+// Apply sensor-loss fail-safe: if all TSENS channels invalid for >= 2 ticks, clamp level >= L3.
+uint32_t enuma_thermal_apply_failsafe(struct enuma_tsens_failsafe *fs,
+                                      uint32_t mask0, uint32_t mask1,
+                                      uint32_t level);
 
 // Return hardware ceilings for a given throttle level (0..5).
 void enuma_thermal_get_ceilings(uint32_t level, struct enuma_thermal_ceilings *out);

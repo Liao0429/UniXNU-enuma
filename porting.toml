@@ -165,10 +165,10 @@ id = "gpu"
 status = "device-verified"
 paths = ["package/gpu/*"]
 components = ["ArmDTPlatform"]
-inputs = ["Adreno 650", "wh1stl3/NativeMetal feat/enuma-a650", "7,645 precompiled air-cache.nmpack entries"]
-configuration = ["GPU LLCC mode=2", "GPU IFPC en=1 fto=0", "UBWC 4.0 rotated logical twin", "BO_MEM ledger"]
+inputs = ["Adreno 650", "wh1stl3/NativeMetal feat/enuma-a650 @ 4c7f132 (synced upstream 19d7e70)", "7,642 precompiled air-cache.nmpack entries (fmt_ver=13, cabi_ver=6, chip_id=0x06050002)"]
+configuration = ["GPU LLCC mode=2", "GPU IFPC en=0 fto=0", "gpu-owned-coherent=1", "gpu-bo-contig=64", "UBWC 4.0 rotated logical twin", "BO_MEM ledger"]
 procedure = ["Initialize Adreno 650 via ZAP/GMU, run zero-Vulkan NativeMetal frontend with UBWC 4.0 scanout twins and precompiled shader cache."]
-findings = ["Unlocked 2560x1600 home/CC hits 119.9 fps (p50=8.33 ms, j16=0, j33=0) landscape and 118.3 fps portrait; GPU_REC=0, fsr=0x400, idle drops to lvl=1, BO_MEM live=38M.", "NativeMetal 6fef6f2 restores TPL1 {Z,X,Y,ONE} swizzle for 2-plane YCbCr 420v/420f/P010 (MTLPixelFormat 540/543), eliminating App Store screenshot magenta/green cast (user-confirmed)."]
+findings = ["Unlocked 2560x1600 home/CC hits 119.9 fps (p50=8.33 ms, j16=0, j33=0) landscape and 118.3 fps portrait; GPU_REC=0, fsr=0x400, idle drops to lvl=1, BO_MEM live=38M.", "NativeMetal 6fef6f2 restores TPL1 {Z,X,Y,ONE} swizzle for 2-plane YCbCr 420v/420f/P010 (MTLPixelFormat 540/543), eliminating App Store screenshot magenta/green cast (user-confirmed).", "Top 1 kernel GPU hot-path fix (owned-coherent=1, ifpc=0, gpu-bo-contig=64) eliminates fake retire bubbles (GPU_RETIRE n=0 us=0), cuts DPU_DIRECT maxus 16094->9323, and lowers transition p99 100.00->75.00 ms; NativeMetal upstream sync 4c7f132 (19d7e70: PR #137 pso-v1, #140, #144, #145, #138) boots cleanly with CRASH=2 and GPU_JOB max=8994 long=1."]
 completion = ["Full 120 Hz Metal UI acceleration verified across portrait and landscape with zero GPU recovery faults."]
 limits = ["NativeMetal is maintained in wh1stl3/NativeMetal (feat/enuma-a650) and staged locally as an addon bundle."]
 next_action = ["Verify 4K/60fps video playback color/perf and continue monitoring GPU BO ledger during Camera Phase 3."]
@@ -261,7 +261,7 @@ paths = ["scripts/*", "profiles/*", ".github/workflows/*"]
 components = ["XnuPrelink", "DarwinBoot"]
 inputs = ["profiles/enuma/profile.json", "profiles/enuma/overlay-manifest.json", "scripts/assemble_rootfs_overlay.py"]
 configuration = ["payload size_mib = 172", "bootimg-0.bin <= 176 MiB", "4 KiB Mach-O signing", "owner-trust-nativemetal.bundle"]
-procedure = ["Assemble kernel, NGPUADD2 userland addon, 7,645-entry shader cache, and owner trustcache via buildkit into out/current/bootimg-0.bin."]
+procedure = ["Assemble kernel, NGPUADD2 userland addon, 7,642-entry shader cache, and owner trustcache via buildkit into out/current/bootimg-0.bin."]
 findings = ["Clean repeatable image is 174.09 MiB <= 176 MiB soft cap with 14.01 MiB free inside the FAT32 payload volume."]
 completion = ["Reproducible buildkit pipeline outputs verified bootimg-0.bin with Layer 1 zero-proprietary CI gate."]
 limits = ["Layer 2 GitHub Actions package.yml still needs alignment with buildkit and external IPSW/OTA inputs (tracked in D14)."]
@@ -279,7 +279,7 @@ kind = "host"
 reference = "scripts/run_host_c_tests.sh"
 command = "bash scripts/run_host_c_tests.sh"
 revision = "c65cbf475d64a500cfbbf7db89c17fe5e486da11"
-result = "21/21 host C11 ASan+UBSan unit tests pass with -Wall -Wextra -Werror."
+result = "23/23 host C11 ASan+UBSan unit tests pass with -Wall -Wextra -Werror (incl. test_wechat_tramp4k, test_sched_policy, test_thermal)."
 
 [[area]]
 id = "diagnostics"

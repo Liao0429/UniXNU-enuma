@@ -132,3 +132,30 @@ uint32_t enuma_thermal_glide_gpu_perf(struct enuma_thermal_glide *g,
     }
     return g->cur_gpu_perf;
 }
+
+uint32_t enuma_thermal_apply_failsafe(struct enuma_tsens_failsafe *fs,
+                                      uint32_t mask0, uint32_t mask1,
+                                      uint32_t level)
+{
+    if (level > ENUMA_THERMAL_MAX_LEVEL) {
+        level = ENUMA_THERMAL_MAX_LEVEL;
+    }
+    if (!fs) {
+        return level;
+    }
+    if (mask0 == 0u && mask1 == 0u) {
+        if (fs->invalid_ticks < UINT32_MAX) {
+            ++fs->invalid_ticks;
+        }
+        if (fs->invalid_ticks >= ENUMA_THERMAL_FAILSAFE_TICKS) {
+            fs->active = 1u;
+            if (level < ENUMA_THERMAL_FAILSAFE_LEVEL) {
+                return ENUMA_THERMAL_FAILSAFE_LEVEL;
+            }
+        }
+    } else {
+        fs->invalid_ticks = 0u;
+        fs->active = 0u;
+    }
+    return level;
+}

@@ -54,12 +54,99 @@ static void test_bg_iso_and_hint_override(void)
     /* AST_QUANTUM upmigrate Gold (4..6) -> idle Prime (7) */
     assert(enuma_prime_should_upmigrate(4u, 31u, false, true, true, true));
     assert(enuma_prime_should_upmigrate(6u, 50u, false, true, true, true));
+    assert(enuma_prime_should_upmigrate(5u, 79u, false, true, true, true));
+    assert(!enuma_prime_should_upmigrate(5u, 80u, false, true, true, true)); /* kernel housekeeping */
+    assert(!enuma_prime_should_upmigrate(5u, 97u, false, true, true, true)); /* RT */
+    assert(!enuma_prime_should_upmigrate(5u, 20u, false, true, true, true)); /* BG */
     assert(!enuma_prime_should_upmigrate(3u, 31u, false, true, true, true)); /* E cluster */
+    assert(!enuma_prime_should_upmigrate(7u, 50u, false, true, true, true)); /* already Prime */
     assert(!enuma_prime_should_upmigrate(5u, 31u, true, true, true, true));  /* dark */
     assert(!enuma_prime_should_upmigrate(5u, 31u, false, false, true, true));/* no burst */
     assert(!enuma_prime_should_upmigrate(5u, 31u, false, true, false, true));/* busy */
 
     printf("PASS: test_bg_iso_and_hint_override\n");
+}
+
+static void test_idle_cpu_selection(void)
+{
+    const uint64_t p_all = (1ULL << 4) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7);
+    const uint64_t p_prime_only = (1ULL << 7);
+    const uint64_t p_other_online = (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
+
+    /* E-cluster lsb_next rotation and wraparound */
+    assert(enuma_sched_pick_e_idle_cpu(0ULL, 0) == -1);
+    assert(enuma_sched_pick_e_idle_cpu(0x0FULL, -1) == 0);
+    assert(enuma_sched_pick_e_idle_cpu(0x0FULL, 0) == 1);
+    assert(enuma_sched_pick_e_idle_cpu(0x0FULL, 1) == 2);
+    assert(enuma_sched_pick_e_idle_cpu(0x0FULL, 2) == 3);
+    assert(enuma_sched_pick_e_idle_cpu(0x0FULL, 3) == 0);
+
+    /* P-cluster: idle bright screen rotates Gold 4..6, does not wake Prime 7 */
+    assert(enuma_sched_pick_p_idle_cpu(0ULL, p_other_online, 47u, -1, false, false, false, false, true) == -1);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 47u, -1, false, false, false, false, true) == 4);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 47u, 4, false, false, false, false, true) == 5);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 47u, 5, false, false, false, false, true) == 6);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 47u, 6, false, false, false, false, true) == 4);
+
+    /* Touch / GPU lease picks Prime 7 for FG (>=37), Gold for pri 31 */
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 37u, 4, false, true, false, false, true) == 7);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 37u, 4, false, false, true, false, true) == 7);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 31u, 4, false, true, false, false, true) == 5);
+
+    /* Compute burst picks Prime 7 for 31..79, Gold for kernel housekeeping 80..96 */
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 31u, 4, false, false, false, true, true) == 7);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 79u, 4, false, false, false, true, true) == 7);
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 85u, 4, false, false, false, true, true) == 5);
+
+    /* Panel-dark blocks Prime 7 when other online core exists, falls back to 7 if alone */
+    assert(enuma_sched_pick_p_idle_cpu(p_all, p_other_online, 47u, -1, true, true, true, true, true) == 4);
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, p_other_online, 47u, -1, true, true, true, true, true) == -1);
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, 0ULL, 47u, -1, true, true, true, true, true) == 7);
+
+    /* BG isolation blocks Prime 7 when other online core exists; UT 11..20 allowed during burst */
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, p_other_online, 20u, -1, false, false, false, false, true) == -1);
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, p_other_online, 15u, -1, false, true, false, false, true) == 7);
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, p_other_online, 10u, -1, false, true, false, false, true) == -1);
+    assert(enuma_sched_pick_p_idle_cpu(p_prime_only, 0ULL, 10u, -1, false, true, false, false, true) == 7);
+
+    printf("PASS: test_idle_cpu_selection\n");
+}
+
+static void test_work_interval_helpers(void)
+{
+    assert(enuma_wi_classify_interactive(0x2u << 28) == 0);
+    assert(enuma_wi_classify_interactive(0x3u << 28) == 1);
+    assert(enuma_wi_classify_interactive(0x4u << 28) == 2);
+    assert(enuma_wi_classify_interactive(0x7u << 28) == 3);
+    assert(enuma_wi_classify_interactive(0x0u << 28) == -1);
+    assert(enuma_wi_classify_interactive(0x1u << 28) == -1); /* COREAUDIO */
+    assert(enuma_wi_classify_interactive(0x5u << 28) == -1); /* COREMEDIA */
+
+    struct enuma_wi_frame_tracker tr = {};
+    /* 10 Hz static desktop (100 ms gap) must NOT trigger continuous run */
+    assert(!enuma_wi_frame_run_update(&tr, 0, 100000000ULL));
+    assert(!enuma_wi_frame_run_update(&tr, 0, 200000000ULL));
+    assert(!enuma_wi_frame_run_update(&tr, 0, 300000000ULL));
+
+    /* 120 Hz (8.33 ms gap) triggers run on 2nd frame; <4 ms dedups */
+    assert(enuma_wi_frame_run_update(&tr, 0, 308330000ULL));
+    assert(tr.run_len[0] == 2u);
+    assert(enuma_wi_frame_run_update(&tr, 0, 310000000ULL)); /* dup < 4ms */
+    assert(tr.run_len[0] == 2u);
+    assert(enuma_wi_frame_run_update(&tr, 0, 325000000ULL)); /* 60 Hz (16.7ms) continues */
+    assert(tr.run_len[0] == 3u);
+
+    /* Gap > 35ms resets run */
+    assert(!enuma_wi_frame_run_update(&tr, 0, 400000000ULL));
+    assert(tr.run_len[0] == 1u);
+
+    /* Overrun >= 85% or finish > deadline */
+    assert(!enuma_wi_is_overrun(1000ULL, 1800ULL, 2000ULL)); /* 80% */
+    assert(enuma_wi_is_overrun(1000ULL, 1850ULL, 2000ULL));  /* 85% */
+    assert(enuma_wi_is_overrun(1000ULL, 2100ULL, 2000ULL));  /* past deadline */
+    assert(!enuma_wi_is_overrun(2000ULL, 2100ULL, 1000ULL)); /* invalid deadline */
+
+    printf("PASS: test_work_interval_helpers\n");
 }
 
 static void test_gpu_lease_seqlock(void)
@@ -116,6 +203,8 @@ int main(void)
 {
     test_dual_gate_and_panel_dark();
     test_bg_iso_and_hint_override();
+    test_idle_cpu_selection();
+    test_work_interval_helpers();
     test_gpu_lease_seqlock();
     test_heavy_framing_and_conn_tg();
     printf("ALL SCHED POLICY TESTS PASS\n");

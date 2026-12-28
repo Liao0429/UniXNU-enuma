@@ -76,11 +76,33 @@ static void test_gpu_glide(void)
     printf("PASS: test_gpu_glide\n");
 }
 
+static void test_tsens_failsafe(void)
+{
+    struct enuma_tsens_failsafe fs = { 0u, 0u };
+    /* 1 invalid tick -> not yet fail-safe */
+    assert(enuma_thermal_apply_failsafe(&fs, 0u, 0u, 0u) == 0u);
+    assert(fs.active == 0u && fs.invalid_ticks == 1u);
+    /* 2 consecutive invalid ticks -> force >= L3 */
+    assert(enuma_thermal_apply_failsafe(&fs, 0u, 0u, 0u) == ENUMA_THERMAL_FAILSAFE_LEVEL);
+    assert(fs.active == 1u);
+    /* Already higher level (L4/L5) stays higher */
+    assert(enuma_thermal_apply_failsafe(&fs, 0u, 0u, 4u) == 4u);
+    assert(enuma_thermal_apply_failsafe(&fs, 0u, 0u, 5u) == 5u);
+    /* Any valid channel clears fail-safe immediately */
+    assert(enuma_thermal_apply_failsafe(&fs, 0x1u, 0u, 1u) == 1u);
+    assert(fs.active == 0u && fs.invalid_ticks == 0u);
+    /* Single transient drop after recovery doesn't trip */
+    assert(enuma_thermal_apply_failsafe(&fs, 0u, 0u, 0u) == 0u);
+    assert(fs.active == 0u);
+    printf("PASS: test_tsens_failsafe\n");
+}
+
 int main(void)
 {
     test_tsens_decode();
     test_hysteresis_transitions();
     test_gpu_glide();
+    test_tsens_failsafe();
     printf("ALL THERMAL UNIT TESTS PASSED\n");
     return 0;
 }

@@ -129,7 +129,9 @@ static void thermal_worker(void *, wait_result_t)
         }
 
         const int32_t cpu_max = (t_gold_prime > t_silver) ? t_gold_prime : t_silver;
-        const uint32_t next_level = enuma_thermal_eval_level(cur_level, cpu_max, t_gpu, t_soc_max, t_batt_dc);
+        static struct enuma_tsens_failsafe g_tsens_fs = { 0u, 0u };
+        uint32_t next_level = enuma_thermal_eval_level(cur_level, cpu_max, t_gpu, t_soc_max, t_batt_dc);
+        next_level = enuma_thermal_apply_failsafe(&g_tsens_fs, mask0, mask1, next_level);
         struct enuma_thermal_ceilings ceil = {};
         enuma_thermal_get_ceilings(next_level, &ceil);
         static struct enuma_thermal_glide g_glide = { 7u, 0u };

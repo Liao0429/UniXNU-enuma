@@ -74,20 +74,6 @@ def build_gpu(output, record, diag_level=2):
         "    bool imported() const {return imported_!=nullptr;}\n"
         "    IOMemoryDescriptor *importedDescriptor() const {return imported_;}\n",
     )
-    mem_hdr_txt = one(
-        mem_hdr_txt,
-        "    bool holdsCpuLines(bool include_write_combined) const\n"
-        "    {return !grant_ && !(imported_ && owner_uncached_) && !(write_combined_ && !include_write_combined);}\n",
-        "    bool holdsCpuLines(bool include_write_combined) const\n"
-        "    {return !grant_ && !(write_combined_ && !include_write_combined);}\n",
-    )
-    mem_hdr_txt = one(
-        mem_hdr_txt,
-        "    bool needsAcquireDeviceWrites() const\n"
-        "    {return backed() && prepared_ && !quarantined_ && !grant_ && !(imported_ && owner_uncached_) && (!write_combined_ || imported_);}\n",
-        "    bool needsAcquireDeviceWrites() const\n"
-        "    {return backed() && prepared_ && !quarantined_ && !grant_ && (!write_combined_ || imported_);}\n",
-    )
     mem_hdr.write_text(mem_hdr_txt)
     shutil.copyfile(gpu_dir / "NativeAdrenoGpuContext.h", out / "NativeAdrenoGpuContext.h")
     def call(tag, argv, cwd):

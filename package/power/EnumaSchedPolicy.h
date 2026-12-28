@@ -154,7 +154,142 @@ static inline bool enuma_prime_should_upmigrate(uint32_t cur_cpu,
     if (panel_dark || !compute_burst || !prime_idle) return false;
     if (cur_cpu < ENUMA_SCHED_GOLD_FIRST_CPU || cur_cpu > ENUMA_SCHED_GOLD_LAST_CPU) return false;
     if (enuma_prime_bg_blocked(pri, bg_iso_en, true)) return false;
-    return pri >= ENUMA_SCHED_DEFAULT_PRI && pri < ENUMA_SCHED_RT_PRI;
+    /* Keep UI/app/compute threads (31..79); skip kernel housekeeping (80..96) & RT (>=97). */
+    return pri >= ENUMA_SCHED_DEFAULT_PRI && pri < 80u;
+}
+
+/* ---------- Work Interval interactive classification & frame tracking ---------- */
+
+#define ENUMA_WI_MIN_FRAME_NS 4000000ULL   /* 4 ms dedup floor */
+#define ENUMA_WI_MAX_FRAME_NS 35000000ULL  /* 35 ms continuous-frame ceiling (~28.5 Hz) */
+#define ENUMA_WI_RUN_CAP      16u
+#define ENUMA_WI_OVERRUN_PCT  85u
+
+struct enuma_wi_frame_tracker {
+    uint64_t last_ns[4];
+    uint32_t run_len[4];
+};
+
+static inline int enuma_wi_classify_interactive(uint32_t create_flags)
+{
+    /* Match XNU bsd/sys/work_interval.h WORK_INTERVAL_TYPE_MASK (bits 31..28):
+     *   0x2 = CA_RENDER_SERVER, 0x3 = CA_CLIENT, 0x4 = HID_DELIVERY, 0x7 = FRAME_COMPOSITOR. */
+    const uint32_t wi_type = (create_flags >> 28) & 0xFu;
+    switch (wi_type) {
+    case 0x2u: return 0; /* CA_RENDER_SERVER */
+    case 0x3u: return 1; /* CA_CLIENT */
+    case 0x4u: return 2; /* HID_DELIVERY */
+    case 0x7u: return 3; /* FRAME_COMPOSITOR */
+    default:   return -1;
+    }
+}
+
+static inline bool enuma_wi_frame_run_update(struct enuma_wi_frame_tracker *t,
+                                             int slot,
+                                             uint64_t now_ns)
+{
+    if (!t || slot < 0 || slot >= 4 || now_ns == 0ULL) return false;
+    uint64_t prev = t->last_ns[slot];
+    if (prev == 0ULL) {
+        t->last_ns[slot] = now_ns;
+        t->run_len[slot] = 1u;
+        return false;
+    }
+    if (now_ns <= prev) {
+        return t->run_len[slot] >= 2u;
+    }
+    uint64_t delta = now_ns - prev;
+    if (delta < ENUMA_WI_MIN_FRAME_NS) {
+        /* Duplicate notification for the same frame */
+        return t->run_len[slot] >= 2u;
+    }
+    t->last_ns[slot] = now_ns;
+    if (delta <= ENUMA_WI_MAX_FRAME_NS) {
+        if (t->run_len[slot] < ENUMA_WI_RUN_CAP) {
+            ++t->run_len[slot];
+        }
+        return t->run_len[slot] >= 2u;
+    }
+    /* Gap > 35ms (e.g. 10 Hz static desktop) resets run length */
+    t->run_len[slot] = 1u;
+    return false;
+}
+
+static inline bool enuma_wi_is_overrun(uint64_t start_ns,
+                                       uint64_t finish_ns,
+                                       uint64_t deadline_ns)
+{
+    if (deadline_ns <= start_ns) return false;
+    if (finish_ns > deadline_ns) return true;
+    if (finish_ns <= start_ns) return false;
+    uint64_t elapsed = finish_ns - start_ns;
+    uint64_t budget = deadline_ns - start_ns;
+    return elapsed * 100ULL >= budget * (uint64_t)ENUMA_WI_OVERRUN_PCT;
+}
+
+/* ---------- Cluster-aware idle CPU selection (lsb_next rotation) ---------- */
+
+static inline int enuma_lsb_next_in_mask(uint64_t mask, int last_chosen)
+{
+    if (mask == 0ULL) return -1;
+    if (last_chosen >= 0 && last_chosen < 63) {
+        uint64_t hi_mask = mask & (~0ULL << (unsigned)(last_chosen + 1));
+        if (hi_mask != 0ULL) {
+            return __builtin_ctzll(hi_mask);
+        }
+    }
+    return __builtin_ctzll(mask);
+}
+
+static inline int enuma_sched_pick_e_idle_cpu(uint64_t idle_map, int last_chosen)
+{
+    uint64_t e_idle = idle_map & 0x0FULL; /* cpu0..3 */
+    if (e_idle == 0ULL) {
+        e_idle = idle_map;
+    }
+    return enuma_lsb_next_in_mask(e_idle, last_chosen);
+}
+
+static inline int enuma_sched_pick_p_idle_cpu(uint64_t idle_map,
+                                              uint64_t other_online_mask,
+                                              uint32_t pri,
+                                              int last_chosen,
+                                              bool panel_dark,
+                                              bool touch_boost,
+                                              bool gpu_lease,
+                                              bool compute_burst,
+                                              bool bg_iso_en)
+{
+    if (idle_map == 0ULL) return -1;
+    const uint64_t prime_bit = (1ULL << ENUMA_SCHED_PRIME_CPU);
+    const uint64_t gold_mask = (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
+    const uint64_t gold_idle = idle_map & gold_mask;
+    const bool prime_idle = (idle_map & prime_bit) != 0ULL;
+    const bool burst = touch_boost || gpu_lease || compute_burst;
+
+    /* For compute_burst-only promotion, keep kernel housekeeping (80..96) off Prime. */
+    const bool compute_ok = compute_burst && (pri < 80u);
+    if (prime_idle && enuma_prime_dual_gate_pick(pri, panel_dark, touch_boost, gpu_lease,
+                                                 compute_ok, bg_iso_en, true)) {
+        return (int)ENUMA_SCHED_PRIME_CPU;
+    }
+
+    if (gold_idle != 0ULL) {
+        return enuma_lsb_next_in_mask(gold_idle, last_chosen);
+    }
+
+    /* Any other non-Prime idle CPU in this pset */
+    const uint64_t non_prime_idle = idle_map & ~prime_bit;
+    if (non_prime_idle != 0ULL) {
+        return enuma_lsb_next_in_mask(non_prime_idle, last_chosen);
+    }
+
+    /* Only Prime 7 is idle. Block if dark or BG-isolated and another online core exists. */
+    if (pri < ENUMA_SCHED_RT_PRI && other_online_mask != 0ULL &&
+        (panel_dark || enuma_prime_bg_blocked(pri, bg_iso_en, burst))) {
+        return -1;
+    }
+    return (int)ENUMA_SCHED_PRIME_CPU;
 }
 
 /* Distinguish real heavy framing from light 60Hz idle/cursor ticks. */

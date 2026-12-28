@@ -60,6 +60,61 @@ def build(headers, output, diag_level=2):
     exec_src = exec_case / "source/bsd/kern/kern_exec.c"
     console_src = console_case / "source/osfmk/console/video_console.c"
     exec_text = live["stage_exec"](exec_src.read_text(), one, True)
+    exec_text = one(
+        exec_text,
+        "\t/* Transfer the turnstile watchport boost to new task if in exec */\n"
+        "\tif (error == 0 && !spawn_no_exec) {\n"
+        "\t\ttask_transfer_turnstile_watchports(old_task, new_task, imgp->ip_new_thread);\n"
+        "\t}\n",
+        "#if CONFIG_THREAD_GROUPS\n"
+        "\tif (error == 0 && imgp->ip_new_thread != THREAD_NULL) {\n"
+        "\t\tstatic const char *const enuma_conn_tg_names[] = {\n"
+        "\t\t\t\"airportd\", \"wifid\", \"bluetoothd\", \"sharingd\",\n"
+        "\t\t\t\"wifip2pd\", \"mDNSResponder\", \"configd\", \"coreaudiod\",\n"
+        "\t\t};\n"
+        "\t\textern void native_task_isolate_thread_group(task_t task, const char *name);\n"
+        "\t\tfor (size_t i = 0; i < sizeof(enuma_conn_tg_names) / sizeof(enuma_conn_tg_names[0]); i++) {\n"
+        "\t\t\tif (strcmp(p->p_name, enuma_conn_tg_names[i]) == 0) {\n"
+        "\t\t\t\tnative_task_isolate_thread_group(get_threadtask(imgp->ip_new_thread), enuma_conn_tg_names[i]);\n"
+        "\t\t\t\tbreak;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "#endif /* CONFIG_THREAD_GROUPS */\n"
+        "\t/* Transfer the turnstile watchport boost to new task if in exec */\n"
+        "\tif (error == 0 && !spawn_no_exec) {\n"
+        "\t\ttask_transfer_turnstile_watchports(old_task, new_task, imgp->ip_new_thread);\n"
+        "\t}\n",
+    )
+    # Also handle the second exec switch path (task_transfer_turnstile_watchports).
+    exec_text = one(
+        exec_text,
+        "\t\t/* Transfer the watchport boost to new task */\n"
+        "\t\tif (!error) {\n"
+        "\t\t\ttask_transfer_turnstile_watchports(old_task,\n"
+        "\t\t\t    new_task, imgp->ip_new_thread);\n"
+        "\t\t}\n",
+        "#if CONFIG_THREAD_GROUPS\n"
+        "\t\tif (!error && imgp->ip_new_thread != THREAD_NULL) {\n"
+        "\t\t\tstatic const char *const enuma_conn_tg_names[] = {\n"
+        "\t\t\t\t\"airportd\", \"wifid\", \"bluetoothd\", \"sharingd\",\n"
+        "\t\t\t\t\"wifip2pd\", \"mDNSResponder\", \"configd\", \"coreaudiod\",\n"
+        "\t\t\t};\n"
+        "\t\t\textern void native_task_isolate_thread_group(task_t task, const char *name);\n"
+        "\t\t\tfor (size_t i = 0; i < sizeof(enuma_conn_tg_names) / sizeof(enuma_conn_tg_names[0]); i++) {\n"
+        "\t\t\t\tif (strcmp(p->p_name, enuma_conn_tg_names[i]) == 0) {\n"
+        "\t\t\t\t\tnative_task_isolate_thread_group(get_threadtask(imgp->ip_new_thread), enuma_conn_tg_names[i]);\n"
+        "\t\t\t\t\tbreak;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "#endif /* CONFIG_THREAD_GROUPS */\n"
+        "\t\t/* Transfer the watchport boost to new task */\n"
+        "\t\tif (!error) {\n"
+        "\t\t\ttask_transfer_turnstile_watchports(old_task,\n"
+        "\t\t\t    new_task, imgp->ip_new_thread);\n"
+        "\t\t}\n",
+    )
     # Permanently disable early bring-up enuma-con / enuma-vn probes (throughput benchmark & vnode dump).
     exec_text = one(
         exec_text,

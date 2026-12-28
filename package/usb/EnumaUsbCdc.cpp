@@ -238,6 +238,10 @@ extern volatile uint32_t native_adreno_pool_fallbacks[8] __attribute__((weak_imp
 extern volatile uint32_t native_adreno_pool_views[5] __attribute__((weak_import));
 extern volatile uint32_t enuma_adreno_lf_diag[3] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_method_stats[20][4] __attribute__((weak_import));
+extern volatile uint64_t native_adreno_cache_stats[5] __attribute__((weak_import));
+extern volatile uint64_t native_adreno_retire_unlocked[4] __attribute__((weak_import));
+extern volatile uint64_t native_adreno_submit_us[8] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_job_time[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_bo_memory[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_bo_owners[24][4] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_bo_sizes[6][2] __attribute__((weak_import));
@@ -3106,6 +3110,50 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                      native_adreno_method_stats[4][0], native_adreno_method_stats[4][1], native_adreno_method_stats[4][2],
                      native_adreno_method_stats[13][0], native_adreno_method_stats[13][1], native_adreno_method_stats[13][2],
                      native_adreno_method_stats[14][0], native_adreno_method_stats[14][1], native_adreno_method_stats[14][2]);
+            tx_enqueue_str(c, line);
+            snprintf(line, sizeof(line),
+                     "GPU_METH_US alloc=%u free=%u map=%u unmap=%u sub5=%u sub19=%u wait6=%u\r\n",
+                     native_adreno_method_stats[2][3], native_adreno_method_stats[4][3],
+                     native_adreno_method_stats[13][3], native_adreno_method_stats[14][3],
+                     native_adreno_method_stats[5][3], native_adreno_method_stats[19][3],
+                     native_adreno_method_stats[6][3]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_cache_stats) {
+            snprintf(line, sizeof(line),
+                     "GPU_CACHE n=%llu bytes=%llu max_us=%llu tot_us=%llu fl=%llu\r\n",
+                     (unsigned long long)native_adreno_cache_stats[0],
+                     (unsigned long long)native_adreno_cache_stats[1],
+                     (unsigned long long)native_adreno_cache_stats[2],
+                     (unsigned long long)native_adreno_cache_stats[3],
+                     (unsigned long long)native_adreno_cache_stats[4]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_retire_unlocked) {
+            snprintf(line, sizeof(line),
+                     "GPU_RETIRE n=%llu us=%llu max_us=%llu r3=%llu\r\n",
+                     (unsigned long long)native_adreno_retire_unlocked[0],
+                     (unsigned long long)native_adreno_retire_unlocked[1],
+                     (unsigned long long)native_adreno_retire_unlocked[2],
+                     (unsigned long long)native_adreno_retire_unlocked[3]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_submit_us) {
+            snprintf(line, sizeof(line),
+                     "GPU_SUB_US %llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n",
+                     (unsigned long long)native_adreno_submit_us[0], (unsigned long long)native_adreno_submit_us[1],
+                     (unsigned long long)native_adreno_submit_us[2], (unsigned long long)native_adreno_submit_us[3],
+                     (unsigned long long)native_adreno_submit_us[4], (unsigned long long)native_adreno_submit_us[5],
+                     (unsigned long long)native_adreno_submit_us[6], (unsigned long long)native_adreno_submit_us[7]);
+            tx_enqueue_str(c, line);
+        }
+        if (&native_adreno_job_time) {
+            snprintf(line, sizeof(line),
+                     "GPU_JOB n=%u tot=%u b1=%u b2=%u b3=%u b4=%u max=%u long=%u\r\n",
+                     native_adreno_job_time[0], native_adreno_job_time[1],
+                     native_adreno_job_time[2], native_adreno_job_time[3],
+                     native_adreno_job_time[4], native_adreno_job_time[5],
+                     native_adreno_job_time[6], native_adreno_job_time[7]);
             tx_enqueue_str(c, line);
         }
         if (&native_adreno_bo_memory) {

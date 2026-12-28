@@ -13,9 +13,11 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <kern/clock.h>
+#include <kern/kern_types.h>
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <mach/mach_time.h>
+#include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 #include "EnumaFrameTrace.h"
@@ -24,6 +26,70 @@
 
 extern "C" volatile uint32_t enuma_sched_panel_dark = 0u;
 extern "C" volatile uint64_t enuma_sched_compute_burst_ns = 0ULL;
+extern "C" volatile uint64_t enuma_sched_touch_boost_until_ns = 0ULL;
+extern "C" volatile uint64_t enuma_wi_overrun_until_ns = 0ULL;
+extern "C" volatile uint32_t enuma_wi_overruns = 0u;
+extern "C" void enuma_cpufreq_kick(void);
+extern "C" void enuma_gpu_dcvs_kick(void) __attribute__((weak_import));
+
+static struct enuma_wi_frame_tracker g_enuma_wi_tracker = {};
+static volatile uint32_t g_ui_quantum_expiries = 0u;
+static volatile uint32_t g_wi_boost_enabled = 1u;
+
+static void enuma_perfctl_wi_notify(perfcontrol_state_t /*unused*/,
+                                    perfcontrol_work_interval_t wi)
+{
+    if (!wi || __atomic_load_n(&g_wi_boost_enabled, __ATOMIC_RELAXED) == 0u)
+        return;
+    if (__atomic_load_n(&enuma_sched_panel_dark, __ATOMIC_ACQUIRE) != 0u)
+        return;
+    const int slot = enuma_wi_classify_interactive(wi->create_flags);
+    if (slot < 0)
+        return;
+    uint64_t now_ticks = 0ULL, now_ns = 0ULL;
+    clock_get_uptime(&now_ticks);
+    absolutetime_to_nanoseconds(now_ticks, &now_ns);
+
+    uint64_t start_ns = 0ULL, finish_ns = 0ULL, deadline_ns = 0ULL;
+    if (wi->start != 0ULL)
+        absolutetime_to_nanoseconds(wi->start, &start_ns);
+    if (wi->finish != 0ULL)
+        absolutetime_to_nanoseconds(wi->finish, &finish_ns);
+    if (wi->deadline != 0ULL)
+        absolutetime_to_nanoseconds(wi->deadline, &deadline_ns);
+
+    const uint64_t frame_ts = (finish_ns != 0ULL) ? finish_ns : now_ns;
+    const bool cont_run = enuma_wi_frame_run_update(&g_enuma_wi_tracker, slot, frame_ts);
+    const bool overrun = enuma_wi_is_overrun(start_ns, (finish_ns != 0ULL) ? finish_ns : now_ns, deadline_ns);
+    if (overrun && (cont_run || slot == 0 || slot == 3)) {
+        const uint64_t until = now_ns + 200ULL * 1000000ULL;
+        __atomic_store_n(&enuma_wi_overrun_until_ns, until, __ATOMIC_RELEASE);
+        __atomic_store_n(&enuma_sched_touch_boost_until_ns, until, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&enuma_wi_overruns, 1u, __ATOMIC_RELAXED);
+        enuma_cpufreq_kick();
+        if (&enuma_gpu_dcvs_kick)
+            enuma_gpu_dcvs_kick();
+    }
+}
+
+static void enuma_perfctl_state_update(perfcontrol_event event,
+                                       uint32_t /*cpu_id*/,
+                                       uint64_t /*timestamp*/,
+                                       uint32_t /*flags*/,
+                                       struct perfcontrol_thread_data *thr_data,
+                                       void * /*unused*/)
+{
+    if (event == QUANTUM_EXPIRY && thr_data != nullptr &&
+        thr_data->perfctl_class >= PERFCONTROL_CLASS_USER_INITIATED) {
+        __atomic_fetch_add(&g_ui_quantum_expiries, 1u, __ATOMIC_RELAXED);
+    }
+}
+
+static struct sched_perfcontrol_callbacks g_enuma_perfctl_cbs = {
+    .version = SCHED_PERFCONTROL_CALLBACKS_VERSION_7,
+    .work_interval_notify = enuma_perfctl_wi_notify,
+    .state_update = enuma_perfctl_state_update,
+};
 
 static int g_cpufreq_wait_evt = 0;
 
@@ -250,6 +316,13 @@ static void cpufreq_worker(void *, wait_result_t)
     PE_parse_boot_argn("enuma-idle-drop-ms", &idle_drop_ms, sizeof(idle_drop_ms));
     int32_t boot_boost_ms = -1;
     PE_parse_boot_argn("enuma-cpufreq-boot-ms", &boot_boost_ms, sizeof(boot_boost_ms));
+    uint32_t wi_boost_arg = 1u;
+    PE_parse_boot_argn("enuma-wi-boost", &wi_boost_arg, sizeof(wi_boost_arg));
+    __atomic_store_n(&g_wi_boost_enabled, (wi_boost_arg != 0u) ? 1u : 0u, __ATOMIC_RELEASE);
+    if (wi_boost_arg != 0u) {
+        sched_perfcontrol_register_callbacks(&g_enuma_perfctl_cbs, 0);
+        printf("enuma cpufreq: registered perfcontrol WI/quantum callbacks (v7)\n");
+    }
 
     struct epss_domain doms[EPSS_NUM_DOMAINS] = {
         { EPSS_DOM0_PHYS, nullptr, nullptr, nullptr, 0u, {}, 0u, 0u },
@@ -379,8 +452,19 @@ static void cpufreq_worker(void *, wait_result_t)
             ? (elapsed_ns < 75000000000ULL)
             : (boot_boost_ms > 0 && elapsed_ns < boot_boost_ns);
         const bool boot_boost = thermal_boost_ok && !ui_ready && boot_boost_time_ok;
-        const bool miss_boost = thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
-                                (now_ns <= last_miss_ns || (now_ns - last_miss_ns) <= frame_miss_boost_ns);
+        const uint32_t qexp = __atomic_exchange_n(&g_ui_quantum_expiries, 0u, __ATOMIC_RELAXED);
+        static uint64_t s_qexp_boost_until_ns = 0ULL;
+        if (qexp >= 2u && thermal_boost_ok && ui_ready &&
+            __atomic_load_n(&enuma_sched_panel_dark, __ATOMIC_ACQUIRE) == 0u) {
+            s_qexp_boost_until_ns = now_ns + 200ULL * 1000000ULL;
+        }
+        const uint64_t wi_ovr_until = __atomic_load_n(&enuma_wi_overrun_until_ns, __ATOMIC_ACQUIRE);
+        const bool wi_boost = thermal_boost_ok && ui_ready &&
+                              ((wi_ovr_until != 0ULL && now_ns < wi_ovr_until) ||
+                               (s_qexp_boost_until_ns != 0ULL && now_ns < s_qexp_boost_until_ns));
+        const bool miss_boost = wi_boost ||
+                                (thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
+                                (now_ns <= last_miss_ns || (now_ns - last_miss_ns) <= frame_miss_boost_ns));
         const uint32_t cur_ufs_io = (&enuma_ufs_gate_diag)
             ? __atomic_load_n(&enuma_ufs_gate_diag[3], __ATOMIC_RELAXED) : 0u;
         const uint32_t ufs_io_delta = cur_ufs_io - prev_ufs_io;
@@ -432,6 +516,13 @@ static void cpufreq_worker(void *, wait_result_t)
         __atomic_store_n(&enuma_sched_panel_dark, screen_off ? 1u : 0u, __ATOMIC_RELEASE);
         if (screen_off) {
             __atomic_store_n(&enuma_sched_compute_burst_ns, 0ULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&enuma_sched_touch_boost_until_ns, 0ULL, __ATOMIC_RELEASE);
+            __atomic_store_n(&enuma_wi_overrun_until_ns, 0ULL, __ATOMIC_RELEASE);
+        } else if (touch_boost) {
+            const uint64_t cur_tb = __atomic_load_n(&enuma_sched_touch_boost_until_ns, __ATOMIC_RELAXED);
+            const uint64_t want_tb = now_ns + 300ULL * 1000000ULL;
+            if (want_tb > cur_tb)
+                __atomic_store_n(&enuma_sched_touch_boost_until_ns, want_tb, __ATOMIC_RELEASE);
         }
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
         const uint64_t last_wifi_io_ns = (&enuma_wifi_last_io_ns)
@@ -629,7 +720,7 @@ static void cpufreq_worker(void *, wait_result_t)
                 uint32_t want_l3 = (doms[EPSS_DOM_L3].rows > 1u)
                     ? (((doms[EPSS_DOM_L3].rows - 1u) * max_norm + 500u) / 1000u)
                     : 0u;
-                if (!venus_playing && frame_floor && thermal_boost_ok)
+                if (!venus_playing && frame_floor && heavy_frame && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 92u);
                 if (touch_boost && thermal_boost_ok)
                     want_l3 = apply_pct_floor(want_l3, doms[EPSS_DOM_L3].rows, 100u);

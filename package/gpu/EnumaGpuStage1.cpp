@@ -99,6 +99,7 @@ extern "C" volatile uint32_t enuma_gpu_coherent_diag = 0u;
 extern "C" volatile uint32_t native_gpu_dcvs[15];
 extern "C" volatile uint64_t enuma_last_touch_ns;
 extern "C" volatile uint64_t enuma_last_frame_miss_ns __attribute__((weak_import));
+extern "C" volatile uint64_t enuma_wi_overrun_until_ns __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_thermal_gpu_cap __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_thermal_allow_boost __attribute__((weak_import));
@@ -1320,9 +1321,9 @@ void gpu_stage1_thread(void *, wait_result_t) {
                     }
                     __asm__ volatile("dsb sy" ::: "memory");
 
-                    static bool g_gpu_ifpc_enabled = true;
+                    static bool g_gpu_ifpc_enabled = false;
                     {
-                        uint32_t ifpc_arg = 1u;
+                        uint32_t ifpc_arg = 0u;
                         PE_parse_boot_argn("enuma-gpu-ifpc", &ifpc_arg, sizeof(ifpc_arg));
                         g_gpu_ifpc_enabled = (ifpc_arg != 0u);
                         enuma_gpu_ifpc_diag[0] = g_gpu_ifpc_enabled ? 1u : 0u;
@@ -1714,7 +1715,7 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                                 native_adreno_io_coherent = 1u;
                                                 coh_diag |= 8u;
                                                 if (&native_adreno_owned_coherent) {
-                                                    uint32_t owned_coh = 0u;
+                                                    uint32_t owned_coh = 1u;
                                                     (void)PE_parse_boot_argn("enuma-gpu-owned-coherent", &owned_coh, sizeof(owned_coh));
                                                     if (owned_coh != 0u) {
                                                         native_adreno_owned_coherent = 1u;
@@ -1938,9 +1939,14 @@ void gpu_stage1_thread(void *, wait_result_t) {
                                     gpu_bcl_boost_ok;
                                 const bool boot_boost_active = gpu_thermal_boost_ok &&
                                     (cur_ns >= dcvs_start_ns && (cur_ns - dcvs_start_ns) < 45000000000ULL);
+                                const uint64_t wi_ovr_ns = (&enuma_wi_overrun_until_ns)
+                                    ? __atomic_load_n(&enuma_wi_overrun_until_ns, __ATOMIC_ACQUIRE) : 0ULL;
+                                const bool wi_overrun_active =
+                                    gpu_thermal_boost_ok && ui_ready && (wi_ovr_ns != 0ULL) && (cur_ns < wi_ovr_ns);
                                 const bool miss_boost_active =
-                                    gpu_thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
-                                    (cur_ns <= last_miss_ns || (cur_ns - last_miss_ns) <= gpu_miss_boost_ns);
+                                    wi_overrun_active ||
+                                    (gpu_thermal_boost_ok && ui_ready && (last_miss_ns != 0ULL) &&
+                                    (cur_ns <= last_miss_ns || (cur_ns - last_miss_ns) <= gpu_miss_boost_ns));
                                 const bool touch_boost_active =
                                     gpu_thermal_boost_ok && ui_ready && (gpu_boost_ms > 0u) && (last_touch_ns != 0ULL) &&
                                     (cur_ns <= last_touch_ns || (cur_ns - last_touch_ns) <= gpu_boost_ns);
