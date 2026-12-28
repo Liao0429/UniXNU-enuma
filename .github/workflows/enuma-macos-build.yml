@@ -114,8 +114,8 @@ jobs:
           UD_ARGS=(--dry-run); [ "${{ inputs.build_userdata }}" = "true" ] && UD_ARGS=()
           ./unixnu build userdata -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" "${UD_ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/userdata.log"
           ./unixnu bootimg -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" --uefi "$GITHUB_WORKSPACE/unixnu-deps/uefi-enuma" 2>&1 | tee "$RUNNER_TEMP/bootimg.log"
-      - name: Upload logs + images (short retention: images are per-device)
-        if: always()
+      - name: Upload logs + images (short retention images are per-device)
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: enuma-macos27-build-${{ github.run_attempt }}
