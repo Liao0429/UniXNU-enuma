@@ -59,11 +59,16 @@ CB_SLIDER_TELEMETRY_TEXT_FIXUP = "dyld_shared_cache_arm64.17,29e8088,e02700f9,ff
 #    At 1600x2560 @2x (800x1280 pt), long edge 1280.0 > 1210.0 (*(0x18b339e28)) sets w21=1
 #    and jumps via 0x18a2af574 to the 12.9" iPad Pro non-Pro branch (0x18a2af694), bypassing
 #    idiom 0x1a (0x18a2af8c4 -> 0x18a2afb40, Wildcat-Portrait 800x258 / Wildcat-Landscape 1280x343).
+# 3) -[UIKeyboardPreferencesController enableProKeyboard] (0x18aaceaa4, file_off 0x3d22aa4):
+#    Reads KeyboardUseProLayout pref or checks _referenceBounds.size.height == 1366.0 (subtype=2732).
+#    Patch function entry (stp x22,x21; stp x20,x19) -> mov w0, #0; ret so it unconditionally
+#    returns NO (4-row standard iPad keyboard via idiom 0x1a, no number row / Tab).
 UIKB_TRAITS_800PT_TEXT_FIXUP = "dyld_shared_cache_arm64.03,33f51c4,c9008052,29008052"
 UIKB_RIVEN_1280PT_TEXT_FIXUPS = (
     "dyld_shared_cache_arm64.03,350348c,f5d79f1a,15008052",
     "dyld_shared_cache_arm64.03,350356c,e8c79f1a,28008052",
 )
+UIKB_DISABLE_PRO_LAYOUT_TEXT_FIXUP = "dyld_shared_cache_arm64.03,3d22aa4,f657bda9f44f01a9,00008052c0035fd6"
 # PUIPrivacyController::refreshLocationServicesAvailable (dyld_shared_cache_arm64.27, VA 0x1d9cc4e5c):
 # cbz x23, +44 -> b +44 so CommCenter XPC error falls through with nil subscriptions and caches @YES.
 PUI_LOCATION_AVAIL_TEXT_FIXUP = "dyld_shared_cache_arm64.27,50ece5c,770100b4,0b000014"
@@ -245,6 +250,7 @@ def payload_step(out, kernel, audit, random_file, random_sha256, diag_level=2):
     for fixup in (LS_PREFS_TEXT_FIXUP,
                   BB_COREACC_TEXT_FIXUP, CB_SLIDER_TELEMETRY_TEXT_FIXUP,
                   UIKB_TRAITS_800PT_TEXT_FIXUP, *UIKB_RIVEN_1280PT_TEXT_FIXUPS,
+                  UIKB_DISABLE_PRO_LAYOUT_TEXT_FIXUP,
                   PUI_LOCATION_AVAIL_TEXT_FIXUP,
                   SB_BYPASS_CLASSIC_MODE_TEXT_FIXUP,
                   *FIG_FLASHLIGHT_TEXT_FIXUPS):

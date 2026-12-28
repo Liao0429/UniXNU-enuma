@@ -41,6 +41,7 @@ def test_uikb_screen_traits_text_fixup():
     assert '"dyld_shared_cache_arm64.03,33f51c4,c9008052,29008052"' in src
     assert '"dyld_shared_cache_arm64.03,350348c,f5d79f1a,15008052"' in src
     assert '"dyld_shared_cache_arm64.03,350356c,e8c79f1a,28008052"' in src
+    assert '"dyld_shared_cache_arm64.03,3d22aa4,f657bda9f44f01a9,00008052c0035fd6"' in src
     print("PASS: test_1600x2560_1to1_and_uikb_text_fixups")
 
 
