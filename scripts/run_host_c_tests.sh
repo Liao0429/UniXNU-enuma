@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+CC="${CC:-clang}"
+if ! command -v "$CC" >/dev/null 2>&1; then
+  CC="gcc"
+fi
+
+TMPDIR_TESTS="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR_TESTS"' EXIT
+
+CFLAGS=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined)
+PASS=0
+FAIL=0
+
+RUNNER=()
+if command -v setarch >/dev/null 2>&1 && setarch "$(uname -m)" -R true >/dev/null 2>&1; then
+  RUNNER=(setarch "$(uname -m)" -R)
+fi
+
+run_test() {
+  local name="$1"
+  shift
+  local bin="$TMPDIR_TESTS/$name"
+  echo "[TEST] $name"
+  if "$CC" "${CFLAGS[@]}" "$@" -o "$bin" && "${RUNNER[@]}" "$bin"; then
+    PASS=$((PASS + 1))
+  else
+    echo "[FAIL] $name" >&2
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+run_test test_audio package/audio/test_audio.c package/audio/BoleroTxMacro.c package/audio/Cs35l41Amp.c package/audio/Sm8250LpassAudio.c -Ipackage/audio -lm
+run_test test_baseband package/baseband/test_baseband.c package/baseband/Sm8250Pcie2Modem.c package/baseband/Sdx55Mhi.c package/baseband/Sdx55Rmtfs.c -Ipackage/baseband
+run_test test_bt package/bluetooth/test_bt.c -Ipackage/bluetooth
+run_test test_camera package/camera/test_camera.c package/camera/EnumaCameraSensor.c package/camera/Pm8008Regulator.c package/camera/Sm8250Camss.c -Ipackage/camera
+run_test test_a650_hw_init package/gpu/test_a650_hw_init.c package/gpu/EnumaA650HwInit.c -Ipackage/gpu
+run_test test_a650_zap package/gpu/test_a650_zap.c package/gpu/EnumaA650Zap.c -Ipackage/gpu
+run_test test_fastchg package/power/test_fastchg.c package/power/Bq25970Pump.c package/power/Pm8150bPdPhy.c -Ipackage/power
+run_test test_geni_i2c package/power/test_geni_i2c.c package/power/EnumaGeniI2c.c -Ipackage/power
+run_test test_rtc package/power/test_rtc.c package/power/EnumaRtcCore.c -Ipackage/power
+run_test test_thermal package/power/test_thermal.c package/power/EnumaThermalCore.c -Ipackage/power
+run_test test_timebase_compat package/power/test_timebase_compat.c -Ipackage/power
+run_test test_sensors package/sensors/test_sensors.c -Ipackage/sensors
+run_test test_ufs_queue package/storage/test_ufs_queue.c -Ipackage/storage
+run_test test_buttons package/touch/test_buttons.c -Ipackage/touch
+run_test test_nvt36523 package/touch/test_nvt36523.c package/touch/Nvt36523.c -Ipackage/touch
+run_test test_autotest package/usb/test_autotest.c package/usb/EnumaFrameTrace.c package/usb/EnumaAutotestCore.c -Ipackage/usb
+run_test test_lasthang package/usb/test_lasthang.c -Ipackage/usb
+run_test test_dwc3 package/usb/tests/test_dwc3.c package/usb/Sm8250Dwc3.c -Ipackage/usb
+run_test test_venus package/video/test_venus.c package/video/EnumaVenusCore.c -Ipackage/video
+run_test test_wifi package/wifi/test_wifi.c package/wifi/Sm8250Pcie.c package/wifi/Qca6390Wifi.c -Ipackage/wifi
+run_test test_wifi_tlv package/wifi/test_wifi_tlv.c -Ipackage/wifi
+
+echo "Host C tests summary: PASS=$PASS FAIL=$FAIL"
+if [ "$FAIL" -ne 0 ]; then
+  exit 1
+fi

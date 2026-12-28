@@ -1,0 +1,36 @@
+# UniXNU-enuma
+
+> Device repository for running iPadOS 17.7.11 (`21H461`, `arm64`, 4 KiB page) on Xiaomi Pad 5 Pro 5G (`enuma`, Qualcomm SM8250-AC / Snapdragon 870) via UniXNU.
+
+## Quick Entry for LLMs & Automated Agents
+- Onboarding, build, extraction, and flashing guide: `docs/llm-build-and-flash.md`
+- Human-readable overview and subsystem matrix: `README.md`
+- Authoritative porting record (14 official areas): `porting.toml`
+- Board configuration: `board.toml` (format 2) and `configs/enuma_ufs_boot.toml`
+- Proprietary firmware manifest (hashes only, zero binaries in repo): `proprietary-files.txt`
+- Host C11 ASan/UBSan test runner: `scripts/run_host_c_tests.sh`
+- CI gate (Layer 1, zero proprietary inputs): `.github/workflows/ci.yml`
+- Release workflow (Layer 2, fork + `workflow_dispatch`): `.github/workflows/package.yml`
+
+## Three-Repository Layout
+- Device repo (this repo): `UniXNU-enuma` (`wh1stl3/UniXNU-enuma`, branch `main`)
+- SoC common repo: `UniXNU-sm8250-common` (`FFT-infra/UniXNU-sm8250-common@166235ec`)
+- UEFI firmware repo: `uefi-enuma` (`wh1stl3/uefi-enuma`)
+- Read-only upstream base: `UniXNU`
+
+## Hard Safety & Compliance Rules
+1. Never flash or erase `xbl*`, `abl*`, `tz`, `hyp`, `modem`, `persist`, or RPMB.
+2. Prefer `fastboot boot bootimg-0.bin` for testing; never flash `boot_a` without explicit user authorization.
+3. Verify `fastboot -s <serial> getvar product` reports `enuma` and battery >= 25% before flashing or booting.
+4. Keep `bootimg-0.bin` <= 176 MiB (soft limit; `boot_a` partition is 192 MiB / 201,326,592 bytes).
+5. Never commit Apple IPSW/DMG/binaries, Xiaomi firmware blobs (`.mbn`, `.wmfw`), serial numbers, MAC/BSSID/SSID, Apple ID credentials, or device photos.
+6. Never add `-Wno-*` compiler warning suppressions.
+
+## Key Hardware & Architecture References
+- `docs/sm8250-ac-opp-thermal-diff.md`: SM8250-AC OPP, thermal zones, and power vote diffs vs SM8250.
+- `docs/nt36523-touch-survey.md`: Novatek NT36523 touch controller DTB interface facts.
+- `docs/persistent-boot-slot-plan.md`: UFS LUN0-5 GPT layout and partition size measurements.
+- `docs/enuma-fastboot-entry-and-pmgr-write.md`: Warm reset / fastboot entry behavior and PMGR writes.
+- `docs/data-seed-macos-vm-procedure.md`: Reproducing the sparse `DBRDISK1` Data volume seed.
+- `docs/root-uuid-alignment.md`: `/chosen/root-matching` UUID alignment rules.
+- `docs/payload-shrink-plan.md`: Payload FAT32 sizing arithmetic.

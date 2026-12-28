@@ -1,0 +1,66 @@
+name: CI (Layer 1)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host test toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang
+
+      - name: Run 21 host C11 ASan+UBSan unit tests
+        run: bash scripts/run_host_c_tests.sh
+
+      - name: Run zero-proprietary Python unit tests
+        run: |
+          python3 scripts/tests/test_enuma_stage2_gates.py
+          python3 -m unittest \
+            scripts/tests/test_enuma_memory_adoption.py \
+            scripts/tests/test_enuma_build.py \
+            scripts/tests/test_enuma_corecrypto.py \
+            scripts/tests/test_enuma_kern_descrip_object.py \
+            scripts/tests/test_enuma_link_support.py \
+            scripts/tests/test_enuma_merge_filelist.py \
+            scripts/tests/test_enuma_real_bindings.py
+
+      - name: Validate TOML syntax and repo hygiene
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, sys, tomllib
+
+          for name in ("board.toml", "feeds.toml", "porting.toml"):
+              with open(name, "rb") as f:
+                  tomllib.load(f)
+
+          forbidden_ext = (".mbn", ".wmfw", ".dmg", ".ipsw", ".ipa", ".cred")
+          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          bad = []
+          for rel in files:
+              low = rel.lower()
+              if low.endswith(forbidden_ext) or low.endswith("adi.pb"):
+                  bad.append(f"forbidden binary tracked: {rel}")
+
+          for check_path in ("scripts/run_host_c_tests.sh", "package"):
+              p = pathlib.Path(check_path)
+              targets = [p] if p.is_file() else [x for x in p.rglob("*") if x.is_file() and x.suffix in (".c", ".cpp", ".h", ".m", ".mm", ".sh")]
+              for t in targets:
+                  txt = t.read_text(encoding="utf-8", errors="ignore")
+                  if "-Wno-" in txt:
+                      bad.append(f"forbidden -Wno- flag in: {t}")
+
+          if bad:
+              print("\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("TOML syntax and hygiene checks passed.")
+          PY

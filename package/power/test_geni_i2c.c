@@ -247,7 +247,7 @@ static void test_clock_voting_and_enable(void)
     assert(enuma_geni_i2c_enable_clocks(NULL, 0u, 0u) == GENI_I2C_ERR_PARAM);
     struct enuma_geni_io bad_io = { &g, NULL, mock_gcc_wr, NULL };
     assert(enuma_geni_i2c_enable_clocks(&bad_io, 0u, 0u) == GENI_I2C_ERR_PARAM);
-    assert(enuma_geni_i2c_enable_clocks(&io, 2u, 0u) == GENI_I2C_ERR_PARAM);
+    assert(enuma_geni_i2c_enable_clocks(&io, 3u, 0u) == GENI_I2C_ERR_PARAM);
     assert(enuma_geni_i2c_enable_clocks(&io, 0u, 8u) == GENI_I2C_ERR_PARAM);
 
     // Preserve prior vote bits across sequential calls (wrap0 se4 + wrap1 se3).
