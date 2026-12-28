@@ -110,7 +110,7 @@ result = "UFS zc=1383/31 sense=0x0 with zero I/O errors across multi-app playbac
 kind = "device"
 reference = "docs/wave2-ufs-async-20261228-observation.md"
 command = "COM4 status"
-revision = "b26a318"
+revision = "b26a3189c84889f71f940f800835900fa0c064a5"
 result = "UFS hci=0x300 hw=0x40020000 fua=0 s35=389/0 sense=0x0 rv=1180/550 zc=54172/31 pk=4 irq=1/51845 slp=5820 pkb=7 wzc=13783 bnc=1."
 
 [[area]]
@@ -228,10 +228,10 @@ components = ["ArmDTPlatform"]
 inputs = ["PM8150B PD PHY", "BQ25970 charge pump", "AppleSmartBattery", "PerfPowerServices"]
 configuration = ["Battery safety cutoff 25%", "SPMI v5 INTID 513", "Auto-lock/wake", "PD PHY INT_EN_SET"]
 procedure = ["Expose native AppleSmartBattery telemetry, handle PM8150B USB-C/PD interrupts, auto-lock screen timeout, and power-button wake."]
-findings = ["Device reports accurate SOC/voltage/current/temperature (BATT 100% 4463 mV), charges steadily while sleeping (+280 mA avg), and wakes reliably."]
+findings = ["Device reports accurate SOC/voltage/current/temperature (BATT 100% 4463 mV), charges steadily while sleeping (+280 mA avg), and wakes reliably.", "Wave 3 (#40) adds 6-tier smooth thermal with 500ms +/-1 OPP GPU glider, EnumaSchedPolicy.h, and EnumaCpuFreq heavy_framing; idle Prime drops from 3187 MHz to 844..960 MHz (CPU ~12C cooler, GPU ~8C cooler, 25/25 TSENS valid)."]
 completion = ["Battery telemetry, auto-lock/wake, charging safety gates, and thermal monitoring are verified on device."]
 limits = ["Physical PPS/Xiaomi proprietary fast-charge adapter verification remains open in ISSUES.md #20."]
-next_action = ["Verify screen-off deep sleep return to zero camera power draw in Wave 3."]
+next_action = ["Collect user AnTuTu/Geekbench/3DMark baseline and wire tg-iso/sched-prim leaf objects if needed."]
 
 [[area.evidence]]
 kind = "device"
@@ -239,6 +239,13 @@ reference = "docs/goal-bili-4k-camera-20261228-observation.md"
 command = "COM4 batt"
 revision = "c65cbf475d64a500cfbbf7db89c17fe5e486da11"
 result = "BATT 100% 4463 mV with stable thermal reading and zero unexpected discharge."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/wave3-thermal-sched-cam-c7-20261228-observation.md"
+command = "COM4 temp"
+revision = "3b3f0fb957020e7591bc7f657067292f7247a879"
+result = "TEMP active=1 th=0 v0=0xffff v1=0x1ff; idle CPU=1075/710..1056/844..960 L3=1017 T=36/32/26; BATT 100% 0 mA."
 
 [[area]]
 id = "packaging"

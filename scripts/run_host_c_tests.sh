@@ -44,6 +44,7 @@ run_test test_fastchg package/power/test_fastchg.c package/power/Bq25970Pump.c p
 run_test test_geni_i2c package/power/test_geni_i2c.c package/power/EnumaGeniI2c.c -Ipackage/power
 run_test test_rtc package/power/test_rtc.c package/power/EnumaRtcCore.c -Ipackage/power
 run_test test_thermal package/power/test_thermal.c package/power/EnumaThermalCore.c -Ipackage/power
+run_test test_sched_policy package/power/test_sched_policy.c -Ipackage/power
 run_test test_timebase_compat package/power/test_timebase_compat.c -Ipackage/power
 run_test test_sensors package/sensors/test_sensors.c -Ipackage/sensors
 run_test test_ufs_queue package/storage/test_ufs_queue.c -Ipackage/storage

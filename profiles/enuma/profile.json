@@ -5029,7 +5029,7 @@
         {
           "path": "package/power/EnumaCpuFreq.cpp",
           "kind": "source",
-          "sha256": "b19b27f76b5e6aea9eead082512307bcc4ee44f4f817dd845c973d99962b9435"
+          "sha256": "4325d6737528820543b1fc1129232e5e00c07607c0248a16a483c22f8be6ef67"
         },
         {
           "path": "package/usb/Sm8250Dwc3.h",

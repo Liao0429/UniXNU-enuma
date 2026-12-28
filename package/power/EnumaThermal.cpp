@@ -132,6 +132,11 @@ static void thermal_worker(void *, wait_result_t)
         const uint32_t next_level = enuma_thermal_eval_level(cur_level, cpu_max, t_gpu, t_soc_max, t_batt_dc);
         struct enuma_thermal_ceilings ceil = {};
         enuma_thermal_get_ceilings(next_level, &ceil);
+        static struct enuma_thermal_glide g_glide = { 7u, 0u };
+        uint64_t now_ns = 0u;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
+        const uint64_t now_ms = now_ns / 1000000ULL;
+        const uint32_t eff_gpu_perf = enuma_thermal_glide_gpu_perf(&g_glide, ceil.gpu_max_perf, next_level, now_ms);
 
         __atomic_store_n(&enuma_thermal_state.valid_mask0, mask0, __ATOMIC_RELAXED);
         __atomic_store_n(&enuma_thermal_state.valid_mask1, mask1, __ATOMIC_RELAXED);
@@ -145,10 +150,10 @@ static void thermal_worker(void *, wait_result_t)
         __atomic_store_n(&enuma_thermal_state.cpu_max_khz[0], ceil.cpu_max_khz[0], __ATOMIC_RELEASE);
         __atomic_store_n(&enuma_thermal_state.cpu_max_khz[1], ceil.cpu_max_khz[1], __ATOMIC_RELEASE);
         __atomic_store_n(&enuma_thermal_state.cpu_max_khz[2], ceil.cpu_max_khz[2], __ATOMIC_RELEASE);
-        __atomic_store_n(&enuma_thermal_state.gpu_max_perf, ceil.gpu_max_perf, __ATOMIC_RELEASE);
+        __atomic_store_n(&enuma_thermal_state.gpu_max_perf, eff_gpu_perf, __ATOMIC_RELEASE);
         __atomic_store_n(&enuma_thermal_state.allow_boost, ceil.allow_boost, __ATOMIC_RELEASE);
         __atomic_store_n(&enuma_thermal_state.chg_max_fcc_ma, ceil.chg_max_fcc_ma, __ATOMIC_RELEASE);
-        __atomic_store_n(&enuma_thermal_gpu_cap, ceil.gpu_max_perf, __ATOMIC_RELEASE);
+        __atomic_store_n(&enuma_thermal_gpu_cap, eff_gpu_perf, __ATOMIC_RELEASE);
         __atomic_store_n(&enuma_thermal_allow_boost, ceil.allow_boost, __ATOMIC_RELEASE);
 
         if (next_level != cur_level) {

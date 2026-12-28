@@ -21,14 +21,20 @@ extern "C" {
 #define SM8250_TSENS0_NUM_SENSORS    16u
 #define SM8250_TSENS1_NUM_SENSORS    9u
 
-// Thermal throttle levels (0 = normal, 1 = mild, 2 = moderate, 3 = heavy, 4 = critical)
-#define ENUMA_THERMAL_MAX_LEVEL      4u
+// Thermal throttle levels (0 = normal .. 5 = critical)
+#define ENUMA_THERMAL_MAX_LEVEL      5u
+#define ENUMA_THERMAL_GLIDE_MS       500u
 
 struct enuma_thermal_ceilings {
     uint32_t cpu_max_khz[3];   // [0]=Silver, [1]=Gold, [2]=Prime (0 = uncapped)
     uint32_t gpu_max_perf;     // 1..7 (7 = 670 MHz uncapped)
     uint32_t allow_boost;      // 1 = allow touch/boot boost, 0 = suppress boost
     uint32_t chg_max_fcc_ma;   // 0 = no SoC thermal cap, else max FCC mA
+};
+
+struct enuma_thermal_glide {
+    uint32_t cur_gpu_perf;
+    uint64_t last_step_ms;
 };
 
 struct enuma_thermal_state {
@@ -62,8 +68,14 @@ uint32_t enuma_thermal_eval_level(uint32_t cur_level,
                                   int32_t cpu_dc, int32_t gpu_dc,
                                   int32_t soc_max_dc, int32_t batt_dc);
 
-// Return hardware ceilings for a given throttle level (0..4).
+// Return hardware ceilings for a given throttle level (0..5).
 void enuma_thermal_get_ceilings(uint32_t level, struct enuma_thermal_ceilings *out);
+
+// Smooth +/-1 OPP GPU cap glider (500ms cadence). Critical level (L5) bypasses glide immediately.
+uint32_t enuma_thermal_glide_gpu_perf(struct enuma_thermal_glide *g,
+                                      uint32_t target_perf,
+                                      uint32_t level,
+                                      uint64_t now_ms);
 
 // Shared live thermal state (weak-referenced by EnumaCpuFreq, EnumaGpuStage1, EnumaUsbCdc).
 extern struct enuma_thermal_state enuma_thermal_state;

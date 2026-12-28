@@ -19,7 +19,11 @@
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 #include "EnumaFrameTrace.h"
+#include "EnumaSchedPolicy.h"
 #include "EnumaThermal.h"
+
+extern "C" volatile uint32_t enuma_sched_panel_dark = 0u;
+extern "C" volatile uint64_t enuma_sched_compute_burst_ns = 0ULL;
 
 static int g_cpufreq_wait_evt = 0;
 
@@ -425,6 +429,10 @@ static void cpufreq_worker(void *, wait_result_t)
         const bool screen_off = ui_ready && (&enuma_bl_diag) &&
                                 (__atomic_load_n(&enuma_bl_diag[3], __ATOMIC_RELAXED) == 0u) &&
                                 (__atomic_load_n(&enuma_bl_diag[5], __ATOMIC_RELAXED) == 0u);
+        __atomic_store_n(&enuma_sched_panel_dark, screen_off ? 1u : 0u, __ATOMIC_RELEASE);
+        if (screen_off) {
+            __atomic_store_n(&enuma_sched_compute_burst_ns, 0ULL, __ATOMIC_RELEASE);
+        }
         const uint64_t last_activity_ns = (last_touch_ns > last_frame_ns) ? last_touch_ns : last_frame_ns;
         const uint64_t last_wifi_io_ns = (&enuma_wifi_last_io_ns)
             ? __atomic_load_n(&enuma_wifi_last_io_ns, __ATOMIC_ACQUIRE) : 0ULL;
@@ -499,7 +507,24 @@ static void cpufreq_worker(void *, wait_result_t)
             want2 = compute_cluster_target(doms[EPSS_DOM_PRIME].rows,  15u, 45u, load_pct, full_boost);
         }
 
-        if (frame_floor && thermal_boost_ok) {
+        uint32_t u0_pm = 0u, u1_pm = 0u, u2_pm = 0u, sum_util_pm = 0u;
+        if (ring_warm) {
+            u2_pm = cpu_util_pm[7];
+            for (uint32_t c = 0u; c < 4u; ++c) if (cpu_util_pm[c] > u0_pm) u0_pm = cpu_util_pm[c];
+            for (uint32_t c = 4u; c < 7u; ++c) if (cpu_util_pm[c] > u1_pm) u1_pm = cpu_util_pm[c];
+            for (uint32_t c = 0u; c < 8u; ++c) sum_util_pm += cpu_util_pm[c];
+            static uint32_t s_compute_sat_ticks = 0u;
+            if (!screen_off && (u1_pm >= 800u || u2_pm >= 800u)) {
+                if (++s_compute_sat_ticks >= ENUMA_SCHED_COMPUTE_TICKS) {
+                    __atomic_store_n(&enuma_sched_compute_burst_ns,
+                                     now_ns + ENUMA_SCHED_COMPUTE_LEASE_NS, __ATOMIC_RELEASE);
+                }
+            } else {
+                s_compute_sat_ticks = 0u;
+            }
+        }
+        const bool heavy_frame = enuma_cpufreq_heavy_framing(u1_pm, u2_pm, sum_util_pm, touch_boost);
+        if (frame_floor && heavy_frame && thermal_boost_ok) {
             want0 = apply_pct_floor(want0, doms[EPSS_DOM_SILVER].rows, 80u);
             want1 = apply_pct_floor(want1, doms[EPSS_DOM_GOLD].rows,   92u);
             want2 = apply_pct_floor(want2, doms[EPSS_DOM_PRIME].rows,  92u);
