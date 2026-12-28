@@ -40,6 +40,7 @@ AMFI_HOOK = """
 \t    (strcmp(p->p_name, "locationd") == 0 ||
 \t     strcmp(p->p_name, "SpringBoard") == 0 ||
 \t     strcmp(p->p_name, "Preferences") == 0 ||
+\t     strcmp(p->p_name, "mediaserverd") == 0 ||
 \t     strcmp(p->p_name, "Music") == 0 ||
 \t     strcmp(p->p_name, "itunescloudd") == 0 ||
 \t     strcmp(p->p_name, "Weather") == 0 ||
@@ -83,7 +84,7 @@ AMFI_HOOK = """
 
 
 def stage(text):
-    if "strcmp(p->p_name, \"SpringBoard\")" in text and "strcmp(p->p_name, \"Preferences\")" in text:
+    if "strcmp(p->p_name, \"SpringBoard\")" in text and "strcmp(p->p_name, \"Preferences\")" in text and "strcmp(p->p_name, \"mediaserverd\")" in text:
         return text
     if "enuma-appleid-compat-inject" in text or "fuxi-appleid-compat-inject" in text:
         return replace_once(
@@ -91,6 +92,7 @@ def stage(text):
             '\t     strcmp(p->p_name, "Music") == 0 ||\n',
             '\t     strcmp(p->p_name, "SpringBoard") == 0 ||\n'
             '\t     strcmp(p->p_name, "Preferences") == 0 ||\n'
+            '\t     strcmp(p->p_name, "mediaserverd") == 0 ||\n'
             '\t     strcmp(p->p_name, "Music") == 0 ||\n',
         )
     text = replace_once(

@@ -133,6 +133,8 @@ def build_board(output, record, headers):
     shutil.copyfile(camera_dir / "Pm8008Regulator.h", out / "Pm8008Regulator.h")
     shutil.copyfile(camera_dir / "Sm8250Camss.h", out / "Sm8250Camss.h")
     shutil.copyfile(camera_dir / "EnumaCameraSensor.h", out / "EnumaCameraSensor.h")
+    shutil.copyfile(camera_dir / "EnumaCameraAbi.h", out / "EnumaCameraAbi.h")
+    shutil.copyfile(camera_dir / "EnumaCameraDemosaic.h", out / "EnumaCameraDemosaic.h")
     shutil.copyfile(video_dir / "EnumaVenusCore.h", out / "EnumaVenusCore.h")
     shutil.copyfile(video_dir / "EnumaVenus.h", out / "EnumaVenus.h")
     shutil.copyfile(video_dir / "EnumaVenusTestFrame.h", out / "EnumaVenusTestFrame.h")
@@ -178,6 +180,12 @@ def build_board(output, record, headers):
     hid["compile_cxx"](record, audio_dir / "EnumaAudioDriver.cpp", out / "EnumaAudioDriver.o", out, call)
     hid["compile_cxx"](record, baseband_dir / "EnumaBasebandDriver.cpp", out / "EnumaBasebandDriver.o", out, call)
     hid["compile_cxx"](record, camera_dir / "EnumaCameraDriver.cpp", out / "EnumaCameraDriver.o", out, call)
+    cam_svc_obj = out / "EnumaCameraService.o"
+    hid["compile_cxx"](record, camera_dir / "EnumaCameraService.cpp", cam_svc_obj, out, call)
+    cam_svc_late = out / "EnumaCameraService.late.o"
+    call("camera-service-late", ["llvm-objcopy", "--remove-section=__DATA,__mod_init_func",
+                                 cam_svc_obj, cam_svc_late], output)
+    late_globalize(cam_svc_late, "__GLOBAL__sub_I_EnumaCameraService.cpp", hid["macho"])
     hid["compile_cxx"](record, video_dir / "EnumaVenus.cpp", out / "EnumaVenus.o", out, call)
     hid["compile_cxx"](record, video_dir / "EnumaVenusMedia.cpp", out / "EnumaVenusMedia.o", out, call)
     hid["compile_cxx"](record, video_dir / "VtParavirt.cpp", out / "VtParavirt.o", out, call)
@@ -318,7 +326,7 @@ def build_board(output, record, headers):
                           out / "J716fFat16.o", out / "Sm8250LpassAudio.o",
                           out / "EnumaBasebandDriver.o", out / "coachz_baseband.o",
                           out / "Sm8250Pcie2Modem.o", out / "Sdx55Mhi.o", out / "Sdx55Rmtfs.o",
-                          out / "EnumaCameraDriver.o", out / "Pm8008Regulator.o",
+                          out / "EnumaCameraDriver.o", cam_svc_late, out / "Pm8008Regulator.o",
                           out / "Sm8250Camss.o", out / "EnumaCameraSensor.o",
                           out / "EnumaVenus.o", out / "EnumaVenusCore.o",
                           out / "EnumaVenusMedia.o", out / "VtParavirt.o", out / "VtHost.o",

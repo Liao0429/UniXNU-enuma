@@ -80,6 +80,7 @@ extern "C" int enuma_wifi_stack_scan_now(void) __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_baseband_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_diag[8] __attribute__((weak_import));
 extern "C" volatile uint32_t enuma_cam_cap_diag[12] __attribute__((weak_import));
+extern "C" volatile uint32_t enuma_cam_c5_diag[12] __attribute__((weak_import));
 extern "C" uint64_t compressor_pool_size __attribute__((weak_import));
 extern "C" uint32_t compressor_thrashing_threshold_per_10msecs __attribute__((weak_import));
 extern "C" uint32_t compressor_thrashing_min_per_10msecs __attribute__((weak_import));
@@ -2898,6 +2899,17 @@ static void handle_command(UsbCdcContext *c, const char *cmd)
                          enuma_cam_cap_diag[9], enuma_cam_cap_diag[10],
                          enuma_cam_cap_diag[11] & 0xFFFFFFu,
                          (enuma_cam_cap_diag[11] >> 24) & 0xFFu);
+                tx_enqueue_str(c, line);
+            }
+            if (&enuma_cam_c5_diag) {
+                snprintf(line, sizeof(line),
+                         "CAM_C5 svc=%d ops=0x%08x st=%u seq=%u r0..3=0x%x,0x%x,0x%x,0x%x r4..7=0x%x,0x%x,0x%x,0x%x\r\n",
+                         static_cast<int32_t>(enuma_cam_c5_diag[0]),
+                         enuma_cam_c5_diag[1], enuma_cam_c5_diag[2], enuma_cam_c5_diag[3],
+                         enuma_cam_c5_diag[4], enuma_cam_c5_diag[5],
+                         enuma_cam_c5_diag[6], enuma_cam_c5_diag[7],
+                         enuma_cam_c5_diag[8], enuma_cam_c5_diag[9],
+                         enuma_cam_c5_diag[10], enuma_cam_c5_diag[11]);
                 tx_enqueue_str(c, line);
             }
         } else {

@@ -162,7 +162,7 @@
         },
         {
           "path": "/mnt/d/Code/PortingiOS/UniXNU/scripts",
-          "sha256": "5b46271ee606d189bc1a3957ce79ef8ebe07d19b969a806b8df39fbcdeae1cb5",
+          "sha256": "1eff3c50dd54e8680042eddee15a50227bdf9511b1e46e312d056ac442ff2dbf",
           "kind": "source"
         },
         {
@@ -781,7 +781,7 @@
         },
         {
           "path": "profiles/enuma/arkv-objects.py",
-          "sha256": "8f118be47938f426715503240bf5f1c841fc7c5b085e8e1756811ff9fbf90e7c",
+          "sha256": "2f9259ca2785c37e20fe683a3e3c4e3ab27dd7fe2f73b0c6f2698f14d08b3e75",
           "kind": "source"
         },
         {
@@ -2823,7 +2823,7 @@
         },
         {
           "path": "/mnt/d/Code/PortingiOS/UniXNU/scripts",
-          "sha256": "5b46271ee606d189bc1a3957ce79ef8ebe07d19b969a806b8df39fbcdeae1cb5",
+          "sha256": "1eff3c50dd54e8680042eddee15a50227bdf9511b1e46e312d056ac442ff2dbf",
           "kind": "source"
         },
         {
@@ -3202,7 +3202,7 @@
         },
         {
           "path": "/mnt/d/Code/PortingiOS/UniXNU/scripts",
-          "sha256": "5b46271ee606d189bc1a3957ce79ef8ebe07d19b969a806b8df39fbcdeae1cb5",
+          "sha256": "1eff3c50dd54e8680042eddee15a50227bdf9511b1e46e312d056ac442ff2dbf",
           "kind": "source"
         },
         {
@@ -5346,6 +5346,18 @@
         },
         {
           "path": "package/power/EnumaMonotonicClock.c",
+          "kind": "source"
+        },
+        {
+          "path": "package/camera/EnumaCameraAbi.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/camera/EnumaCameraDemosaic.h",
+          "kind": "source"
+        },
+        {
+          "path": "package/camera/EnumaCameraService.cpp",
           "kind": "source"
         }
       ],

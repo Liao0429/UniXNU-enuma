@@ -394,6 +394,23 @@
           "expect_detached_cs": true
         }
       ]
+    },
+    "camera-bridge": {
+      "enabled": true,
+      "entries": [
+        {
+          "path": "wifi-bin/enuma-camerad",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        },
+        {
+          "path": "appsync-lib/enuma_cam_hook.dylib",
+          "mode": "0755",
+          "required": true,
+          "expect_macho": true
+        }
+      ]
     }
   }
 }

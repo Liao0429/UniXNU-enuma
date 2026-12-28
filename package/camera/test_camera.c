@@ -2,6 +2,8 @@
 // Host unit test suite for enuma Front & Rear Cameras Phase 1:
 // Pm8008Regulator + Sm8250Camss (CCI, CSIPHY, CSID-lite0, IFE-lite0 RDI) + EnumaCameraSensor.
 #include "EnumaCameraSensor.h"
+#include "EnumaCameraAbi.h"
+#include "EnumaCameraDemosaic.h"
 #include "Pm8008Regulator.h"
 #include "Sm8250Camss.h"
 
@@ -776,12 +778,61 @@ static void test_error_and_rollback_paths(void) {
     printf("[PASS] test_error_and_rollback_paths\n");
 }
 
+static void test_phase3_ring_and_demosaic(void) {
+    // 1. Ring slot picker guarantees never overwriting `reading` or `latest` (for >= 3 buffers)
+    assert(enuma_cam_ring_pick_next_slot(0u, 0u, ENUMA_CAM_SLOT_NONE) == ENUMA_CAM_SLOT_NONE);
+    assert(enuma_cam_ring_pick_next_slot(1u, 0u, 0u) == ENUMA_CAM_SLOT_NONE);
+    assert(enuma_cam_ring_pick_next_slot(1u, 0u, ENUMA_CAM_SLOT_NONE) == 0u);
+    assert(enuma_cam_ring_pick_next_slot(4u, 0u, 1u) == 2u);
+    assert(enuma_cam_ring_pick_next_slot(4u, 3u, 0u) == 1u);
+    assert(enuma_cam_ring_pick_next_slot(4u, 2u, 3u) == 0u);
+    assert(enuma_cam_ring_pick_next_slot(2u, 0u, 1u) == 0u);
+    assert(enuma_cam_ring_pick_next_slot(2u, 1u, 0u) == 1u);
+
+    // 2. RAW10 -> NV12 bounds checks and all 4 Bayer orders
+    static uint8_t raw[16u * 32u];
+    static uint8_t y_buf[16u * 16u];
+    static uint8_t uv_buf[16u * 8u];
+    memset(raw, 0x80u, sizeof(raw));
+    EnumaCamTone tone = {0};
+
+    assert(enuma_cam_raw10_to_nv12(NULL, 32u, 16u, 16u, 1u, y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone) < 0);
+    assert(enuma_cam_raw10_to_nv12(raw, 8u, 16u, 16u, 1u, y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone) < 0);
+    assert(enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, 9u, y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone) < 0);
+    assert(enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, 1u, y_buf, 4u, uv_buf, 16u, 8u, 8u, &tone) < 0);
+    assert(enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, 1u, y_buf, 16u, uv_buf, 16u, 7u, 8u, &tone) < 0);
+
+    for (uint32_t order = 0u; order < 4u; ++order) {
+        memset(&tone, 0, sizeof(tone));
+        int rc = enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, order,
+                                         y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone);
+        assert(rc == 0);
+        assert(tone.lut_ready == 1u);
+        assert(y_buf[0] >= 16u && y_buf[0] <= 235u);
+    }
+
+    // 3. Saturated highlight & black pedestal clamping
+    memset(raw, 0xFFu, sizeof(raw));
+    memset(&tone, 0, sizeof(tone));
+    assert(enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, ENUMA_CAM_BAYER_GRBG,
+                                   y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone) == 0);
+    assert(y_buf[0] >= 200u);
+
+    memset(raw, 0x00u, sizeof(raw));
+    memset(&tone, 0, sizeof(tone));
+    assert(enuma_cam_raw10_to_nv12(raw, 32u, 16u, 16u, ENUMA_CAM_BAYER_GRBG,
+                                   y_buf, 16u, uv_buf, 16u, 8u, 8u, &tone) == 0);
+    assert(y_buf[0] == 16u);
+    printf("[PASS] test_phase3_ring_and_demosaic\n");
+}
+
 int main(void) {
     test_pm8008_regulator();
     test_sm8250_cci();
     test_camss_csiphy_and_rdi_ring();
     test_front_and_rear_cameras_h6isp();
     test_error_and_rollback_paths();
-    printf("ALL 5 CAMERA TEST SUITES PASSED!\n");
+    test_phase3_ring_and_demosaic();
+    printf("ALL 6 CAMERA TEST SUITES PASSED!\n");
     return 0;
 }

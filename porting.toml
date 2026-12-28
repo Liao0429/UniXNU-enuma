@@ -114,10 +114,10 @@ components = ["ArmDTPlatform"]
 inputs = ["MDSS DPU 6.0", "KTZ8866 backlight", "Venus 5.x HW decode", "PM8008 + OV8856/OV50C40"]
 configuration = ["1600x2560 @ 120 Hz", "UBWC 4.0 direct scan", "adaptive 60/30 Hz idle drop", "vt-direct=1", "enuma-camera=2"]
 procedure = ["Drive DPU 6.0 zero-copy direct scan with UBWC 4.0, KTZ8866 PWM/I2C backlight, Venus WC/NC HFI queues with broadcast dc civac, and Camera Phase 1/2 RAW10 capture."]
-findings = ["Zero DPU misses (mfail=0, fmt0/fmt1=0xfa0000); cold-start Bilibili HD plays 900/900 frames at 30 fps with zero green frames; Camera Phase 2 captures real OV8856 RAW10 frames (pkts=1234, ecc=0, crc=0, bytes=2466624, fsr=0x0)."]
-completion = ["120 Hz display, backlight sleep/wake, H.264/HEVC HW decode, and Camera Phase 1/2 hardware capture all verified on device."]
-limits = ["Camera.app userspace bridge (C5/C6/C7), 60fps/4K60 user video acceptance, and 4-row iPad keyboard remain open in ISSUES.md."]
-next_action = ["Complete Wave 2 4-row keyboard (#38) and Wave 3 Camera Phase 3 IOUserClient/CMIOExtension/mediaserverd bridge (#22)."]
+findings = ["Zero DPU misses (mfail=0, fmt0/fmt1=0xfa0000); cold-start Bilibili HD plays 900/900 frames at 30 fps with zero green frames; Camera Phase 2 captures real OV8856 RAW10 frames (pkts=1234, ecc=0, crc=0, bytes=2467008, fsr=0x0); Camera C5 EnumaCamera IOUserClient and C6 enuma-camerad CMIOExtension are connected by mediaserverd on device (r0=0x1f)."]
+completion = ["120 Hz display, backlight sleep/wake, H.264/HEVC HW decode, Camera Phase 1/2 capture, and C5/C6 CMIOExtension registration all verified on device."]
+limits = ["C7 Camera.app built-in device binding/photo save, 60fps/4K60 user video acceptance, and keyboard landscape/.?123 re-check remain open in ISSUES.md."]
+next_action = ["Refine C7 enuma_cam_hook.dylib report timing and BWFigCaptureDeviceVendor binding for Camera.app preview & shutter capture (#22)."]
 
 [[area.evidence]]
 kind = "device"
@@ -136,8 +136,8 @@ configuration = ["PDC pin 73 INTID 585", "SPMI v5 INTID 513", "SLPI IPCC INTID 2
 procedure = ["Deliver interrupt-driven multi-touch, hardware power/volume keys, SLPI accel/gyro orientation, and TCS3701 proximity/ALS to iPadOS HID."]
 findings = ["SENSOR st=11 PROX hid=1/0 mode=0, accurate 4-way orientation via ashd seqlock cache, and zero polling during screen-off sleep."]
 completion = ["Touch, physical buttons, auto-rotation, ALS, and proximity sensor are all interrupt-driven and device-verified."]
-limits = ["Software keyboard currently defaults to 5-row 12.9-inch Pro layout (tracked in ISSUES.md #38)."]
-next_action = ["Switch 21H461 UIKitCore enableProKeyboard path to 4-row standard iPad layout without altering artwork-device-subtype=2732."]
+limits = ["Portrait 800pt 4-row standard iPad keyboard is device-verified; landscape 1280pt and .?123/Emoji switching re-check remain noted in ISSUES.md #38."]
+next_action = ["Confirm landscape 1280pt and .?123/Emoji switching on device, then close ISSUES.md #38."]
 
 [[area.evidence]]
 kind = "device"
