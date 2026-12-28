@@ -25,3 +25,12 @@
   - `#40`：待人工在平板跑分 App（AnTuTu / Geekbench 6 / 3DMark）记录优化后总分基线；`tg-iso-objects.py` / `sched-prim-object.py` 叶对象挂接与 120s 熄屏深度睡眠复测待下轮推进。
   - `#22`：待解锁屏幕使 `flips >= 15` 后通过 `COM4 cam` 读取 C7 `r4..7` 实证 `IOServiceOpen` 返回码与 `BWFigCaptureDeviceVendor` 命中，再继续内置前摄重映射。
   - `#38`：待人工复核横屏 `1280pt`、`.?123` 与 Emoji 切层后关闭。
+
+## 解锁后补充实机验证（2026-12-28 19:17）
+- **`#38` 4 行标准 iPad 键盘（已闭环）**：用户实机确认横屏 `1280pt` 键盘无问题，已从 `ISSUES.md` 删除。
+- **`#22` 摄像头 C7 `COM4 cam` 实测（`r4..7` 首次成功回传）**：
+  - `CAM st=6 rc=0 pm8008=0x512c0000 front=0x885a rear=0x565043 camss=0x00040800 ldo=0x53 rdy=1`
+  - `CAM_CAP st=7 pll0=0xd8800005 refgen=0x00002004 csid=0x20000001 rxirq=0x00000333 pkts=1234 ecc=0x0 crc=0 hdr=0x002b0802 ife=0x10000001 irq=0x00000011 bytes=2465856 mmm=0xff0033 fsr=0x0`
+  - `CAM_C5 svc=1 ops=0x01020002 st=0 seq=0 r0..3=0x1f,0x0,0x0,0x0 r4..7=0x23,0x0,0x0,0x1`
+  - 解码：`r4=0x23` = constructor (`0x01`) + `BWFigCaptureDeviceVendor` found (`0x02`) + `_handleCMIOExtensionDevicesChangedNotification:` hooked (`0x20`)；`r5=0x0`（通知回调尚未触发）；`r6=0x0`（`IOServiceOpen("EnumaCamera")` 返回 `KERN_SUCCESS`，确认 `mediaserverd` 零沙盒拒绝）；`r7=0x1`（类已加载）。`_updateCMIOExtensionDevices` 位 `0x10` 为 `0`，表明其并非 `21H461` 实例方法。
+- **UFS 持续压测（`352s`）**：`UFS hci=0x300 hw=0x40020000 fua=0 s35=2892/0 sense=0x0 rv=2857/1385 zc=285373/31 pk=4 irq=1/280132 slp=20526 pkb=5 wzc=147518 bnc=1`（`appsync=42`，`GPU err=0 rc=0`）。

@@ -121,10 +121,17 @@ components = ["ArmDTPlatform"]
 inputs = ["MDSS DPU 6.0", "KTZ8866 backlight", "Venus 5.x HW decode", "PM8008 + OV8856/OV50C40"]
 configuration = ["1600x2560 @ 120 Hz", "UBWC 4.0 direct scan", "adaptive 60/30 Hz idle drop", "vt-direct=1", "enuma-camera=2"]
 procedure = ["Drive DPU 6.0 zero-copy direct scan with UBWC 4.0, KTZ8866 PWM/I2C backlight, Venus WC/NC HFI queues with broadcast dc civac, and Camera Phase 1/2 RAW10 capture."]
-findings = ["Zero DPU misses (mfail=0, fmt0/fmt1=0xfa0000); cold-start Bilibili HD plays 900/900 frames at 30 fps with zero green frames; Camera Phase 2 captures real OV8856 RAW10 frames (pkts=1234, ecc=0, crc=0, bytes=2467008, fsr=0x0); Camera C5 EnumaCamera IOUserClient and C6 enuma-camerad CMIOExtension are connected by mediaserverd on device (r0=0x1f)."]
+findings = ["Zero DPU misses (mfail=0, fmt0/fmt1=0xfa0000); cold-start Bilibili HD plays 900/900 frames at 30 fps with zero green frames; Camera Phase 2 captures real OV8856 RAW10 frames (pkts=1234, ecc=0, crc=0, bytes=2467008, fsr=0x0); Camera C5 EnumaCamera IOUserClient and C6 enuma-camerad CMIOExtension are connected by mediaserverd on device (r0=0x1f).", "Wave 3 C7 enuma_cam_hook.dylib verified on unlocked device: CAM_C5 svc=1 ops=0x01020002 st=0 seq=0 r0..3=0x1f,0x0,0x0,0x0 r4..7=0x23,0x0,0x0,0x1 (IOServiceOpen rc=0, BWFigCaptureDeviceVendor loaded, _handleCMIOExtensionDevicesChangedNotification: hooked)."]
 completion = ["120 Hz display, backlight sleep/wake, H.264/HEVC HW decode, Camera Phase 1/2 capture, and C5/C6 CMIOExtension registration all verified on device."]
-limits = ["C7 Camera.app built-in device binding/photo save, 60fps/4K60 user video acceptance, and keyboard landscape/.?123 re-check remain open in ISSUES.md."]
-next_action = ["Refine C7 enuma_cam_hook.dylib report timing and BWFigCaptureDeviceVendor binding for Camera.app preview & shutter capture (#22)."]
+limits = ["C7 Camera.app built-in device binding/photo save and 60fps/4K60 user video acceptance remain open in ISSUES.md."]
+next_action = ["Investigate _updateCMIOExtensionDevices and cs_getBackingsForBuiltInAndExternalCameras on 21H461 for Camera.app built-in front camera binding (#22)."]
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/wave3-thermal-sched-cam-c7-20261228-observation.md"
+command = "COM4 cam"
+revision = "c774355d81bf920243c8b6de24cc5e3618cd81b1"
+result = "CAM st=6 front=0x885a rear=0x565043 bytes=2465856 fsr=0x0; CAM_C5 svc=1 r0..3=0x1f,0x0,0x0,0x0 r4..7=0x23,0x0,0x0,0x1."
 
 [[area.evidence]]
 kind = "device"
