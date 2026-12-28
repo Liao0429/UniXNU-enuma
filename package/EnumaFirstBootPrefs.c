@@ -740,9 +740,11 @@ enuma_unlink_ls_csstores_in_parent(proc_t p, uint64_t scratch, const char *paren
 static void
 enuma_drop_ls_csstores_every_boot(proc_t p, uint64_t scratch, int force_drop)
 {
-    /* Stage 2: test ls-store=0 with Phase 2A (kernel DYLD_INSERT_LIBRARIES) + Phase 2B
-     * (no MNT_DONTBROWSE on /Applications + native_reported_fsid). Pass ls-store=1 to fall back. */
-    uint32_t ls_opt = 0;
+    /* Keep ls_opt=1 by default: Phase 2A eliminated the SpringBoard crash loop, but on
+     * persisted .csstore reload lsd still marks the /Applications bindfs mount offline and
+     * prunes all 29 staged system apps (leaving only Safari/Messages/Settings/Photos/AppStore).
+     * Pass ls-store=0 to opt in to persistence debugging. */
+    uint32_t ls_opt = 1;
     (void)PE_parse_boot_argn("ls-store", &ls_opt, sizeof(ls_opt));
     if (ls_opt == 0 && !force_drop) {
         printf("enuma ls-store-drop: skip (boot-arg)\n");

@@ -2913,7 +2913,7 @@
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "b977a7f62cebb3bf347fabc2d54408614c64643314e8fda105e7bc2cf028136e",
+          "sha256": "1bf9037cd63daf922363e0110507759b9cfe4fb74ae4b87f06c719a90dcf566c",
           "kind": "source"
         }
       ],

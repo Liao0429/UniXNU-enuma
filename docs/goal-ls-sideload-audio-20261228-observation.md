@@ -1,7 +1,15 @@
 # enuma LaunchServices 全闭环、残留侧载清理与外放音频精修验收报告（2026-12-28）
 
 > **状态**：`self-checked`（仅 `fastboot boot`，未刷写 `boot_a`；零序列号 / MAC / BSSID / SSID / Apple ID）  
-> **最终镜像**：`out/current/bootimg-0.bin` — `182,546,432 B`（`174.09 MiB <= 176 MiB`），SHA-256 `6986D73FB07A767C03C7B48B18AE9B1E0A022A398CB64931517B05E68B34F436`
+> **最终镜像**：`out/current/bootimg-0.bin` — `182,546,432 B`（`174.09 MiB <= 176 MiB`），SHA-256 `C937E489291DA0168F4CCBC01A6416E8FBEC8502B033BFAFBE8EE69E429FBBEC`（用户复核后回退默认 `ls_opt=1`；此前 `ls_opt=0` 镜像为 `6986D73F...`）
+
+---
+
+## 更新补充（2026-12-28 09:07 用户实机复核）
+- 用户反馈桌面系统 App 仅剩 Safari / 短信 / 设置 / 相册 / App Store。
+- 实机 `COM4` 核查确认 `/Applications` 下全部 29 个 staged 系统 App 包体完整、`sa=5/0/0/0`、`CRASH total=2`。
+- 根因：虽然 Phase 2A 已消除 `SpringBoard` 崩溃循环，但 **`ls_opt=0` 重载持久化 `.csstore` 时 `lsd` 仍将 `/Applications` `bindfs` 叠挂判为 offline**，裁掉全部 29 个 staged 系统 App。
+- 处置：已将 `package/EnumaFirstBootPrefs.c` 默认 `ls_opt` 恢复为 `1`（保留 `ls-store=0` 调试开关），完整保留 Stage 1、Phase 2A、侧载清理、`EnumaAudioGuard.h` 与 `EnumaAudioSpin.h`，重编镜像 `C937E489...` 并重新 `fastboot boot`；`#7` Stage 2 已记回 `enuma/ISSUES.md`。
 
 ---
 
