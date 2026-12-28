@@ -134,14 +134,15 @@ struct V4l2Format {   // struct v4l2_format with v4l2_pix_format_mplane
 };
 static_assert(sizeof(V4l2Format) == 208, "v4l2_format");
 
-constexpr unsigned OutputBuffers = 8, MaxCaptureBuffers = 32, MaxInputs = 4096;
-// CAPTURE buffers queued at once. Capped dynamically for >1080p (4K) to stay within memory & CB8 IOVA limits.
-constexpr unsigned CaptureInFlight = 16;
+constexpr unsigned OutputBuffers = 4, MaxCaptureBuffers = 32, MaxInputs = 4096;
+// CAPTURE buffers queued at once: keep 20 for <=1080p (SM8250 HFI V6 hold_count up to 18 + 2),
+// cap to 8 for >1080p (4K) to stay within memory & CB8 IOVA limits.
+constexpr unsigned CaptureInFlight = 20;
 constexpr unsigned CaptureInFlight4K = 8;
 // Synchronous dfrms waiting for their frame (the guest sends the next only once one is answered: one at a time per thread).
-constexpr unsigned MaxSyncReplies = 16;
-// Asynchronous frames given and not handed over before a dfrm's reply waits.
-constexpr unsigned AsyncInFlight = 6;
+constexpr unsigned MaxSyncReplies = 8;
+// Asynchronous frames given and not handed over before a dfrm's reply waits (Apple's host: at most 3 in flight).
+constexpr unsigned AsyncInFlight = 3;
 constexpr uint32_t AsyncDemtMs = 2000;
 constexpr uint32_t IdleCloseMs = 1000;   // workerMain: the lock screen's player opens a new session every 3 s or so
 constexpr uint32_t FinishMs = 2000;   // a dfin with no frame coming out for this long drops what is left (answerFinish)

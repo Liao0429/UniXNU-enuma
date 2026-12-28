@@ -11,6 +11,16 @@
 - 根因：虽然 Phase 2A 已消除 `SpringBoard` 崩溃循环，但 **`ls_opt=0` 重载持久化 `.csstore` 时 `lsd` 仍将 `/Applications` `bindfs` 叠挂判为 offline**，裁掉全部 29 个 staged 系统 App。
 - 处置：已将 `package/EnumaFirstBootPrefs.c` 默认 `ls_opt` 恢复为 `1`（保留 `ls-store=0` 调试开关），完整保留 Stage 1、Phase 2A、侧载清理、`EnumaAudioGuard.h` 与 `EnumaAudioSpin.h`，重编镜像 `C937E489...` 并重新 `fastboot boot`；`#7` Stage 2 已记回 `enuma/ISSUES.md`。
 
+## 更新补充（2026-12-28 10:22 B 站 HD 2s 卡顿闪绿帧回归修复）
+- 用户反馈播放 B 站 HD 视频再次出现播 2s 后卡顿闪绿帧。
+- `Gemini Neon (High)` 对比 `adeb70e..HEAD`（`adeb70e` 为 60s 1080p 零绿帧基线）锁定 `e839af1` 引入的回归：
+  1. `EnumaVenusMedia.cpp` 去掉 `!decode_order` 对 `>=1080p` 强制下发 `WORK_MODE=2`，与 `OUTPUT_ORDER_DECODE` 冲突；
+  2. `start_hfi_session_locked()` / `iris_media_close()` 在持锁活跃期热切 `VIDEO_PLL0`（`enuma_venus_set_opp(3u/0u)` 缺 `PLL_OUTCTRL`/latch 握手）并向解码器下发编码器专属 `HFI_PROPERTY_CONFIG_FRAME_RATE (0x2001)`；
+  3. `enuma_venus_wake_rx()` 位于 `SESSION_INIT_DONE` 等待之后，且 `enuma_venus_read_msg()` 重装 `rx_req=1` 后缺一次重查；
+  4. `VtHost.cpp` `CaptureInFlight` 20→16、`AsyncInFlight` 3→6、`OutputBuffers` 4→8。
+- 修复：`EnumaVenusMedia.cpp` 恢复 `(!decode_order && ...)` `work_mode=1`、移除热切 `set_opp` 与 `0x2001`、前置 `enuma_venus_wake_rx()` 并改空闲兜底 `50ms`；`EnumaVenus.cpp` `enuma_venus_set_opp()` 默认 `max_opp=0` 且就绪后拒绝热切、`rx_req=1` 后补重查；`VtHost.cpp` 恢复 `OutputBuffers=4 / CaptureInFlight=20 (4K=8) / MaxSyncReplies=8 / AsyncInFlight=3`。
+- 验证：`test_venus`（gcc ASan+UBSan+`-Werror`）PASS、`bk check inputs --deny-history` `473/473 PASS`、新镜像 `182,546,432 B`（`174.09 MiB <= 176 MiB`，SHA-256 `8E640FF01A0761A50AB54313C3FAB49226382AA94B9792081F5CF7CCEFBDE1E0`）；实机 `fastboot boot` 启动 `CRASH=2`、`AUDIO 8/8 HALO`、`GPU_REC=0 fsr=0x400 DPU mfail=0`、`BATT 100% 0 mA 24°C`。待人工实播 B 站 HD 1080p 复核。
+
 ---
 
 ## 一、已完成内容与实机验证

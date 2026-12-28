@@ -719,8 +719,8 @@ static void rx_dispatcher_thread(void *, wait_result_t)
             }
             IOLockUnlock(g_media_lock);
             if (&enuma_venus_wait_rx) {
-                /* IRQ-driven wakeup: 5ms safety fallback while active, 0 Hz when idle. */
-                enuma_venus_wait_rx(any_active ? 5u : 0u);
+                /* IRQ-driven wakeup: 5ms safety fallback while active, bounded 50ms when idle. */
+                enuma_venus_wait_rx(any_active ? 5u : 50u);
             } else {
                 IOSleep(any_active ? 1u : 10u);
             }
@@ -749,40 +749,31 @@ static int start_hfi_session_locked(MediaSession *s)
     int wrc = 0;
     if (enuma_venus_encode_session_init(pkt, sizeof(pkt), s->id,
                                         ENUMA_HFI_SESSION_TYPE_DEC, s->codec, &plen) != 0 ||
-        enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen)) != 0 ||
-        (wrc = wait_sync_locked(s, ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE, 1000u, &err_w)) != 0 || err_w != 0u) {
+        enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen)) != 0) {
+        enuma_venus_media_diag[12] = ((s->codec & 0xFFFFu) << 16) | 1u;
+        enuma_venus_media_diag[13] = 0xFFFF0001u;
+        return 5;
+    }
+    if (&enuma_venus_wake_rx) enuma_venus_wake_rx();
+    if ((wrc = wait_sync_locked(s, ENUMA_HFI_MSG_SYS_SESSION_INIT_DONE, 1000u, &err_w)) != 0 || err_w != 0u) {
         enuma_venus_media_diag[12] = ((s->codec & 0xFFFFu) << 16) | 1u;
         enuma_venus_media_diag[13] = (wrc != 0) ? (0xFFFF0000u | static_cast<uint32_t>(-wrc)) : err_w;
         return 5;
     }
     s->hfi_open = true;
-    if (&enuma_venus_wake_rx) enuma_venus_wake_rx();
     update_capture_geom(s);
     const bool decode_order = s->display_delay_en && (s->display_delay == 0);
-    uint32_t wm2_en = 1u;
+    /* WORK_MODE_2 conflicts with OUTPUT_ORDER_DECODE on SM8250 Venus V6 (causes ~2s B-frame
+     * stall + zeroed NV12 green frames). Restore golden DECODE-order work_mode=1. */
+    uint32_t wm2_en = 0u;
     PE_parse_boot_argn("enuma-venus-wm2", &wm2_en, sizeof(wm2_en));
-    const bool hi_res = (s->width * s->height >= 1920u * 1080u);
-    uint32_t work_mode = (wm2_en != 0u && hi_res) ? 2u : 1u;
-    if (hi_res && &enuma_venus_set_opp) {
-        (void)enuma_venus_set_opp(3u); /* 444 MHz MVS0 for 1080p60 / 4K60 */
-    }
+    uint32_t work_mode = (!decode_order && (wm2_en != 0u || s->width * s->height > 1280u * 720u)) ? 2u : 1u;
     uint32_t cap_cnt = s->cap_count ? s->cap_count : 8u;
     if (cap_cnt < 8u) cap_cnt = 8u;
     if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), s->id, ENUMA_HFI_PROP_PARAM_WORK_MODE, work_mode, &plen) == 0)
         (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
     if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), s->id, ENUMA_HFI_PROP_PARAM_WORK_ROUTE, 4u, &plen) == 0)
         (void)enuma_venus_send_cmd(pkt, static_cast<uint32_t>(plen));
-    /* Hint HFI_PROPERTY_CONFIG_FRAME_RATE (0x2001, Q16.16 fps) for high-fps pacing. */
-    {
-        uint32_t fr_pkt[7] = {
-            28u, 0x00011001u /* HFI_CMD_SESSION_SET_PROPERTY */,
-            s->id, 1u,
-            0x00002001u /* HFI_PROPERTY_CONFIG_FRAME_RATE */,
-            ENUMA_HFI_BUFFER_OUTPUT,
-            (hi_res ? 60u : 30u) << 16
-        };
-        (void)enuma_venus_send_cmd(reinterpret_cast<const uint8_t *>(fr_pkt), sizeof(fr_pkt));
-    }
     if (enuma_venus_encode_set_u32_prop(pkt, sizeof(pkt), s->id,
                                         ENUMA_HFI_PROP_PARAM_VDEC_OUTPUT_ORDER,
                                         decode_order ? ENUMA_HFI_OUTPUT_ORDER_DECODE
@@ -937,17 +928,7 @@ int iris_media_close(unsigned device, uint32_t session)
     if (s->eos_iova) enuma_venus_smmu_unmap(s->eos_iova, 4096u);
     if (s->eos_bmd) { s->eos_bmd->complete(kIODirectionInOut); s->eos_bmd->release(); }
     memset(s, 0, sizeof(*s));
-    bool any_active = false;
-    for (unsigned i = 0; i < kMaxSessions; ++i) {
-        if (g_sessions[i].used && g_sessions[i].hfi_open && !g_sessions[i].closing) {
-            any_active = true;
-            break;
-        }
-    }
     IOLockUnlock(g_media_lock);
-    if (!any_active && &enuma_venus_set_opp) {
-        (void)enuma_venus_set_opp(0u); /* Drop back to 240 MHz OPP0 when idle */
-    }
     return 0;
 }
 

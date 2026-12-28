@@ -1279,12 +1279,15 @@ extern "C" int enuma_venus_set_opp(uint32_t opp)
         { 0x39u, 0x3000u, 366u }, /* OPP2: 1098 MHz PLL0 -> 366 MHz MVS0 */
         { 0x45u, 0x6000u, 444u }, /* OPP3: 1332 MHz PLL0 -> 444 MHz MVS0 */
     };
-    uint32_t max_opp = 3u;
+    uint32_t max_opp = 0u; /* Opt-in only; never hot-reprogram VIDEO_PLL0 while Venus is running. */
     PE_parse_boot_argn("enuma-venus-opp", &max_opp, sizeof(max_opp));
     if (opp > max_opp) opp = max_opp;
     if (opp > 3u) opp = 3u;
     if (!g_videocc_va) return -19;
     if (opp == g_venus_cur_opp) return 0;
+    if (enuma_venus_is_ready()) {
+        return -16; /* Refuse hot PLL0 reprogram while Venus firmware is active */
+    }
     if (opp > 0u && !venus_vote_mmcx_nom()) {
         /* Fail closed: never raise PLL0 without NOM mmcx.lvl vote */
         return -5;
@@ -1932,13 +1935,18 @@ extern "C" int enuma_venus_read_msg(uint8_t *out_pkt, uint32_t cap, uint32_t *ou
     if (rc == 0) {
         if (out_len) *out_len = static_cast<uint32_t>(rlen);
     } else if (rc == 1) {
-        /* Re-arm rx_req when MSG queue drains so Venus never drops back-to-back A2H IRQs. */
+        /* Re-arm rx_req when MSG queue drains, then re-check once so messages arriving
+         * between drain and rx_req=1 never lose an A2H IRQ. */
         volatile struct enuma_hfi_queue_header *mq =
             reinterpret_cast<volatile struct enuma_hfi_queue_header *>(
                 enuma_hfi_get_qhdr(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX));
         if (mq) {
             mq->rx_req = 1u;
             __asm__ volatile("dsb sy" : : : "memory");
+            rc = enuma_hfi_queue_read(g_hfi_va, ENUMA_HFI_IFACEQ_MSG_IDX, out_pkt, static_cast<size_t>(cap), &rlen);
+            if (rc == 0 && out_len) {
+                *out_len = static_cast<uint32_t>(rlen);
+            }
         }
     }
     vsmmu_refresh_fsr();
