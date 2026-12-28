@@ -61,7 +61,7 @@ def build(headers, output):
     kdebug = load("enuma_kdebug_object", DEVICE / "profiles/enuma/kdebug-object.py")
     cwd, argv = kdebug.command(output / "ramblock-work/headers", fairplay,
                                output / "hakios_fairplay.o")
-    argv.extend(("-I", str(FAIRPLAY)))
+    argv.extend(("-I", str(FAIRPLAY), "-I", str(PACKAGE / "compat")))
     core.run(argv, cwd=cwd, env=env)
     state = output / "NativeKeyStoreEvents.o"
     late = output / "NativeKeyStoreEvents.late.o"

@@ -268,6 +268,23 @@ def build(headers, output, diag_level=2):
         "\t\timgp->ip_argspace -= new_ptr_size;\n"
         "\t\timgp->ip_envc++;\n"
         "\t}\n\n"
+        "\t{\n"
+        "\t\tstatic int _nm_no_pso = -1;\n"
+        "\t\tif (_nm_no_pso < 0) {\n"
+        "\t\t\tuint32_t v = 0;\n"
+        "\t\t\t(void)PE_parse_boot_argn(\"nm-no-pso-cache\", &v, sizeof(v));\n"
+        "\t\t\t_nm_no_pso = (v != 0) ? 1 : 0;\n"
+        "\t\t}\n"
+        "\t\tif (_nm_no_pso && imgp->ip_vp != NULL &&\n"
+        "\t\t    !((imgp->ip_vattr->va_mode | imgp->ip_origvattr->va_mode) & (VSUID | VSGID))) {\n"
+        "\t\t\tstatic const char kv[] = \"NATIVE_METAL_DISABLE_PSO_DISK_CACHE=1\";\n"
+        "\t\t\tif (imgp->ip_argspace >= new_ptr_size &&\n"
+        "\t\t\t    exec_add_user_string(imgp, CAST_USER_ADDR_T(kv), UIO_SYSSPACE, TRUE) == 0) {\n"
+        "\t\t\t\timgp->ip_argspace -= new_ptr_size;\n"
+        "\t\t\t\timgp->ip_envc++;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n\n"
         "\t/* Save space for envv[] NULL terminator */\n",
     )
     exec_text = one(

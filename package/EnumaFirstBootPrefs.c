@@ -527,7 +527,7 @@ static void
 enuma_clear_stale_mg_cache(proc_t p, uint64_t scratch)
 {
     static const char sb_dir[] = "/private/var/mobile/Library/SpringBoard";
-    static const char marker[] = "/private/var/mobile/Library/SpringBoard/.enuma-mg-kb-1600x2560-v4";
+    static const char marker[] = "/private/var/mobile/Library/SpringBoard/.enuma-mg-kb-1600x2560-v5";
     static const struct {
         const char *src;
         const char *dst;

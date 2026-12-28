@@ -39,7 +39,9 @@ def stage(text):
         "#include \"EnumaWeChatTramp4k.h\"\n"
         "extern void appsync_trust_user_code(struct vnode *vp, const uint8_t cdhash[20], uint8_t hash_type);\n"
         "static int enuma_wechat_tramp4k_en = 1;\n"
-        "static uint32_t enuma_wechat_tramp4k_hits = 0;\n",
+        "static uint32_t enuma_wechat_tramp4k_ubc_seen = 0;\n"
+        "static uint32_t enuma_wechat_tramp4k_ubc_hits = 0;\n"
+        "static uint64_t enuma_wechat_tramp4k_ubc_last_off = 0;\n",
     )
     text = replace_once(
         text,
@@ -71,19 +73,27 @@ def stage(text):
         '\tif (PE_parse_boot_argn("enuma-wechat-tramp4k", &tramp4k, sizeof(tramp4k)))\n'
         '\t\tenuma_wechat_tramp4k_en = (tramp4k != 0);\n'
         "\tenuma_fxd_enabled = (diag == 1);\n")
-    text = replace_once(text, "cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva)\n{\n",
+    text = replace_once(text, "cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva)\n{\n\tuint32_t written = 0;\n",
         "cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva)\n{\n"
+        "\tuint32_t written = 0;\n"
         "\tENUMA_FXD_INC(enuma_fxd_fx);\n"
-        "#if defined(PAGE_SIZE) && (PAGE_SIZE == 4096)\n"
-        "\tif (enuma_wechat_tramp4k_en && vp != NULLVP && vp->v_name != NULL &&\n"
-        "\t    strcmp(vp->v_name, \"WeChat\") == 0 &&\n"
-        "\t    enuma_wechat_tramp4k_patch_page((uint8_t *)kva, PAGE_SIZE)) {\n"
-        "\t\tif (os_atomic_inc(&enuma_wechat_tramp4k_hits, relaxed) == 1) {\n"
-        "\t\t\tprintf(\"enuma: patched WeChat 16K->4K vm_remap trampoline at off=0x%llx\\n\",\n"
-        "\t\t\t    (unsigned long long)page_offset);\n"
+        "\tif (PAGE_SIZE == ENUMA_WECHAT_TRAMP4K_PAGE_SIZE && enuma_wechat_tramp4k_en &&\n"
+        "\t    vp != NULLVP && vp->v_name != NULL && strcmp(vp->v_name, \"WeChat\") == 0) {\n"
+        "\t\tuint32_t seen = os_atomic_inc(&enuma_wechat_tramp4k_ubc_seen, relaxed);\n"
+        "\t\tif (seen == 1 || seen == 1024 || seen == 8192) {\n"
+        "\t\t\tprintf(\"enuma-tramp4k: ubc seen=%u hits=%u off=0x%llx\\n\",\n"
+        "\t\t\t    seen, enuma_wechat_tramp4k_ubc_hits, (unsigned long long)page_offset);\n"
         "\t\t}\n"
-        "\t}\n"
-        "#endif\n")
+        "\t\tif (enuma_wechat_tramp4k_patch_page((uint8_t *)kva, PAGE_SIZE)) {\n"
+        "\t\t\twritten++;\n"
+        "\t\t\tuint32_t hits = os_atomic_inc(&enuma_wechat_tramp4k_ubc_hits, relaxed);\n"
+        "\t\t\tenuma_wechat_tramp4k_ubc_last_off = (uint64_t)page_offset;\n"
+        "\t\t\tif (hits <= 4) {\n"
+        "\t\t\t\tprintf(\"enuma-tramp4k: ubc PATCHED #%u off=0x%llx\\n\",\n"
+        "\t\t\t\t    hits, (unsigned long long)page_offset);\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n")
     for anchor, addition in (
         ("\t\tif (f->offset < page_offset || f->offset + f->length > page_offset + PAGE_SIZE) {\n",
          "\t\t\tENUMA_FXD_INC(enuma_fxd_range);\n"),

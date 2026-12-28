@@ -138,11 +138,53 @@ static void test_arm64_decode_all_phases_and_slots(void)
     printf("PASS: test_arm64_decode_all_phases_and_slots\n");
 }
 
+static void test_path_matching(void)
+{
+    assert(enuma_wechat_tramp4k_path_is_wechat("WeChat") == 1);
+    assert(enuma_wechat_tramp4k_path_is_wechat(
+        "/private/var/containers/Bundle/Application/1234/WeChat.app/WeChat") == 1);
+    assert(enuma_wechat_tramp4k_path_is_wechat(
+        "/private/var/containers/Bundle/Application/1234/WeChat.app/Frameworks/Foo.framework/Foo") == 0);
+    assert(enuma_wechat_tramp4k_path_is_wechat(
+        "/private/var/containers/Bundle/Application/1234/WeChat.app/PlugIns/WeChatNotificationServiceExtension") == 0);
+    assert(enuma_wechat_tramp4k_path_is_wechat(NULL) == 0);
+    assert(enuma_wechat_tramp4k_path_is_wechat("") == 0);
+    assert(enuma_wechat_tramp4k_path_is_wechat("/") == 0);
+    assert(enuma_wechat_tramp4k_path_is_wechat("/WeChat/") == 0);
+
+    printf("PASS: test_path_matching\n");
+}
+
+static void test_ciphertext_vs_plaintext(void)
+{
+    uint8_t cipher[ENUMA_WECHAT_TRAMP4K_PAGE_SIZE];
+    uint8_t plain[ENUMA_WECHAT_TRAMP4K_PAGE_SIZE];
+    for (size_t i = 0u; i < sizeof(cipher); ++i) {
+        cipher[i] = (uint8_t)((i * 37u + 13u) & 0xFFu);
+    }
+    uint8_t cipher_copy[ENUMA_WECHAT_TRAMP4K_PAGE_SIZE];
+    memcpy(cipher_copy, cipher, sizeof(cipher));
+
+    /* Ciphertext seen in cs_text_fixup_page must fail closed and stay untouched */
+    assert(enuma_wechat_tramp4k_patch_page(cipher, sizeof(cipher)) == 0);
+    assert(memcmp(cipher, cipher_copy, sizeof(cipher)) == 0);
+
+    /* Decrypted plaintext dst_vaddr in hakios_fp_page_decrypt must be patched */
+    fill_template(plain);
+    assert(enuma_wechat_tramp4k_patch_page(plain, sizeof(plain)) == 1);
+    assert(plain[0x05u] == 0x05u);
+    assert(plain[0x10u] == 0x8cu && plain[0x13u] == 0x10u);
+
+    printf("PASS: test_ciphertext_vs_plaintext\n");
+}
+
 int main(void)
 {
     test_patch_and_idempotent();
     test_negative_cases();
     test_arm64_decode_all_phases_and_slots();
+    test_path_matching();
+    test_ciphertext_vs_plaintext();
     printf("ALL WECHAT TRAMP4K TESTS PASS\n");
     return 0;
 }

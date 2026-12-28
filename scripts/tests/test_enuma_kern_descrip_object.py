@@ -34,6 +34,8 @@ class KernDescripObjectTests(unittest.TestCase):
         patched = kern_descrip.stage(sample)
         self.assertIn("#include <sys/content_protection.h>\n", patched)
         self.assertIn("!(vfs_flags(vnode_mount(vp)) & MNT_CPROTECT)", patched)
+        self.assertIn("error == EPERM || error == EINVAL || error == ENOTSUP || error == EOPNOTSUPP", patched)
+        self.assertIn("va.va_dataprotect_class != 0", patched)
         self.assertIn("*retval = PROTECTION_CLASS_D;", patched)
         self.assertIn("cp_is_valid_class(vnode_isdir(vp), (int32_t)tmp)", patched)
 

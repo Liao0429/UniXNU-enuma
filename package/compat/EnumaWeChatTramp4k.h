@@ -33,6 +33,20 @@ extern "C" {
 #define ENUMA_WECHAT_TRAMP4K_SLOT0_OFF 0x28u
 #define ENUMA_WECHAT_TRAMP4K_SLOTS     507u
 
+static inline int enuma_wechat_tramp4k_path_is_wechat(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return 0;
+    }
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; ++p) {
+        if (*p == '/') {
+            base = p + 1;
+        }
+    }
+    return strcmp(base, "WeChat") == 0 ? 1 : 0;
+}
+
 static inline int enuma_wechat_tramp4k_patch_page(uint8_t *page, size_t page_len)
 {
     if (page == NULL || page_len != ENUMA_WECHAT_TRAMP4K_PAGE_SIZE) {

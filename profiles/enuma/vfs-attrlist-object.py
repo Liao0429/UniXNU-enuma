@@ -177,6 +177,26 @@ def stage(text):
         "\t\t\tATTR_PACK4((*abp),\n"
         "\t\t\t    native_reported_fsid(vp->v_mount).val[0]);\n",
     )
+    text = replace_once(
+        text,
+        "\tif ((va.va_active != 0LL) && ((error = vnode_setattr(vp, &va, ctx)) != 0)) {\n"
+        "\t\tVFS_DEBUG(ctx, vp, \"ATTRLIST - ERROR: filesystem returned %d\", error);\n"
+        "\t\tgoto out;\n"
+        "\t}\n",
+        "\tif (va.va_active != 0LL) {\n"
+        "\t\terror = vnode_setattr(vp, &va, ctx);\n"
+        "\t\tif ((error == EPERM || error == EINVAL || error == ENOTSUP || error == EOPNOTSUPP) &&\n"
+        "\t\t    VATTR_IS_ACTIVE(&va, va_dataprotect_class) &&\n"
+        "\t\t    vp->v_mount != NULL && !(vfs_flags(vp->v_mount) & MNT_CPROTECT)) {\n"
+        "\t\t\tVATTR_CLEAR_ACTIVE(&va, va_dataprotect_class);\n"
+        "\t\t\terror = (va.va_active != 0LL) ? vnode_setattr(vp, &va, ctx) : 0;\n"
+        "\t\t}\n"
+        "\t\tif (error != 0) {\n"
+        "\t\t\tVFS_DEBUG(ctx, vp, \"ATTRLIST - ERROR: filesystem returned %d\", error);\n"
+        "\t\t\tgoto out;\n"
+        "\t\t}\n"
+        "\t}\n",
+    )
     return replace_once(
         text,
         "\tif (alp->forkattr & ATTR_CMNEXT_REALFSID) {\n"

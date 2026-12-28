@@ -5,6 +5,8 @@
 // Performs a safe, read-only / non-destructive hardware probe of PM8008 REVID & LDO state
 // and CamSS HW version, leaving all camera power rails safely off on any failure.
 #include <IOKit/IOLib.h>
+#include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <libkern/c++/OSMetaClass.h>
@@ -1773,6 +1775,41 @@ extern "C" void enuma_camera_on_sleep(void)
 
 }  // namespace
 
+static void publish_isp_presence_node(void)
+{
+    IORegistryEntry *existing = IORegistryEntry::fromPath("/arm-io/isp", gIODTPlane);
+    if (existing != nullptr) {
+        existing->release();
+        return;
+    }
+    IORegistryEntry *armIo = IORegistryEntry::fromPath("/arm-io", gIODTPlane);
+    if (armIo == nullptr) {
+        IOLog("enuma-cam: /arm-io missing, skipping /arm-io/isp\n");
+        return;
+    }
+    IOService *isp = OSTypeAlloc(IOService);
+    if (isp == nullptr || !isp->init()) {
+        if (isp != nullptr) isp->release();
+        armIo->release();
+        return;
+    }
+    isp->setName("isp");
+    isp->setName("isp", gIODTPlane);
+    const uint32_t one = 1u;
+    OSData *oneData = OSData::withBytes(&one, sizeof(one));
+    if (oneData != nullptr) {
+        isp->setProperty("camera-front", oneData);
+        oneData->release();
+    }
+    if (isp->attachToParent(armIo, gIODTPlane)) {
+        IOLog("enuma-cam: published /arm-io/isp camera-front=1\n");
+    } else {
+        IOLog("enuma-cam: failed to attach /arm-io/isp\n");
+    }
+    isp->release();
+    armIo->release();
+}
+
 extern "C" void enuma_camera_start(void)
 {
     static bool started = false;
@@ -1784,6 +1821,7 @@ extern "C" void enuma_camera_start(void)
     }
 
     started = true;
+    publish_isp_presence_node();
     thread_t thread = nullptr;
     if (kernel_thread_start(camera_probe_worker, nullptr, &thread) == KERN_SUCCESS && thread) {
         thread_deallocate(thread);

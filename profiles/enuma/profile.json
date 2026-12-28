@@ -634,7 +634,7 @@
         },
         {
           "path": "profiles/enuma/keystore.py",
-          "sha256": "3c1f878179cf6ab5de8f5b21e03efa50f8146faae15494cb4ff424facf299c87",
+          "sha256": "61319f5c5eed3da5c1f6f26c234013a06c72d74d7796a7ef9cf518e2934cce0e",
           "kind": "source"
         },
         {
@@ -685,7 +685,7 @@
         },
         {
           "path": "package/fairplay/hakios_fairplay.c",
-          "sha256": "254d8b4f6592921bce0503697c314446049797f7fdd13d61352ec85d7e1648df",
+          "sha256": "0b52bad068bd05c2cfa346e4ca50810d408e2d1f815c59d1048687253a085b6a",
           "kind": "source"
         },
         {
@@ -752,6 +752,11 @@
           "path": "/opt/unixnu-sources/IOStorageFamily-67f9003c/IOStorage.h",
           "sha256": "9f8125d6b4fc3915185960f571ba5007ff59bbad362199dddd67c005b294f540",
           "kind": "external"
+        },
+        {
+          "path": "package/compat/EnumaWeChatTramp4k.h",
+          "sha256": "fb1a54ce42273a6331b1df604739c809653ebbdb52d7fc9419643a29cf9b9b4b",
+          "kind": "source"
         }
       ],
       "outputs": [
@@ -781,7 +786,7 @@
         },
         {
           "path": "profiles/enuma/arkv-objects.py",
-          "sha256": "f9f8ea1ab5813e61abc1808d6ee7b8600cc51a599e5b8d3225f9a25b040b3707",
+          "sha256": "fea31d7697a7ebdee86712262869729d660ef2a5796cfee0e495337ee50700d7",
           "kind": "source"
         },
         {
@@ -1357,7 +1362,8 @@
         },
         {
           "path": "profiles/enuma/kern-descrip-object.py",
-          "kind": "source"
+          "kind": "source",
+          "sha256": "358376cfbe7a312564388991d85e288894ec809a9015b8eb2590455bd3d258e9"
         },
         {
           "path": "profiles/enuma/kdebug-object.py",
@@ -1503,7 +1509,7 @@
         {
           "path": "profiles/enuma/vfs-attrlist-object.py",
           "kind": "source",
-          "sha256": "336380f090dad478a74841ce0e9f52894eabcef0ddd2f70a97714a85b0430ecc"
+          "sha256": "b3b73c2c634913471dba2b4ee44614adda010a51832216e7613947438a7ef916"
         },
         {
           "path": "profiles/enuma/kdebug-object.py",
@@ -2007,7 +2013,8 @@
         },
         {
           "path": "profiles/enuma/ubc-object.py",
-          "kind": "source"
+          "kind": "source",
+          "sha256": "5b8bca7dfb26f195dea5cc9edc76af07a6101d7bd10f2a08c8e4ac48b63e0dab"
         },
         {
           "path": "profiles/enuma/kdebug-object.py",
@@ -2052,7 +2059,7 @@
         {
           "path": "package/compat/EnumaWeChatTramp4k.h",
           "kind": "source",
-          "sha256": "5f972863640f45432bd62785e3b05d7cac38697f31ec5a900ab1dcd81eacd6af"
+          "sha256": "fb1a54ce42273a6331b1df604739c809653ebbdb52d7fc9419643a29cf9b9b4b"
         }
       ],
       "outputs": [
@@ -2980,7 +2987,7 @@
         },
         {
           "path": "package/EnumaFirstBootPrefs.c",
-          "sha256": "7db83f4f94808d199e4671408fa894052532a9aa5c54c2c0559d1d652ba7d9b8",
+          "sha256": "f819821d78f356a272831de7ff67eea19cc7ed45982e372ea4d88480c19bb295",
           "kind": "source"
         }
       ],
@@ -5081,7 +5088,8 @@
         },
         {
           "path": "package/usb/EnumaAutotestCore.c",
-          "kind": "source"
+          "kind": "source",
+          "sha256": "d82bc5ec2216033aeab572dedbf13f8ba86032a9e6ebd5216e5d9f0423db8ea0"
         },
         {
           "path": "package/usb/EnumaUsbCdc.cpp",
@@ -5203,7 +5211,8 @@
         },
         {
           "path": "package/camera/EnumaCameraDriver.cpp",
-          "kind": "source"
+          "kind": "source",
+          "sha256": "9a1c98e53bf99fc3b765577d453e21f423880a7983af15a67c4c6896c3ef7b8e"
         },
         {
           "path": "package/video/EnumaVenusCore.h",

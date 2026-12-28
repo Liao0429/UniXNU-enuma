@@ -52,6 +52,7 @@
 #include <sys/vnode.h>
 
 #include "HakiosFairPlayCore.h"
+#include "EnumaWeChatTramp4k.h"
 
 #define HAKIOS_IORETURN_NOT_PRIVILEGED ((int)0xE00002C1u)
 
@@ -68,6 +69,42 @@ static uint64_t g_fp_dbg_attach = 0ULL;
 static uint64_t g_fp_dbg_page = 0ULL;
 static uint64_t g_fp_dbg_err = 0ULL;
 static uint64_t g_fp_dbg_reg = 0ULL;
+static int g_fp_tramp4k_en = 1;
+static uint64_t g_fp_slot_wechat_gen[HAKIOS_FP_MAX_ENTRIES];
+static uint64_t g_fp_tramp_seen = 0ULL;
+static uint64_t g_fp_tramp_hits = 0ULL;
+static uint64_t g_fp_tramp_last_off = 0ULL;
+
+static void
+hakios_fp_maybe_patch_wechat(uint64_t handle, void *dst_vaddr, unsigned long long src_offset)
+{
+	if (!g_fp_tramp4k_en || dst_vaddr == NULL) {
+		return;
+	}
+	uint32_t slot = 0u;
+	uint64_t gen = 0ULL;
+	if (!hakios_fp_handle_decode(handle, &slot, &gen) || slot >= HAKIOS_FP_MAX_ENTRIES) {
+		return;
+	}
+	if (__atomic_load_n(&g_fp_slot_wechat_gen[slot], __ATOMIC_ACQUIRE) != gen) {
+		return;
+	}
+	uint64_t seen = __atomic_fetch_add(&g_fp_tramp_seen, 1ULL, __ATOMIC_RELAXED) + 1ULL;
+	if (seen == 1ULL || seen == 1024ULL || seen == 8192ULL) {
+		printf("enuma-tramp4k: fp seen=%llu hits=%llu off=0x%llx\n",
+		    (unsigned long long)seen,
+		    (unsigned long long)__atomic_load_n(&g_fp_tramp_hits, __ATOMIC_RELAXED),
+		    src_offset);
+	}
+	if (enuma_wechat_tramp4k_patch_page((uint8_t *)dst_vaddr, HAKIOS_FP_PAGE_SIZE)) {
+		uint64_t hits = __atomic_fetch_add(&g_fp_tramp_hits, 1ULL, __ATOMIC_RELAXED) + 1ULL;
+		__atomic_store_n(&g_fp_tramp_last_off, (uint64_t)src_offset, __ATOMIC_RELAXED);
+		if (hits <= 4ULL) {
+			printf("enuma-tramp4k: fp PATCHED #%llu off=0x%llx\n",
+			    (unsigned long long)hits, src_offset);
+		}
+	}
+}
 
 static void
 hakios_fp_dbg_entry(uint64_t handle, char *buf, size_t cap)
@@ -191,6 +228,7 @@ hakios_fp_page_decrypt(const void *src_vaddr, void *dst_vaddr,
 		if (dst_vaddr != src_vaddr) {
 			memcpy(dst_vaddr, src_vaddr, HAKIOS_FP_PAGE_SIZE);
 		}
+		hakios_fp_maybe_patch_wechat(handle, dst_vaddr, src_offset);
 		return 0;
 	}
 	if (rc != HAKIOS_FP_OK) {
@@ -200,6 +238,9 @@ hakios_fp_page_decrypt(const void *src_vaddr, void *dst_vaddr,
 
 	rc = hakios_fp_decrypt_page_with_snap_and_wipe(
 	    &snap, (const uint8_t *)src_vaddr, (uint8_t *)dst_vaddr, &g_fp_reg.stats);
+	if (rc == HAKIOS_FP_OK) {
+		hakios_fp_maybe_patch_wechat(handle, dst_vaddr, src_offset);
+	}
 	if (dbg_log || rc != HAKIOS_FP_OK) {
 		if (rc != HAKIOS_FP_OK &&
 		    __atomic_fetch_add(&g_fp_dbg_err, 1ULL, __ATOMIC_RELAXED) >= 128ULL) {
@@ -296,6 +337,16 @@ hakios_fp_text_crypter_create(struct pager_crypt_info *ci,
 		    (unsigned long long)att_no, id, (unsigned long long)handle,
 		    (unsigned)cd->cputype, (unsigned)cd->cpusubtype,
 		    (unsigned long long)file_size, cd->filename);
+	}
+
+	{
+		uint32_t slot = 0u;
+		uint64_t gen = 0ULL;
+		if (hakios_fp_handle_decode(handle, &slot, &gen) && slot < HAKIOS_FP_MAX_ENTRIES) {
+			__atomic_store_n(&g_fp_slot_wechat_gen[slot],
+			    enuma_wechat_tramp4k_path_is_wechat(cd->filename) ? gen : 0ULL,
+			    __ATOMIC_RELEASE);
+		}
 	}
 
 	ci->page_decrypt = hakios_fp_page_decrypt;
@@ -451,9 +502,12 @@ sysctl_nx789j_fp_stats(__unused struct sysctl_oid *oidp, __unused void *arg1,
 		hakios_fp_export_uapi_stats(&g_fp_reg, &st);
 	}
 	uint64_t ends = __atomic_load_n(&g_fp_crypt_end_count, __ATOMIC_RELAXED);
+	uint64_t tseen = __atomic_load_n(&g_fp_tramp_seen, __ATOMIC_RELAXED);
+	uint64_t thits = __atomic_load_n(&g_fp_tramp_hits, __ATOMIC_RELAXED);
+	uint64_t toff = __atomic_load_n(&g_fp_tramp_last_off, __ATOMIC_RELAXED);
 
 	(void)snprintf(buf, sizeof(buf),
-	    "enabled=%u hook=%u reg=%u max=%u pages=%llu mem=%llu hit=%llu miss=%llu dec=%llu err=%llu idem=%llu unreg=%llu end=%llu",
+	    "enabled=%u hook=%u reg=%u max=%u pages=%llu mem=%llu hit=%llu miss=%llu dec=%llu err=%llu idem=%llu unreg=%llu end=%llu tseen=%llu thits=%llu toff=0x%llx",
 	    hakios_fp_pager ? 1u : 0u,
 	    g_fp_hook_installed ? 1u : 0u,
 	    st.reg_count,
@@ -466,7 +520,10 @@ sysctl_nx789j_fp_stats(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	    (unsigned long long)st.decrypt_errors,
 	    (unsigned long long)st.idempotent_hits,
 	    (unsigned long long)st.unreg_count,
-	    (unsigned long long)ends);
+	    (unsigned long long)ends,
+	    (unsigned long long)tseen,
+	    (unsigned long long)thits,
+	    (unsigned long long)toff);
 
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
@@ -503,8 +560,14 @@ hakios_fairplay_init(void)
 	}
 
 	g_fp_ready = true;
-	printf("hakios-fp: init prev_hook=%p pager=%u\n",
-	    (void *)(uintptr_t)text_crypter_create, (unsigned)hakios_fp_pager);
+	{
+		int tramp4k = 1;
+		if (PE_parse_boot_argn("enuma-wechat-tramp4k", &tramp4k, sizeof(tramp4k))) {
+			g_fp_tramp4k_en = (tramp4k != 0);
+		}
+	}
+	printf("hakios-fp: init prev_hook=%p pager=%u tramp4k=%d\n",
+	    (void *)(uintptr_t)text_crypter_create, (unsigned)hakios_fp_pager, g_fp_tramp4k_en);
 
 	int major = cdevsw_add(-1, &hakios_fp_cdevsw);
 	if (major < 0 ||
