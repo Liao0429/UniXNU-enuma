@@ -1,0 +1,17 @@
+=== payload double-off start 2026-12-30T01:44:30+08:00 gpu_addon=false boot_shims=false ===
+407:# 2026-12-30 downgrade validation (kernel52): gpu_addon/boot_shims double-off to bypass
+410:gpu_addon = false
+424:# 2026-12-30 downgrade validation (kernel52): see gpu_addon note above; boot_shims also off
+426:boot_shims = false
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== runtime: Data UUID <redacted>; preserved seed sha256 5656a4695382a2f9e86cc4a054ab6a99af76ece85e60e983a76c19daa43b5f24
+== payload
+== kernel args: debug=0x14e kt_fixed_zones=120 -no_slto_panic use_contiguous_hint=0 vc-text=1 apfs-boot-shim=1 acm_fastsim=1 timebase-hz=24000000 timebase-user=1 sw-pac=canonical sw-pac-rewrite=1 cs-lazy=1 arm64_maxoffset=0x7ffe000000 boot-payload-release=1 armcpu-edge=1 native-ufs-root=1 native-ufs-root-noverify=1 sheng-data-persist=2 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-phase=4 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-retire=1 fb-half=2 offline-key-events=1 sheng-aks=1 offline-hid-input=1 offline-hid-home=1 vsync=60 vsync-fixed=1 smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=1 enuma-cpufreq=1 enuma-touch=5 enuma-buttons=1 enuma-battery=1 enuma-wifi=5 enuma-display=4 enuma-backlight=1 enuma-bt=4 enuma-audio=1 enuma-usb=5 enuma-usbc=4 enuma-thermal=1 enuma-gpu=12 gpu-addon=1 gpu-bundle-system=1 fb-gpu=1 sheng-disable-watchdogd=1 wdt=-1 ci-mps=0
+unixnu: the platform seed is not stored in any repository: pass --unique-chip-id HEX (or UNIXNU_UNIQUE_CHIP_ID)
+PAYLOAD_DOUBLEOFF_RC=1
+=== payload double-off end 2026-12-30T01:44:39+08:00 ===

@@ -1,0 +1,87 @@
+=== DTB regen 2026-12-30T01:43:21+08:00 ===
+cmd: nice -n 10 ionice -c3 ~/.local/bin/python3.12 make-enuma-dtb.py .
+vendor_boot dtb_size 1613832 blob0 540195 324049d746aaa16ada3b425ea5eed30f6d49a90c9d63d5e57ea5a632c27becb8
+entry07 497805 ba188a895780a100fa8be3bb9622b0b5d8e1a4b6ad3821260476029251c6362f
+out work-enuma/.cache/firmware/dtb/sm8250-xiaomi-enuma.dtb 977523 42d36a005024e1a7c55cb5da077a13bb17e9fb9a79dc9dfac8a61cf1e182f698
+DTB_RC=0
+总计 1972
+-rw-rw-r-- 1 liao liao 497805 12月 30 01:43 dtbo-entry07.dtbo
+-rw-rw-r-- 1 liao liao 977523 12月 30 01:43 sm8250-xiaomi-enuma.dtb
+-rw-rw-r-- 1 liao liao 540195 12月 30 01:43 vendor-boot-blob0.dtb
+ba188a895780a100fa8be3bb9622b0b5d8e1a4b6ad3821260476029251c6362f  work-enuma/.cache/firmware/dtb/dtbo-entry07.dtbo
+42d36a005024e1a7c55cb5da077a13bb17e9fb9a79dc9dfac8a61cf1e182f698  work-enuma/.cache/firmware/dtb/sm8250-xiaomi-enuma.dtb
+324049d746aaa16ada3b425ea5eed30f6d49a90c9d63d5e57ea5a632c27becb8  work-enuma/.cache/firmware/dtb/vendor-boot-blob0.dtb
+--- magic/size header ---
+00000000: d00d feed 000e ea73 0000 0038 000d b594  .......s...8....
+file_size=977523 magic=0xd00dfeed totalsize=977523 off_dt_struct=56 off_dt_strings=898452 off_mem_rsvmap=40 version=17 last_comp_version=16 boot_cpuid_phys=0 size_dt_strings=79071 size_dt_struct=898396
+sha256=42d36a005024e1a7c55cb5da077a13bb17e9fb9a79dc9dfac8a61cf1e182f698
+totalsize_equals_file=True
+--- fdtget model/compatible ---
+Qualcomm Technologies, Inc. kona v2.1 SoC
+fdtget_model_rc=0
+qcom,kona
+fdtget_compat_rc=0
+--- fdtdump head ---
+
+**** fdtdump is a low-level debugging tool, not meant for general use.
+**** If you want to decompile a dtb, you probably want
+****     dtc -I dtb -O dts <filename>
+
+/dts-v1/;
+// magic:		0xd00dfeed
+// totalsize:		0xeea73 (977523)
+// off_dt_struct:	0x38
+// off_dt_strings:	0xdb594
+// off_mem_rsvmap:	0x28
+// version:		17
+// last_comp_version:	16
+// boot_cpuid_phys:	0x0
+// size_dt_strings:	0x134df
+// size_dt_struct:	0xdb55c
+
+/ {
+    model = "Qualcomm Technologies, Inc. kona v2.1 SoC";
+    compatible = "qcom,kona";
+    qcom,msm-id = <0x00000164 0x00020001>;
+    interrupt-parent = <0x00000001>;
+    #address-cells = <0x00000002>;
+    #size-cells = <0x00000002>;
+    qcom,board-id = <0x00000000 0x00000000>;
+    memory {
+        device_type = "memory";
+        reg = <0x00000000 0x00000000 0x00000000 0x00000000>;
+    };
+    mem-offline {
+        compatible = "qcom,mem-offline";
+        offline-sizes = <0x00000001 0x40000000 0x00000000 0x40000000 0x00000001 0xc0000000 0x00000000 0x80000000 0x00000002 0xc0000000 0x00000001 0x40000000>;
+        granule = <0x00000200>;
+        mboxes = <0x00000002 0x00000000>;
+    };
+    aliases {
+        ufshc1 = "/soc/ufshc@1d84000";
+        sdhc2 = "/soc/sdhci@8804000";
+        pci-domain0 = "/soc/qcom,pcie@1c00000";
+        pci-domain1 = "/soc/qcom,pcie@1c08000";
+        pci-domain2 = "/soc/qcom,pcie@1c10000";
+        serial0 = "/soc/qcom,qup_uart@988000";
+        swr0 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wsa-macro@3240000/wsa_swr_master";
+        swr1 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master";
+        swr2 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/tx-macro@3220000/tx_swr_master";
+        mhi-netdev0 = "/soc/qcom,pcie@1c10000/pcie2_rp/qcom,mhi@0/mhi_devices/mhi_rmnet@0";
+    };
+    cpus {
+        #address-cells = <0x00000002>;
+        #size-cells = <0x00000000>;
+        cpu@0 {
+            device_type = "cpu";
+            compatible = "qcom,kryo";
+            reg = <0x00000000 0x00000000>;
+            enable-method = "psci";
+            cpu-release-addr = <0x00000000 0x90000000>;
+            next-level-cache = <0x00000003>;
+            qcom,freq-domain = <0x00000004 0x00000000 0x00000004>;
+            capacity-dmips-mhz = <0x00000400>;
+            dynamic-power-coefficient = <0x00000064>;
+fdtdump_pipe_rc=141 0
+--- cmp before ---
+IDENTICAL_TO_BEFORE

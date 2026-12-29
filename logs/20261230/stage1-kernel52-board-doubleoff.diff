@@ -1,0 +1,25 @@
+--- work-enuma/board.toml.bak-20261230-doubleoff	2026-12-29 17:19:52.722584560 +0800
++++ work-enuma/board.toml	2026-12-30 01:44:20.650398756 +0800
+@@ -404,7 +404,10 @@
+ tool = "scripts/build-boot-runtime.py"
+ target = "macos27"
+ build = "26C5035r"
+-gpu_addon = true
++# 2026-12-30 downgrade validation (kernel52): gpu_addon/boot_shims double-off to bypass
++# GPU native-metal plugin build blocker (mesa linker/sysroot macosx, kernel51); NOT a
++# bootable-GPU claim -- restore true once SDK/plugin route is fixed. Backup: board.toml.bak-20261230-doubleoff
++gpu_addon = false
+ # Data seed: scripts/make-macos-data-seed.py (UniXNU main) must generate an
+ # enuma seed and its UUID must replace CONFIG_XNU_OWNER_DATA_VOLUME_UUID
+ # in configs/enuma_macos_defconfig (currently pipa placeholder). Seed
+@@ -418,7 +421,9 @@
+ # Windows: OS ~10.9 + SystemOS ~2.4 + App ~0.05 + 1 GiB log + Data 180
+ # = ~194.4 GiB <= 225.8 GiB with margin. Re-plan after GPT measurement.
+ data_gib = 180
+-boot_shims = true
++# 2026-12-30 downgrade validation (kernel52): see gpu_addon note above; boot_shims also off
++# so no standalone boot-shims addon is built in this payload run.
++boot_shims = false
+ audio_target = "arm64e-apple-macos27.0"
+ wifi_target = "macos27"
+ bluetooth_target = "macos27"
