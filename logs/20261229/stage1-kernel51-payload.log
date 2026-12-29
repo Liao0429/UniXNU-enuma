@@ -1,0 +1,110 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== compiler/linker errors ==
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
++ git init -q ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work fetch --depth=1 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+来自 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa
+ * branch            85fda3b36405bcaea8bffc64aa4f2651dc90770d -> FETCH_HEAD
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work checkout --detach FETCH_HEAD
+HEAD 目前位于 85fda3b freedreno/qrisc: Refactor section disassembly
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/freedreno-tools-nir.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-darwin-build-id.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-portable-asm-roundtrip.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/offline-adreno-compiler-probe.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-kmd.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-graphics-cache-feedback.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-empty-scissor.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-builtin-shader-pack.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-host-import-images.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-render-mode-for-attachment-memory.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-gmem-mutable-swap.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-current-queue-priorities.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-frame-diagnostics.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-transient-attachments-in-gmem.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-gmem-swap-trace.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-thread-render-mode.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-gmem-memory-side-swap.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-submit-cuts.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-render-mode-turns.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-keep-device-after-restart.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-fragment-consts-leave-pipeline-space.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-shaders-shared-across-pipeline-caches.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-sweep-retired-on-cache-miss.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-bo-finish-clears-under-lock.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-runtime-capabilities.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-timeline-wait-many.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-phase1-observation.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-opt-b1-dynamic-feedback-rp-reset.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-obs3-submit-manifest.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-opt-c-explicit-linear-exact-height.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-m47-sysmem-and-dontcare-fastpath.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-m48-impw-seed-skip-and-surface-gen.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-bo-cache-trim.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-m49-r21-and-abi-fixes.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/mesa-darwin-os-misc-sysctl.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/turnip-darwin-fence-watcher-qos.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-fuse-subgroup-reduce-clusters.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-opt-hoist-simplify-imul.patch
++ git -C ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-work apply ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/patches/mesa/ir3-dedup-preamble-slots.patch
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 -m venv ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-venv
++ ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-venv/bin/python -m pip install -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt
+Collecting meson==1.9.1 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 1))
+  Downloading meson-1.9.1-py3-none-any.whl.metadata (1.8 kB)
+Collecting Mako==1.3.10 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 2))
+  Downloading mako-1.3.10-py3-none-any.whl.metadata (2.9 kB)
+Collecting MarkupSafe==3.0.4 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 3))
+  Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.7 kB)
+Collecting packaging==25.0 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 4))
+  Downloading packaging-25.0-py3-none-any.whl.metadata (3.3 kB)
+Collecting PyYAML==6.0.3 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 5))
+  Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.4 kB)
+Collecting ply==3.11 (from -r ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/requirements-adreno-compiler.txt (line 6))
+  Downloading ply-3.11-py2.py3-none-any.whl.metadata (844 bytes)
+Downloading meson-1.9.1-py3-none-any.whl (1.0 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.0/1.0 MB 5.2 MB/s  0:00:00
+Downloading mako-1.3.10-py3-none-any.whl (78 kB)
+Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+Downloading packaging-25.0-py3-none-any.whl (66 kB)
+Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (807 kB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 807.9/807.9 kB 8.9 MB/s  0:00:00
+Downloading ply-3.11-py2.py3-none-any.whl (49 kB)
+Installing collected packages: ply, PyYAML, packaging, meson, MarkupSafe, Mako
+
+Successfully installed Mako-1.3.10 MarkupSafe-3.0.4 PyYAML-6.0.3 meson-1.9.1 packaging-25.0 ply-3.11
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-turnip-darwin.py --target macos27 --configure-only
+Configure failed; see ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/mesa-tu-macos27-configure.log
+Project name: mesa
+Project version: 26.2.0-devel
+
+.cache/mesa-work/meson.build:4:0: ERROR: Unable to detect linker for compiler `/usr/bin/clang -Wl,--version -target arm64e-apple-macos27.0 -isysroot macosx -fstack-protector-strong`
+stdout: 
+stderr: clang: warning: no such sysroot directory: 'macosx' [-Wmissing-sysroot]
+/usr/bin/ld: 无法辨认的仿真模式: acosx_version_min
+支持的仿真： elf_x86_64 elf32_x86_64 elf_i386 elf_iamcu elf_l1om elf_k1om i386pep i386pe
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+
+
+A full log can be found at ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/mesa-tu-macos27/meson-logs/meson-log.txt
+[ERROR] Command exited with status 1
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 913, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 553, in main
+    plugin = (build_native_plugin(request['target'], pagesize=pagesize)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 158, in build_native_plugin
+    script('build-native-metal-plugin.py', '--target', target,
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 32, in script
+    run(sys.executable, ROOT / 'scripts' / name, *args, **kwargs)
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 28, in run
+    subprocess.run([str(part) for part in command], check=True, **kwargs)
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['~/unixnu-enuma-macos/toolchain-user/bin/python3', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-native-metal-plugin.py', '--target', 'macos27', '--out', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle', '--pagesize', '4096']' returned non-zero exit status 1.
+unixnu: ~/unixnu-enuma-macos/toolchain-user/bin/python3 failed (1); full log: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/logs/runtime.log
+PAYLOAD_RESUME_RC=1

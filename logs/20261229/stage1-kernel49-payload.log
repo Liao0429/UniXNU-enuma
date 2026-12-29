@@ -1,0 +1,8 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
+unixnu: No Data seed. Create the first-install seed as root, then build again:
+  sudo python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/make-macos-data-seed.py ~/unixnu-enuma-macos/out-stage1/ipsw/26C5035r/141-22233-021.dmg ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/data.dbr --gib 180
+PAYLOAD_RESUME_RC=1

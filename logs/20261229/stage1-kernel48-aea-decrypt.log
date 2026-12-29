@@ -1,0 +1,8 @@
+   • Using pure Go implementation for AEA decryption
+   • Extracted AEA to out-stage1/ipsw/26C5035r/141-22233-021.dmg
+AEA_RC=0
+总计 25G
+-rw-rw-r-- 1 liao liao  14G 12月 29 19:05 141-22233-021.dmg
+-rw-rw-r-- 1 liao liao  11G 12月 29 18:44 141-22233-021.dmg.aea
+-rw-rw-r-- 1 liao liao  186 12月 29 18:44 141-22233-021.dmg.aea.json
+-rw-rw-r-- 1 liao liao 119M 12月 29 11:00 kernelcache.decompressed

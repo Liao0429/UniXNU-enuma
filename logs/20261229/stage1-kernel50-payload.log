@@ -1,0 +1,40 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
+== ipsw: extracting StaticTrustCache (Firmware/141-22233-021.dmg.aea.trustcache, 0 MiB)
+== ipsw: StaticTrustCache - up to 1 parallel ranges - 8 MiB per range
+== ipsw: StaticTrustCache - 100.0% - 0.4/0.4 MiB - 0.1 MiB/s - elapsed 2s - ETA 0s
+== ipsw: extracting Cryptex1,SystemTrustCache (Firmware/141-22145-021.dmg.aea.trustcache, 0 MiB)
+== ipsw: Cryptex1,SystemTrustCache - up to 1 parallel ranges - 8 MiB per range
+== ipsw: Cryptex1,SystemTrustCache - 100.0% - 0.0/0.0 MiB - 0.0 MiB/s - elapsed 2s - ETA 0s
+== ipsw: extracting Cryptex1,AppTrustCache (Firmware/141-22106-021.dmg.trustcache, 0 MiB)
+== ipsw: Cryptex1,AppTrustCache - up to 1 parallel ranges - 8 MiB per range
+== ipsw: Cryptex1,AppTrustCache - 100.0% - 0.0/0.0 MiB - 2.0 MiB/s - elapsed 0s - ETA 0s
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 902, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 530, in main
+    with os_mount(request['os_image'], work) as mount:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 39, in os_mount
+    info = plistlib.loads(subprocess.check_output(['hdiutil', 'info', '-plist']))
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 548, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 1026, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 1955, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+FileNotFoundError: [Errno 2] No such file or directory: 'hdiutil'
+unixnu: ~/unixnu-enuma-macos/toolchain-user/bin/python3 failed (1); full log: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/logs/runtime.log
+PAYLOAD_RESUME_RC=1
