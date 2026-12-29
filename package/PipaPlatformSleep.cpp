@@ -120,7 +120,7 @@ extern "C" volatile int32_t armcpu_osi_rc[2] __attribute__((weak_import));
 // sheng's board states, which this board does not have; kern.pipa_psci_panel sets native_legacy_panel_off for tests.
 extern "C" {
 volatile uint32_t sheng_system_sleeping = 0;
-volatile uint32_t native_legacy_panel_off = 0;
+__attribute__((weak)) volatile uint32_t native_legacy_panel_off = 0;  // NativeLegacyDisplay strong definition wins
 volatile uint32_t native_external_display_active = 0;
 bool sheng_sched_has_active_gpu_render(void) {return false;}
 }

@@ -1,0 +1,38 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules /home/builder/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== kernel preflight: 17 selected components - archive inputs present
+== kernel: XNU
+== kernel: prepare storage headers
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/prepare-storage-headers.py
+== kernel: archive-01-build-corecrypto-14
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py
+== kernel: archive-02-build-corecrypto-14
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py --namespace
+== kernel: component-ArmDTPlatform
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-arm-driver.py ArmDTPlatform
+== kernel: archive-04-build-pipa-armcpu
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-armcpu.py
+== kernel: archive-05-build-libpthread-kernel
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-libpthread-kernel.py
+== kernel: archive-06-build-pipa-ufs
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ufs.py
+== kernel: archive-07-build-link-stubs
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-link-stubs.py
+== kernel: archive-08-build-platform-power
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-platform-power.py
+== kernel: archive-09-build-verified-root-key
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-verified-root-key.py
+== kernel: archive-10-build-adreno650
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-adreno650.py
+== kernel: archive-11-build-pipa-ath11k
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ath11k.py
+== kernel: archive-12-build-gop-legacy-display
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-gop-legacy-display.py
+== kernel: archive-13-build-fileset-release-reference
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-fileset-release-reference.py --tree .
++ bash /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-xnu-4k-baseline.sh
+== kernel: prelink
+== ipsw: remote https://updates.cdn-apple.com/2025SpringFCS/fullrestores/122-77166/DCA6CFE8-90E9-4B92-880D-3DE171798E40/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw
+unixnu: the kernelcache of this IPSW does not match the pin of board.toml (sha256 d1003b5143ffd88439b4d45b6017f587171cfe6855660bed05370a2ea5db9fe9)
