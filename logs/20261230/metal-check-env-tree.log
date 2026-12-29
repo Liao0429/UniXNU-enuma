@@ -1,0 +1,81 @@
+{
+  "ok": false,
+  "errors": [
+    "cargo: missing",
+    "rustc_toolchain: rustup or rustc missing",
+    "mesa_arm64e_compiler_archives: src/freedreno/ir3/libfreedreno_ir3.a: missing; src/freedreno/isa/libir3encode.a: missing; src/freedreno/isa/libir3decode.a: missing; src/freedreno/common/libfreedreno_common.a: missing; src/freedreno/fdl/libfreedreno_layout.a: missing; src/compiler/spirv/libvtn.a: missing; src/compiler/nir/libnir.a: missing; src/compiler/libcompiler.a: missing; src/util/libmesa_util.a: missing; src/c11/impl/libmesa_util_c11.a: missing; src/util/libmesa_util_simd.a: missing; src/util/libxmlconfig.a: missing"
+  ],
+  "checks": {
+    "xcode_sdk": {
+      "ok": true,
+      "detail": "macosx: /home/liao/unixnu-enuma-macos/gpu-sdk-test/sysroot"
+    },
+    "clang": {
+      "ok": true,
+      "detail": "/opt/unixnu-linux/CommandLineTools/usr/bin/clang"
+    },
+    "clang++": {
+      "ok": true,
+      "detail": "/opt/unixnu-linux/CommandLineTools/usr/bin/clang++"
+    },
+    "iogpu_tbd": {
+      "ok": true,
+      "detail": "/home/liao/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/PrivateFrameworks/IOGPU.framework/IOGPU.tbd"
+    },
+    "cargo": {
+      "ok": false,
+      "detail": "missing"
+    },
+    "rustc_toolchain": {
+      "ok": false,
+      "detail": "rustup or rustc missing"
+    },
+    "llvm_objcopy": {
+      "ok": true,
+      "detail": "/usr/bin/llvm-objcopy"
+    },
+    "codesign": {
+      "ok": true,
+      "detail": "/usr/bin/codesign"
+    },
+    "rust_pac_rewrite": {
+      "ok": true,
+      "detail": "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/rust-pac-rewrite.py"
+    },
+    "native_adreno_abi_h": {
+      "ok": true,
+      "detail": "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/drivers/Adreno740/NativeAdrenoABI.h"
+    },
+    "native_gop_wire_h": {
+      "ok": true,
+      "detail": "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/drivers/GopFramebuffer/NativeGOPWire.h"
+    },
+    "mesa_src_pin": {
+      "ok": true,
+      "detail": "85fda3b36405bcaea8bffc64aa4f2651dc90770d (expected 85fda3b36405bcaea8bffc64aa4f2651dc90770d)"
+    },
+    "mesa_arm64e_compiler_archives": {
+      "ok": false,
+      "detail": "src/freedreno/ir3/libfreedreno_ir3.a: missing; src/freedreno/isa/libir3encode.a: missing; src/freedreno/isa/libir3decode.a: missing; src/freedreno/common/libfreedreno_common.a: missing; src/freedreno/fdl/libfreedreno_layout.a: missing; src/compiler/spirv/libvtn.a: missing; src/compiler/nir/libnir.a: missing; src/compiler/libcompiler.a: missing; src/util/libmesa_util.a: missing; src/c11/impl/libmesa_util_c11.a: missing; src/util/libmesa_util_simd.a: missing; src/util/libxmlconfig.a: missing"
+    }
+  },
+  "tools": {
+    "sdk": "/home/liao/unixnu-enuma-macos/gpu-sdk-test/sysroot",
+    "clang": "/opt/unixnu-linux/CommandLineTools/usr/bin/clang",
+    "clang++": "/opt/unixnu-linux/CommandLineTools/usr/bin/clang++",
+    "ar": "/opt/unixnu-linux/CommandLineTools/usr/bin/ar",
+    "strip": "/opt/unixnu-linux/CommandLineTools/usr/bin/strip",
+    "otool": "/opt/unixnu-linux/CommandLineTools/usr/bin/otool",
+    "nm": "/opt/unixnu-linux/CommandLineTools/usr/bin/nm",
+    "lipo": "/opt/unixnu-linux/CommandLineTools/usr/bin/lipo",
+    "cargo": null,
+    "rust_toolchain": null,
+    "llvm_objcopy": "/usr/bin/llvm-objcopy",
+    "codesign": "/usr/bin/codesign",
+    "rust_pac_rewrite": "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/rust-pac-rewrite.py"
+  },
+  "mesa_archives": [
+    "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/mesa-tu-macos27/src/compiler/isaspec/libisaspec.a",
+    "/home/liao/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/mesa-tu-macos27/src/util/blake3/libblake3.a"
+  ]
+}

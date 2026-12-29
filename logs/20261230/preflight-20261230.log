@@ -1,0 +1,7 @@
+$ UNIXNU_UEFI=../repos/uefi-enuma UNIXNU_DEVICE=. python3.12 scripts/enuma_firmware_preflight.py
+enuma preflight: vendor 输入与 FD 配置一致
+RC=0
+# before: 2 failures (Binaries/enuma empty, .cache/firmware/dtb/sm8250-xiaomi-enuma.dtb missing)
+# DTB: 977523 B sha256 42d36a005024e1a7c55cb5da077a13bb17e9fb9a79dc9dfac8a61cf1e182f698
+# Binaries/enuma: 52 modules (52 efi / 52 inf / 45 depex) + 11 RawFiles
+# UFSDxe.efi sha256 ffeaed467f8251b7e30a45075da84a1c563e2bac7dc4be0f79f0ed49a88b8dc9
