@@ -106,7 +106,7 @@
 		// QCA6390 Wi-Fi node exported as /arm-io/wlan for macOS/iPadOS wifid matching.
 		wlan {
 			compatible = "qcom,qca6390-wlan";
-			unixnu,adt-name = "wlan";
+			// No unixnu,adt-name here: board dts/enuma.dts exports the single /arm-io/wlan (kernel53 duplicate fix).
 		};
 
 		// enuma-local delta (2026-12-29, stage1): enuma.dts references &gpu/&gmu/&gpu_smmu

@@ -1,0 +1,47 @@
+=== payload chip start 2026-12-30T01:56:09+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
+== ipsw: warning - size query - URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)> - retry 2/12 in 1s
+== ipsw: warning - size query - URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)> - retry 3/12 in 2s
+== ipsw: warning - size query - URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)> - retry 4/12 in 4s
+== ipsw: warning - size query - URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)> - retry 5/12 in 8s
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== runtime: Data UUID E730F698-2695-498F-955A-1AE2B6AEE7ED; preserved seed sha256 5656a4695382a2f9e86cc4a054ab6a99af76ece85e60e983a76c19daa43b5f24
+== payload
+== kernel args: debug=0x14e kt_fixed_zones=120 -no_slto_panic use_contiguous_hint=0 vc-text=1 apfs-boot-shim=1 acm_fastsim=1 timebase-hz=24000000 timebase-user=1 sw-pac=canonical sw-pac-rewrite=1 cs-lazy=1 arm64_maxoffset=0x7ffe000000 boot-payload-release=1 armcpu-edge=1 native-ufs-root=1 native-ufs-root-noverify=1 sheng-data-persist=2 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-phase=4 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-retire=1 fb-half=2 offline-key-events=1 sheng-aks=1 offline-hid-input=1 offline-hid-home=1 vsync=60 vsync-fixed=1 smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=1 enuma-cpufreq=1 enuma-touch=5 enuma-buttons=1 enuma-battery=1 enuma-wifi=5 enuma-display=4 enuma-backlight=1 enuma-bt=4 enuma-audio=1 enuma-usb=5 enuma-usbc=4 enuma-thermal=1 enuma-gpu=12 gpu-addon=1 gpu-bundle-system=1 fb-gpu=1 sheng-disable-watchdogd=1 wdt=-1 ci-mps=0
++ /usr/bin/dtc -I dts -O dtb -o ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/device-tree/hardware.dtb -i ~/unixnu-enuma-macos/work-enuma/socs/sm8250/dts ~/unixnu-enuma-macos/work-enuma/dts/enuma.dts
+unixnu: Exported ADT hardware names must be unique
+PAYLOAD_CHIP_RC=1
+=== payload chip end 2026-12-30T01:56:56+08:00 ===
+=== payload chip start 2026-12-30T01:58:58+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== runtime: Data UUID E730F698-2695-498F-955A-1AE2B6AEE7ED; preserved seed sha256 5656a4695382a2f9e86cc4a054ab6a99af76ece85e60e983a76c19daa43b5f24
+== payload
+== kernel args: debug=0x14e kt_fixed_zones=120 -no_slto_panic use_contiguous_hint=0 vc-text=1 apfs-boot-shim=1 acm_fastsim=1 timebase-hz=24000000 timebase-user=1 sw-pac=canonical sw-pac-rewrite=1 cs-lazy=1 arm64_maxoffset=0x7ffe000000 boot-payload-release=1 armcpu-edge=1 native-ufs-root=1 native-ufs-root-noverify=1 sheng-data-persist=2 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-phase=4 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-retire=1 fb-half=2 offline-key-events=1 sheng-aks=1 offline-hid-input=1 offline-hid-home=1 vsync=60 vsync-fixed=1 smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=1 enuma-cpufreq=1 enuma-touch=5 enuma-buttons=1 enuma-battery=1 enuma-wifi=5 enuma-display=4 enuma-backlight=1 enuma-bt=4 enuma-audio=1 enuma-usb=5 enuma-usbc=4 enuma-thermal=1 enuma-gpu=12 gpu-addon=1 gpu-bundle-system=1 fb-gpu=1 sheng-disable-watchdogd=1 wdt=-1 ci-mps=0
++ /usr/bin/dtc -I dts -O dtb -o ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/device-tree/hardware.dtb -i ~/unixnu-enuma-macos/work-enuma/socs/sm8250/dts ~/unixnu-enuma-macos/work-enuma/dts/enuma.dts
+== payload: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (189 MiB)
+== next: run ./unixnu bootimg to pack this payload into the boot image
+PAYLOAD_CHIP_RC=0
+=== payload chip end 2026-12-30T01:59:11+08:00 ===
+=== bootimg start 2026-12-30T02:01:06+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== ramdisk: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (use --ramdisk none for an empty one)
+== bootimg
+unixnu: device tree (--dtb) not found: None
+BOOTIMG_RC=1
+=== bootimg end 2026-12-30T02:01:06+08:00 ===
+=== bootimg start 2026-12-30T02:01:48+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== ramdisk: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (use --ramdisk none for an empty one)
+== bootimg
+== bootimg: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/boot/boot.img (200376320 bytes)
+BOOTIMG_RC=0
+=== bootimg end 2026-12-30T02:01:51+08:00 ===
