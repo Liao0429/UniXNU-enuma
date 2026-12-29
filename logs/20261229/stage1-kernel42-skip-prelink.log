@@ -1,0 +1,6 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules /home/USER/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree /home/USER/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== kernel: native only /home/USER/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/kernel/kernel.macho sha256 fdca0b6855b8812c0e6e1ff94f7a056d5caab06ba9419e1d7ae91a716aa5d75d
+PRELINK_RC=0

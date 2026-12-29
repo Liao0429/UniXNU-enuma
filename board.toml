@@ -191,6 +191,20 @@ remove = [
 [os_overrides."macos-27.3-26C5035r".os]
 ios_version = "27.0"
 
+# macOS IPSW override: base [ipsw] is iPadOS 17.7.11; without this the
+# prelink step fetches the iPadOS kernelcache and fails the macOS pin
+# (d1003b51...) from profiles/os/macos-27.3-26C5035r. Values mirror that
+# profile [ipsw]; pipa has no base [ipsw] so it inherits the profile.
+[os_overrides."macos-27.3-26C5035r".ipsw]
+url = "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
+product = "Mac17,11"
+version = "27.3"
+build = "26C5035r"
+device_class = "k114cap"
+chip_id = 24656
+board_id = 4
+fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+
 [os_overrides."macos-27.3-26C5035r".components]
 include = [
   "ArmDTPlatform",
