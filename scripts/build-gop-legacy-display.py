@@ -168,8 +168,8 @@ if not _have_full_inputs:
                 p+=sz
             return out
         # Compute fileset collection_slide (0xf000000000 for 0xfffffe00... -> 0xfffffff0...)
-        if board_kernel.exists():
-            km_ents=_fileset_entries(board_kernel.read_bytes())
+        km_ents=_fileset_entries(board_kernel.read_bytes()) if board_kernel.exists() else {}
+        if FAMILY in km_ents:
             slide=km_ents[FAMILY][0]-kc_ents[FAMILY][0]
             for eid in ('com.apple.iokit.IOAVFamily','com.apple.iokit.IOSurface'):
                 require(km_ents[eid][0]-kc_ents[eid][0]==slide,f'26C5035r slide mismatch for {eid}')
@@ -1284,6 +1284,11 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         objs+=[ks_lo,ks_probe_o]
         for src in (_keystore_src,ks_probe):src_hashes[str(src.relative_to(ROOT))]=sha(src)
         print('PASS: AppleKeyStore state service staged')
+    # NOTE chained-fixup: weak definition + weak_import reference makes ld64 emit
+    # chained bind imports (60 in kernel40) which XnuPrelink cannot resolve and no
+    # dyld exists in kernelcache to bind them. Function stubs for absent providers
+    # are therefore STRONG (F); when a real provider joins the macOS list, delete
+    # its stub here or the link will duplicate-symbol (intended tripwire).
     # Weak defaults for weak_import telemetry/driver hooks referenced by BootRamoops.c,
     # PipaVenus.cpp, PipaWifiPcie.cpp, PipaSwPac.cpp, and LegacyDisplayProbe.cpp when
     # optional archives are not linked (Mach-O static kernel links require every weak_import to resolve).
@@ -1467,18 +1472,18 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             # GpuProbe.cpp absent (firmware not staged): sleep/LLCC hooks report
             # uninitialized with the real implementations' error codes, touch no MMIO.
             # Weak so a staged GpuProbe.cpp strong definition replaces them.
-            'W int pipa_llcc_set(unsigned m) { (void)m; return -2; }\n'
-            'W int pipa_llcc_report(char *b, size_t n) { const char *t="not mapped"; size_t i=0;'
+            'F int pipa_llcc_set(unsigned m) { (void)m; return -2; }\n'
+            'F int pipa_llcc_report(char *b, size_t n) { const char *t="not mapped"; size_t i=0;'
             ' if (!b || !n) return 0; while (t[i] && i+1<n) { b[i]=t[i]; i++; } b[i]=0; return (int)i; }\n'
-            'W int pipa_rpmh_dump(char *b, unsigned n) { const char *t="no RSC mapping"; unsigned i=0;'
+            'F int pipa_rpmh_dump(char *b, unsigned n) { const char *t="no RSC mapping"; unsigned i=0;'
             ' if (!b || !n) return 0; while (t[i] && i+1<n) { b[i]=t[i]; i++; } b[i]=0; return (int)i; }\n'
-            'W int pipa_sleep_votes_set(const char *v) { (void)v; return -1; }\n'
-            'W int pipa_sleep_votes(int v) { (void)v; return -3; }\n'
-            'W int pipa_sleep_sets(int v) { (void)v; return -3; }\n'
-            'W int pipa_sleep_timer(int v) { (void)v; return -3; }\n'
-            'W int pipa_sleep_pdc(int v) { (void)v; return -3; }\n'
-            'W int pipa_sleep_ddr(int v) { (void)v; return -3; }\n'
-            'W int pipa_sleep_gpu(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_votes_set(const char *v) { (void)v; return -1; }\n'
+            'F int pipa_sleep_votes(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_sets(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_timer(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_pdc(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_ddr(int v) { (void)v; return -3; }\n'
+            'F int pipa_sleep_gpu(int v) { (void)v; return -3; }\n'
         )
     # NativeLegacyDisplay weak_import hooks with no macOS-listed provider yet
     # (EnumaDpuSmmu/EnumaBacklight/EnumaGpuStage1 are iPadOS-listed only).
@@ -1487,89 +1492,89 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
     # NOTE: standby_notify existing sets gPhysicalStandbyOff in the caller;
     # transitional until EnumaDpuSmmu.cpp joins the macOS list.
     weak_lines.append(
-        'W int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; return -1; }\n'
-        'W void sheng_dpu_vblank_arm(_Bool en) { (void)en; }\n'
-        'W uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }\n'
-        'W void sheng_display_standby_notify(_Bool off) { (void)off; }\n'
-        'W _Bool sheng_display_standby_mmio_ready(void) { return 0; }\n'
-        'W _Bool sheng_display_standby_wait_awake(void) { return 0; }\n'
-        'W void sheng_gpu_note_display_wait(void) {}\n'
-        'W int qcom_dsi_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
-        'W int sheng_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
-        'W int qcom_dsi_backlight_set_nits(int32_t v) { (void)v; return -536870201; }\n'
+        'F int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; return -1; }\n'
+        'F void sheng_dpu_vblank_arm(_Bool en) { (void)en; }\n'
+        'F uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }\n'
+        'F void sheng_display_standby_notify(_Bool off) { (void)off; }\n'
+        'F _Bool sheng_display_standby_mmio_ready(void) { return 0; }\n'
+        'F _Bool sheng_display_standby_wait_awake(void) { return 0; }\n'
+        'F void sheng_gpu_note_display_wait(void) {}\n'
+        'F int qcom_dsi_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
+        'F int sheng_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
+        'F int qcom_dsi_backlight_set_nits(int32_t v) { (void)v; return -536870201; }\n'
         # Next layer (kernel36): providers absent in first-pass/CI configuration
         # (GpuProbe, ath11k real stack, NativeUfs, surface plane provider).
         # Weak failure-return stubs; strong providers replace them when staged.
-        'W uint64_t native_legacy_surface_plane_offset(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
-        'W uint64_t native_legacy_surface_plane_stride(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
-        'W uint64_t native_legacy_surface_plane_width(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
-        'W uint64_t native_legacy_surface_plane_size(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
-        'W int native_ufs_link(char *b, unsigned n) { if (b && n) b[0]=0; return -19; }\n'
-        'W int native_ufs_read_slots(unsigned c) { (void)c; return -19; }\n'
-        'W void native_ufs_read_stats(unsigned *a, unsigned long long *b, unsigned long long *c, unsigned *d)'
+        'F uint64_t native_legacy_surface_plane_offset(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F uint64_t native_legacy_surface_plane_stride(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F uint64_t native_legacy_surface_plane_width(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F uint64_t native_legacy_surface_plane_size(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F int native_ufs_link(char *b, unsigned n) { if (b && n) b[0]=0; return -19; }\n'
+        'F int native_ufs_read_slots(unsigned c) { (void)c; return -19; }\n'
+        'F void native_ufs_read_stats(unsigned *a, unsigned long long *b, unsigned long long *c, unsigned *d)'
         ' { if (a) *a=0; if (b) *b=0; if (c) *c=0; if (d) *d=0; }\n'
-        'W int native_ufs_slot(int op, char *b, unsigned n, uint8_t *r) { (void)op; (void)r; if (b && n) b[0]=0; return -19; }\n'
+        'F int native_ufs_slot(int op, char *b, unsigned n, uint8_t *r) { (void)op; (void)r; if (b && n) b[0]=0; return -19; }\n'
         'struct NativeUfsStoreRun;\n'
-        'W int native_ufs_store_readv(const struct NativeUfsStoreRun *r, uint32_t c) { (void)r; (void)c; return -19; }\n'
-        'W void nw_board_mac(uint8_t *a) { if (a) { a[0]=0x02; a[1]=a[2]=a[3]=a[4]=a[5]=0; } }\n'
+        'F int native_ufs_store_readv(const struct NativeUfsStoreRun *r, uint32_t c) { (void)r; (void)c; return -19; }\n'
+        'F void nw_board_mac(uint8_t *a) { if (a) { a[0]=0x02; a[1]=a[2]=a[3]=a[4]=a[5]=0; } }\n'
         'struct nw_bss_info;\n'
-        'W int nw_wifi_bss_get(int i, struct nw_bss_info *o) { (void)i; (void)o; return -19; }\n'
-        'W int nw_wifi_scan(const uint8_t *s, size_t l) { (void)s; (void)l; return -19; }\n'
-        'W int nw_wifi_scan_frequencies(const uint8_t *s, size_t l, const uint32_t *m, size_t c)'
+        'F int nw_wifi_bss_get(int i, struct nw_bss_info *o) { (void)i; (void)o; return -19; }\n'
+        'F int nw_wifi_scan(const uint8_t *s, size_t l) { (void)s; (void)l; return -19; }\n'
+        'F int nw_wifi_scan_frequencies(const uint8_t *s, size_t l, const uint32_t *m, size_t c)'
         ' { (void)s; (void)l; (void)m; (void)c; return -19; }\n'
-        'W int nw_wifi_connect(const uint8_t *s, size_t l, const uint8_t *b, const char *p, size_t n)'
+        'F int nw_wifi_connect(const uint8_t *s, size_t l, const uint8_t *b, const char *p, size_t n)'
         ' { (void)s; (void)l; (void)b; (void)p; (void)n; return -19; }\n'
-        'W void nw_wifi_disconnect(void) {}\n'
-        'W void nw_wifi_power(int en) { (void)en; }\n'
-        'W int nw_wifi_teardown_pending(void) { return 0; }\n'
-        'W int nw_wifi_m3_request(int en) { (void)en; return -19; }\n'
-        'W int nw_wifi_m3_state(void) { return 0; }\n'
-        'W uint32_t pipa_dpu_enable(void) { return 0; }\n'
+        'F void nw_wifi_disconnect(void) {}\n'
+        'F void nw_wifi_power(int en) { (void)en; }\n'
+        'F int nw_wifi_teardown_pending(void) { return 0; }\n'
+        'F int nw_wifi_m3_request(int en) { (void)en; return -19; }\n'
+        'F int nw_wifi_m3_state(void) { return 0; }\n'
+        'F uint32_t pipa_dpu_enable(void) { return 0; }\n'
         'W volatile uint32_t pipa_dpu_variant = 0;\n'
-        'W const uint32_t *pipa_gpu_hang_record(unsigned n) { (void)n; return 0; }\n'
-        'W int pipa_gpu_restart_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
-        'W int pipa_gpu_restart_test(unsigned w) { (void)w; return -19; }\n'
+        'F const uint32_t *pipa_gpu_hang_record(unsigned n) { (void)n; return 0; }\n'
+        'F int pipa_gpu_restart_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
+        'F int pipa_gpu_restart_test(unsigned w) { (void)w; return -19; }\n'
         'W int pipa_gpu_smmu_private(int on, uint32_t *v) { (void)on; if (v) *v=0; return -19; }\n'
-        'W int pipa_gpu_vm_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
+        'F int pipa_gpu_vm_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
         # Final board layer from nm sweep (kernel37): ArmCpu sleep words, ath11k
         # debug mask, Adreno fence/readonly hooks, DPU UBWC hooks, legacy rects.
         'W volatile int32_t armcpu_osi_rc[2];\n'
-        'W int armcpu_psci_raw(unsigned long long a, unsigned long long b, unsigned long long c,'
+        'F int armcpu_psci_raw(unsigned long long a, unsigned long long b, unsigned long long c,'
         ' unsigned long long d, long long *r) { (void)a; (void)b; (void)c; (void)d; if (r) *r=0; return -19; }\n'
         'W volatile uint32_t armcpu_sleep_deep_dbg[24];\n'
         'W volatile uint32_t armcpu_sleep_osi = 0;\n'
-        'W void armcpu_sleep_set_wake_after(uint32_t s) { (void)s; }\n'
+        'F void armcpu_sleep_set_wake_after(uint32_t s) { (void)s; }\n'
         'W unsigned int ath11k_debug_mask = 0;\n'
-        'W _Bool native_adreno_both_rings_fences(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d)'
+        'F _Bool native_adreno_both_rings_fences(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d)'
         ' { (void)a; (void)b; (void)c; (void)d; return 0; }\n'
         'W volatile uint32_t native_adreno_coherent_imports = 0;\n'
         'W volatile uint32_t native_adreno_coherent_maps[2];\n'
-        'W _Bool native_adreno_fences(uint32_t *a, uint32_t *b) { (void)a; (void)b; return 0; }\n'
-        'W _Bool native_adreno_fences_detail(uint32_t *a, uint32_t *b, uint32_t *c)'
+        'F _Bool native_adreno_fences(uint32_t *a, uint32_t *b) { (void)a; (void)b; return 0; }\n'
+        'F _Bool native_adreno_fences_detail(uint32_t *a, uint32_t *b, uint32_t *c)'
         ' { (void)a; (void)b; (void)c; return 0; }\n'
         'W volatile uint32_t native_adreno_readonly_mode = 0;\n'
         'W volatile uint64_t native_adreno_readonly_stats[5];\n'
         'W volatile uint64_t native_adreno_readonly_thread[6];\n'
-        'W _Bool native_adreno_ring_done_lockfree(uint32_t a[2], uint32_t *b) { (void)a; (void)b; return 0; }\n'
-        'W void native_adreno_scanout_released(void) {}\n'
-        'W _Bool native_adreno_surface_fence(uint64_t a, uint64_t b, uint64_t c, void *i)'
+        'F _Bool native_adreno_ring_done_lockfree(uint32_t a[2], uint32_t *b) { (void)a; (void)b; return 0; }\n'
+        'F void native_adreno_scanout_released(void) {}\n'
+        'F _Bool native_adreno_surface_fence(uint64_t a, uint64_t b, uint64_t c, void *i)'
         ' { (void)a; (void)b; (void)c; (void)i; return 0; }\n'
-        'W _Bool native_dpu_query_ubwc_surface(uint64_t a, uint32_t *b, uint32_t *c, uint32_t *d, uint32_t *e)'
+        'F _Bool native_dpu_query_ubwc_surface(uint64_t a, uint32_t *b, uint32_t *c, uint32_t *d, uint32_t *e)'
         ' { (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }\n'
-        'W _Bool native_dpu_retain_ubwc_companion(uint64_t a, void **b, uint32_t *c, uint32_t *d, uint32_t *e, uint32_t *f)'
+        'F _Bool native_dpu_retain_ubwc_companion(uint64_t a, void **b, uint32_t *c, uint32_t *d, uint32_t *e, uint32_t *f)'
         ' { (void)a; if (b) *b=0; (void)c; (void)d; (void)e; (void)f; return 0; }\n'
-        'W void native_dpu_set_scanout_slot(unsigned s, uint64_t p) { (void)s; (void)p; }\n'
-        'W _Bool native_dpu_ubwc_companion_matches(uint64_t a, const void *b, _Bool c)'
+        'F void native_dpu_set_scanout_slot(unsigned s, uint64_t p) { (void)s; (void)p; }\n'
+        'F _Bool native_dpu_ubwc_companion_matches(uint64_t a, const void *b, _Bool c)'
         ' { (void)a; (void)b; (void)c; return 0; }\n'
-        'W _Bool native_dpu_ubwc_ready(void) { return 0; }\n'
+        'F _Bool native_dpu_ubwc_ready(void) { return 0; }\n'
         'W volatile uint32_t native_legacy_dest_rect[5];\n'
         'W volatile uint32_t native_legacy_partial_rect[5];\n'
         'W int native_legacy_relbufinfo_notify_dispatch(void *d, uint32_t s, uint64_t a, uint64_t b)'
         ' { (void)d; (void)s; (void)a; (void)b; return -536870201; }\n'
-        'W void *native_legacy_surface_copy_value(void *s, const char *k, uint32_t *t)'
+        'F void *native_legacy_surface_copy_value(void *s, const char *k, uint32_t *t)'
         ' { (void)s; (void)k; (void)t; return 0; }\n'
-        'W uint64_t native_legacy_surface_plane_element(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
-        'W uint64_t native_legacy_surface_plane_height(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F uint64_t native_legacy_surface_plane_element(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
+        'F uint64_t native_legacy_surface_plane_height(void *s, uint32_t i) { (void)s; (void)i; return 0; }\n'
         # compiler-rt/profile symbols the Linux toolchain link lacks (kernel38).
         'W uint64_t __llvm_profile_get_size_for_buffer_internal(void) { return 0; }\n'
         'W int __llvm_profile_write_buffer_internal(char *b) { (void)b; return 0; }\n'
