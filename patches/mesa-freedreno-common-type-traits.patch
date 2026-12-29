@@ -1,0 +1,22 @@
+From: enuma macOS GPU trial build (2026-12-30)
+Subject: freedreno/common: include <type_traits> explicitly
+
+libc++ 24 <tuple> no longer transitively provides
+std::underlying_type_t / std::enable_if used by freedreno_common.h
+(BitmaskEnum, chip_range). Without this, every tu_*.cc fails with
+"no type named 'underlying_type_t' in namespace 'std'" when building
+Turnip against the official llvm-project libc++ headers.
+
+Applied locally in the Mesa work checkout (mesa-work @ 85fda3b) for
+the trial build; needs to land in the UniXNU Mesa patch set.
+
+diff --git a/src/freedreno/common/freedreno_common.h b/src/freedreno/common/freedreno_common.h
+--- a/src/freedreno/common/freedreno_common.h
++++ b/src/freedreno/common/freedreno_common.h
+@@ -12,6 +12,7 @@
+ #ifdef __cplusplus
+ 
+ #include <tuple>
++#include <type_traits> /* std::underlying_type_t/enable_if: not transitively provided by libc++ 24 <tuple> */
+ 
+ #define __FD_GPU_GENS A6XX, A7XX, A8XX

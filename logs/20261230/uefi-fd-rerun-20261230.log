@@ -1,0 +1,31 @@
+=== rerun1 2026-12-30 01:56 CST (NAS, nice10/ionice/-j3) ===
+START 2026-12-30T01:56:32+08:00
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-fw/enuma/ipados-17.7.11-21H461/enuma/tree
+== firmware: uefi-enuma
++ python3 ~/unixnu-enuma-macos/out-fw/enuma/ipados-17.7.11-21H461/enuma/tree/scripts/enuma_firmware_preflight.py
++ git -C ~/unixnu-enuma-macos/out-fw/feeds/mu_basecore-8f10084c apply --check ~/unixnu-enuma-macos/repos/uefi-enuma/Resources/MuPatches/Gic-Spurious.patch
++ git -C ~/unixnu-enuma-macos/out-fw/feeds/mu_basecore-8f10084c apply ~/unixnu-enuma-macos/repos/uefi-enuma/Resources/MuPatches/Gic-Spurious.patch
++ build -p Platforms/Xiaomi/enumaPkg/enuma.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n 3 -D FD_BASE=0x9fc00000 -D FD_SIZE=0x300000 -D FD_BLOCKS=768 -D ENABLE_SECUREBOOT=0 -D DEVICE_MODEL=enuma -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE -D BUILDID_STRING=enuma-research -D ENUMA_DIAG_STAGE=0 -D ENUMA_DIAG_DELAY_US=2000000 -D ENUMA_DIAG_DISPATCH_ORDINAL=1 -D ENUMA_DIAG_DETAIL_POINT=13 -D ENUMA_DIAG_GUID_ENABLED=0 -D ENUMA_DIAG_GUID_LOW64=0 -D ENUMA_DIAG_GUID_HIGH64=0 -D ENUMA_DIAG_DISABLE_UFS=0 -D ENUMA_DIAG_SIMPLEFB=0 -D ENUMA_DIAG_GUID_ONLY=0 -D ENUMA_DIAG_DISPATCH_FALLBACK=0 -D ENUMA_DIAG_GOP_QUERY=0 -D ENUMA_DIAG_GOP_STEP=0 -D ENUMA_PLATFORM_CONFIG=enumaPkg/Include/PlatformConfig.inc -D ENUMA_VENDOR_DSC=EnumaInputs/Vendor.dsc.inc -D ENUMA_VENDOR_DXE=EnumaInputs/Vendor.fdf.inc -D ENUMA_VENDOR_APRIORI=EnumaInputs/Vendor.apriori.inc -D ENUMA_VENDOR_RAW=EnumaInputs/Vendor.raw.fdf.inc
+== firmware: ~/unixnu-enuma-macos/repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+EXIT=0 2026-12-30T01:57:03+08:00
+-rw-rw-r-- 1 user user 3145728 12月 30 01:57 repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+630eb6c74f64df09aeb8a10647ba90dd5c018506abc71e79e002ed4c12045cde  repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+
+=== rerun2 2026-12-30 01:57 CST ===
+START 2026-12-30T01:57:13+08:00
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-fw/enuma/ipados-17.7.11-21H461/enuma/tree
+== firmware: uefi-enuma
++ python3 ~/unixnu-enuma-macos/out-fw/enuma/ipados-17.7.11-21H461/enuma/tree/scripts/enuma_firmware_preflight.py
++ git -C ~/unixnu-enuma-macos/out-fw/feeds/mu_basecore-8f10084c apply --check ~/unixnu-enuma-macos/repos/uefi-enuma/Resources/MuPatches/Gic-Spurious.patch
++ git -C ~/unixnu-enuma-macos/out-fw/feeds/mu_basecore-8f10084c apply ~/unixnu-enuma-macos/repos/uefi-enuma/Resources/MuPatches/Gic-Spurious.patch
++ build -p Platforms/Xiaomi/enumaPkg/enuma.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n 3 -D FD_BASE=0x9fc00000 -D FD_SIZE=0x300000 -D FD_BLOCKS=768 -D ENABLE_SECUREBOOT=0 -D DEVICE_MODEL=enuma -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE -D BUILDID_STRING=enuma-research -D ENUMA_DIAG_STAGE=0 -D ENUMA_DIAG_DELAY_US=2000000 -D ENUMA_DIAG_DISPATCH_ORDINAL=1 -D ENUMA_DIAG_DETAIL_POINT=13 -D ENUMA_DIAG_GUID_ENABLED=0 -D ENUMA_DIAG_GUID_LOW64=0 -D ENUMA_DIAG_GUID_HIGH64=0 -D ENUMA_DIAG_DISABLE_UFS=0 -D ENUMA_DIAG_SIMPLEFB=0 -D ENUMA_DIAG_GUID_ONLY=0 -D ENUMA_DIAG_DISPATCH_FALLBACK=0 -D ENUMA_DIAG_GOP_QUERY=0 -D ENUMA_DIAG_GOP_STEP=0 -D ENUMA_PLATFORM_CONFIG=enumaPkg/Include/PlatformConfig.inc -D ENUMA_VENDOR_DSC=EnumaInputs/Vendor.dsc.inc -D ENUMA_VENDOR_DXE=EnumaInputs/Vendor.fdf.inc -D ENUMA_VENDOR_APRIORI=EnumaInputs/Vendor.apriori.inc -D ENUMA_VENDOR_RAW=EnumaInputs/Vendor.raw.fdf.inc
+== firmware: ~/unixnu-enuma-macos/repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+EXIT=0 2026-12-30T01:57:44+08:00
+-rw-rw-r-- 1 user user 3145728 12月 30 01:57 repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+7bd3ea577c540dd9a538d48de2877dc55f7f0996cca73472dfcaa2a6dd98cbe2  repos/uefi-enuma/Build/enumaPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd

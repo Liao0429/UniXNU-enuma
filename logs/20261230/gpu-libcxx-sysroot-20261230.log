@@ -1,0 +1,13 @@
+2026年 12月 30日 星期三 01:57:21 CST
+https://github.com/llvm/llvm-project.git
+c430cd6cb40c73b06088b669129fa28bd045ff00
+libcxx/include
+libcxxabi/include
+libc++ headers linked from ~/unixnu-enuma-macos/gpu-sdk-test/llvm-src/libcxx/include
+sysroot ready: ~/unixnu-enuma-macos/gpu-sdk-test/sysroot
+RC=0
+192
+-rw-rw-r-- 1 liao liao 1061 12月 30 01:57 gpu-sdk-test/sysroot/usr/include/c++/v1/__config_site
+lrwxrwxrwx 1 liao liao   78 12月 30 01:57 gpu-sdk-test/sysroot/usr/include/c++/v1/cxxabi.h -> ~/unixnu-enuma-macos/gpu-sdk-test/llvm-src/libcxxabi/include/cxxabi.h
+lrwxrwxrwx 1 liao liao   72 12月 30 01:57 gpu-sdk-test/sysroot/usr/include/c++/v1/tuple -> ~/unixnu-enuma-macos/gpu-sdk-test/llvm-src/libcxx/include/tuple
+2.1M	gpu-sdk-test/sysroot

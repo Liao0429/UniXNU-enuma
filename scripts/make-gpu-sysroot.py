@@ -19,7 +19,10 @@ sysroot, not a replacement SDK: full NativeMetal compilation still needs
 real Metal/Foundation API headers (or hand-written equivalents for the used
 surface).
 
-Usage: make-gpu-sysroot.py <sysroot-dir> <fakeroot-dir>
+Usage: make-gpu-sysroot.py <sysroot-dir> <fakeroot-dir> [llvm-src-dir]
+llvm-src-dir: official llvm-project checkout (sparse libcxx/include +
+libcxxabi/include is enough); its headers are symlinked into
+usr/include/c++/v1 and a generated __config_site is written there.
 """
 import os
 import struct
@@ -48,6 +51,15 @@ strlcpy strlcat strcat strncat strcmp strncmp strcasecmp strncasecmp strchr strr
 strstr strcasestr strtok strtok_r strdup strndup strerror strerror_r strsignal
 strcoll strxfrm strsep strspn strcspn strpbrk index rindex bcopy bzero bcmp
 explicit_bzero memset_pattern8 timingsafe_bcmp
+_NSGetExecutablePath __error __stack_chk_fail alloca err errx warn warnx flock
+frexpf ldexpf getpwuid_r getpwnam_r host_statistics64 host_statistics host_info
+mach_host_self mach_task_self memset_pattern16 mkstemps openlog closelog syslog
+pthread_cond_timedwait_relative_np pthread_get_qos_class_np pthread_attr_set_qos_class_np
+sched_yield setjmp longjmp sigsetjmp siglongjmp sscanf utime dispatch_get_global_queue
+dispatch_source_create dispatch_source_set_event_handler_f dispatch_activate dispatch_after_f
+dispatch_time dispatch_once_f dispatch_async_f dispatch_sync_f dispatch_semaphore_create
+dispatch_semaphore_wait dispatch_semaphore_signal dispatch_retain dispatch_release
+IOConnectMapMemory64 IOConnectUnmapMemory64 IOConnectMapMemory IOConnectUnmapMemory
 sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 expm1 log log2 log10 log1p
 pow sqrt cbrt hypot fabs floor ceil round trunc rint nearbyint fmod remainder
 fmin fmax fdim copysign nextafter scalbn ldexp frexp modf isnan isinf finite
@@ -121,12 +133,12 @@ _Znwm _Znam _ZdlPv _ZdaPv _ZdlPvm _ZdaPvm _ZSt9terminatev _ZSt20__throw_length_e
 _ZSt20__throw_out_of_rangePKc _ZSt17__throw_bad_allocv _ZSt19__throw_logic_errorPKc
 _ZSt16__throw_bad_castv _ZSt18__throw_bad_typeidv
 _Unwind_Resume _Unwind_Backtrace _Unwind_GetIP _Unwind_GetCFA
-dyld_stub_binder __tlv_bootstrap __dyld_register_func_for_add_image
-___chkstk_darwin __availability_version_check _os_log_impl _os_log_fault_impl
+dyld_stub_binder _tlv_bootstrap __dyld_register_func_for_add_image
+__chkstk_darwin __availability_version_check _os_log_impl _os_log_fault_impl
 """.split()
 
 # Data symbols (quad storage) commonly referenced.
-LIBSYSTEM_DATA = """__stack_chk_guard __progname environ optarg optind opterr optopt
+LIBSYSTEM_DATA = """__stack_chk_guard __progname environ optarg optind opterr optopt vm_page_size vm_kernel_page_size
 stdin stdout stderr __stdinp __stdoutp __stderrp errno _DefaultRuneLocale
 kCFAllocatorDefault kCFBooleanTrue kCFBooleanFalse kCFRunLoopDefaultMode
 __objc_empty_cache _OBJC_CLASS_$_NSObject _OBJC_METACLASS_$_NSObject
@@ -135,9 +147,9 @@ __objc_empty_cache _OBJC_CLASS_$_NSObject _OBJC_METACLASS_$_NSObject
 FRAMEWORKS = {
     # name: (private?, extra symbols)
     "IOKit": (False, "IOServiceGetMatchingService IOServiceMatching IOServiceOpen IOServiceClose IOConnectCallMethod IOConnectCallStructMethod IOConnectCallScalarMethod IOConnectMapMemory IOConnectUnmapMemory IOObjectRelease IOIteratorNext IORegistryEntryCreateCFProperty IORegistryEntryGetName IOServiceAddMatchingNotification IONotificationPortCreate IONotificationPortGetRunLoopSource IOConnectAddClient IOServiceRequestProbe IOConnectSetNotificationPort IOConnectRelease IOMasterPort kIOMasterPortDefault kIOMainPortDefault".split()),
-    "CoreGraphics": (False, "CGMainDisplayID CGDisplayBounds CGColorSpaceCreateDeviceRGB CGContextFillRect".split()),
+    "CoreGraphics": (False, "CGMainDisplayID CGDisplayBounds CGColorSpaceCreateDeviceRGB CGContextFillRect CGColorSpaceCreateWithName CGColorSpaceRelease CGColorSpaceRetain kCGColorSpaceSRGB kCGColorSpaceDisplayP3 kCGColorSpaceExtendedLinearSRGB kCGColorSpaceLinearDisplayP3 kCGColorSpaceDCIP3 kCGColorSpaceITUR_709 kCGColorSpaceLinearITUR_2020 kCGColorSpaceITUR_2100_PQ kCGColorSpaceITUR_2100_HLG kCGColorSpaceAdobeRGB1998 kCGColorSpaceExtendedSRGB".split()),
     "Foundation": (False, "_OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSDictionary _OBJC_CLASS_$_NSNumber _OBJC_CLASS_$_NSData _OBJC_CLASS_$_NSError _OBJC_CLASS_$_NSBundle _OBJC_CLASS_$_NSProcessInfo _OBJC_CLASS_$_NSThread _OBJC_CLASS_$_NSLock _OBJC_CLASS_$_NSMutableArray _OBJC_CLASS_$_NSMutableDictionary _OBJC_CLASS_$_NSMutableString NSDefaultRunLoopMode NSLog NSStringFromClass".split()),
-    "QuartzCore": (False, "_OBJC_CLASS_$_CALayer _OBJC_CLASS_$_CAMetalLayer _OBJC_CLASS_$_CATransaction".split()),
+    "QuartzCore": (False, "_OBJC_CLASS_$_CALayer _OBJC_CLASS_$_CAMetalLayer _OBJC_CLASS_$_CATransaction _OBJC_CLASS_$_CAEDRMetadata".split()),
     "Metal": (False, "MTLCreateSystemDefaultDevice MTLCopyAllDevices _OBJC_CLASS_$_MTLDevice _OBJC_CLASS_$_MTLCommandQueue".split()),
     "IOSurface": (False, "IOSurfaceCreate IOSurfaceLock IOSurfaceUnlock IOSurfaceGetBaseAddress IOSurfaceGetWidth IOSurfaceGetHeight IOSurfaceGetBytesPerRow IOSurfaceGetAllocSize IOSurfaceGetPixelFormat IOSurfaceGetID IOSurfaceLookup IOSurfaceIncrementUseCount IOSurfaceDecrementUseCount".split()),
     "IOGPU": (True, "IOGPUCreateCommandQueue IOGPUNewCommandBuffer".split()),
@@ -181,12 +193,185 @@ kern_return_t IOConnectCallScalarMethod(io_connect_t, unsigned, const uint64_t *
 kern_return_t IOConnectCallMethod(io_connect_t, unsigned, const uint64_t *, unsigned, const void *, size_t, uint64_t *, unsigned *, void *, size_t *);
 kern_return_t IOConnectMapMemory(io_connect_t, unsigned, mach_port_t, unsigned long long *, unsigned long long *, unsigned);
 kern_return_t IOConnectUnmapMemory(io_connect_t, unsigned, mach_port_t, unsigned long long);
+kern_return_t IOConnectMapMemory64(io_connect_t, unsigned, mach_port_t, unsigned long long *, unsigned long long *, unsigned);
+kern_return_t IOConnectUnmapMemory64(io_connect_t, unsigned, mach_port_t, unsigned long long);
+kern_return_t IOConnectSetNotificationPort(io_connect_t, unsigned, mach_port_t, unsigned long long);
+io_iterator_t IOServiceGetMatchingServices(mach_port_t, CFDictionaryRef, io_iterator_t *);
+io_object_t IOIteratorNext(io_iterator_t);
+kern_return_t IORegistryEntryGetName(io_object_t, char *);
+CFTypeRef IORegistryEntryCreateCFProperty(io_object_t, const void *, const void *, unsigned);
 mach_port_t mach_task_self(void);
 #ifdef __cplusplus
 }
 #endif
 """},
-    "QuartzCore": {"CAMetalLayer.h": "#pragma once\n/* stub: real CAMetalLayer API header not available */\n"},
+    # Hand-written minimal ObjC framework surface for the exact API
+    # wsi_common_metal_layer.m uses. Declarations only: at runtime the
+    # real QuartzCore/Metal/Foundation frameworks provide these.
+    # MTLPixelFormat values are the documented SDK enum values.
+    "QuartzCore": {"CAMetalLayer.h": """#pragma once
+#include <Foundation/Foundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <Metal/Metal.h>
+@protocol CAMetalDrawable <NSObject>
+@property (readonly) id<MTLTexture> texture;
+@property (readonly) CAMetalLayer *layer;
+@end
+@interface CAEDRMetadata : NSObject
++ (instancetype)HDR10MetadataWithDisplayInfo:(NSData *)displayInfo
+                                 contentInfo:(NSData *)contentInfo
+                          opticalOutputScale:(float)opticalOutputScale;
+@end
+@interface CAMetalLayer : NSObject
+@property CGRect bounds;
+@property CGFloat contentsScale;
+@property BOOL displaySyncEnabled;
+@property (strong) id<MTLDevice> device;
+@property (readonly) id<MTLDevice> preferredDevice;
+@property BOOL allowsNextDrawableTimeout;
+@property BOOL framebufferOnly;
+@property NSUInteger maximumDrawableCount;
+@property CGSize drawableSize;
+@property BOOL opaque;
+@property MTLPixelFormat pixelFormat;
+@property CGColorSpaceRef colorspace;
+@property BOOL wantsExtendedDynamicRangeContent;
+@property (strong) CAEDRMetadata *EDRMetadata;
+- (id<CAMetalDrawable>)nextDrawable;
+@end
+"""},
+    "Metal": {"Metal.h": """#pragma once
+#include <Foundation/Foundation.h>
+typedef NSUInteger MTLPixelFormat;
+enum {
+  MTLPixelFormatInvalid = 0,
+  MTLPixelFormatBGRA8Unorm = 80,
+  MTLPixelFormatBGRA8Unorm_sRGB = 81,
+  MTLPixelFormatRGB10A2Unorm = 90,
+  MTLPixelFormatBGR10A2Unorm = 94,
+  MTLPixelFormatRGBA16Float = 115,
+};
+typedef NSUInteger MTLResourceOptions;
+enum { MTLResourceStorageModeShared = 0 };
+typedef struct { NSUInteger width, height, depth; } MTLSize;
+typedef struct { NSUInteger x, y, z; } MTLOrigin;
+static inline MTLSize MTLSizeMake(NSUInteger w, NSUInteger h, NSUInteger d) {
+  MTLSize s; s.width = w; s.height = h; s.depth = d; return s;
+}
+static inline MTLOrigin MTLOriginMake(NSUInteger x, NSUInteger y, NSUInteger z) {
+  MTLOrigin o; o.x = x; o.y = y; o.z = z; return o;
+}
+@protocol MTLTexture <NSObject> @end
+@protocol MTLBuffer <NSObject> @end
+@protocol MTLBlitCommandEncoder <NSObject>
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
+   sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize
+             toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice
+      destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin;
+- (void)endEncoding;
+@end
+@protocol CAMetalDrawable;
+@protocol MTLCommandBuffer <NSObject>
+- (id<MTLBlitCommandEncoder>)blitCommandEncoder;
+- (void)presentDrawable:(id<CAMetalDrawable>)drawable;
+- (void)commit;
+@end
+@protocol MTLCommandQueue <NSObject>
+- (id<MTLCommandBuffer>)commandBuffer;
+@end
+@protocol MTLDevice <NSObject>
+- (id<MTLCommandQueue>)newCommandQueue;
+- (id<MTLBuffer>)newBufferWithBytesNoCopy:(void *)pointer
+                                  length:(NSUInteger)length
+                                 options:(MTLResourceOptions)options
+                             deallocator:(void (^)(void *, NSUInteger))deallocator;
+@end
+#ifdef __cplusplus
+extern "C" {
+#endif
+id<MTLDevice> MTLCreateSystemDefaultDevice(void);
+#ifdef __cplusplus
+}
+#endif
+"""},
+    "Foundation": {"Foundation.h": """#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+typedef long NSInteger;
+typedef unsigned long NSUInteger;
+typedef double CGFloat;
+typedef signed char BOOL;
+#define YES ((BOOL)1)
+#define NO ((BOOL)0)
+#ifndef nil
+#define nil ((void *)0)
+#endif
+@protocol NSObject
+- (instancetype)retain;
+- (void)release;
+- (instancetype)autorelease;
+@end
+@interface NSObject <NSObject> @end
+@interface NSData : NSObject
++ (instancetype)dataWithBytesNoCopy:(void *)bytes
+                             length:(NSUInteger)length
+                       freeWhenDone:(BOOL)freeWhenDone;
+@end
+@interface NSString : NSObject @end
+@interface NSArray : NSObject @end
+@interface NSDictionary : NSObject @end
+@interface NSNumber : NSObject @end
+@interface NSError : NSObject @end
+@interface NSBundle : NSObject @end
+@interface NSProcessInfo : NSObject @end
+@interface NSThread : NSObject @end
+@interface NSLock : NSObject @end
+@interface NSMutableArray : NSArray @end
+@interface NSMutableDictionary : NSDictionary @end
+@interface NSMutableString : NSString @end
+"""},
+    "CoreGraphics": {"CoreGraphics.h": """#pragma once
+#include <Foundation/Foundation.h>
+#include <CoreFoundation/CoreFoundation.h>
+typedef struct { CGFloat x, y; } CGPoint;
+typedef struct { CGFloat width, height; } CGSize;
+typedef struct { CGPoint origin; CGSize size; } CGRect;
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef struct CGContext *CGContextRef;
+typedef unsigned int CGDirectDisplayID;
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern const CFStringRef kCGColorSpaceSRGB;
+extern const CFStringRef kCGColorSpaceDisplayP3;
+extern const CFStringRef kCGColorSpaceExtendedLinearSRGB;
+extern const CFStringRef kCGColorSpaceLinearDisplayP3;
+extern const CFStringRef kCGColorSpaceDCIP3;
+extern const CFStringRef kCGColorSpaceITUR_709;
+extern const CFStringRef kCGColorSpaceLinearITUR_2020;
+extern const CFStringRef kCGColorSpaceITUR_2100_PQ;
+extern const CFStringRef kCGColorSpaceITUR_2100_HLG;
+extern const CFStringRef kCGColorSpaceAdobeRGB1998;
+extern const CFStringRef kCGColorSpaceExtendedSRGB;
+CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name);
+CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+void CGColorSpaceRelease(CGColorSpaceRef space);
+CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef space);
+CGDirectDisplayID CGMainDisplayID(void);
+CGRect CGDisplayBounds(CGDirectDisplayID display);
+void CGContextFillRect(CGContextRef context, CGRect rect);
+#ifdef __cplusplus
+}
+#endif
+"""},
     "CoreFoundation": {
         "CoreFoundation.h": "#pragma once\n#include <CoreFoundation/CFByteOrder.h>\ntypedef const void *CFTypeRef;\ntypedef struct __CFString *CFStringRef;\ntypedef struct __CFDictionary *CFMutableDictionaryRef;\ntypedef const struct __CFDictionary *CFDictionaryRef;\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid CFRelease(CFTypeRef); CFTypeRef CFRetain(CFTypeRef);\n#ifdef __cplusplus\n}\n#endif\n",
         "CFByteOrder.h": """#pragma once
@@ -213,7 +398,7 @@ HEADERS = {
 extern "C" {
 #endif
 typedef struct __sFILE FILE;
-typedef long fpos_t; typedef long ssize_t;
+typedef long long fpos_t; typedef long ssize_t;
 extern FILE *stdin, *stdout, *stderr;
 #define EOF (-1)
 #define SEEK_SET 0
@@ -241,6 +426,8 @@ void perror(const char *); void setbuf(FILE *, char *); int setvbuf(FILE *, char
 int scanf(const char *, ...); int fscanf(FILE *, const char *, ...); int sscanf(const char *, const char *, ...);
 ssize_t getline(char **, size_t *, FILE *); ssize_t getdelim(char **, size_t *, int, FILE *);
 FILE *tmpfile(void); char *tmpnam(char *);
+FILE *open_memstream(char **, size_t *); FILE *fmemopen(void *, size_t, const char *);
+int vasprintf(char **, const char *, va_list);
 #ifdef __cplusplus
 }
 #endif
@@ -276,6 +463,11 @@ div_t div(int, int); ldiv_t ldiv(long, long); lldiv_t lldiv(long long, long long
 char *realpath(const char *, char *); int mkstemp(char *); char *mkdtemp(char *);
 extern char *optarg; extern int optind, opterr, optopt;
 int getopt(int, char *const *, const char *);
+const char *getprogname(void); void setprogname(const char *);
+void *alloca(size_t);
+int mkostemp(char *, int); int mkstemps(char *, int); int mkstemp(char *); char *mktemp(char *);
+int grantpt(int); int unlockpt(int); char *ptsname(int);
+int posix_openpt(int);
 #ifdef __cplusplus
 }
 #endif
@@ -309,6 +501,16 @@ void bcopy(const void *, void *, size_t); void bzero(void *, size_t); int bcmp(c
 """,
     "strings.h": "#pragma once\n#include <string.h>\n",
     "math.h": """#pragma once
+#define FP_NAN 1
+#define FP_INFINITE 2
+#define FP_ZERO 3
+#define FP_SUBNORMAL 4
+#define FP_NORMAL 5
+#define FP_ILOGBNAN (-2147483647-1)
+#define FP_ILOGB0 (-2147483647-1)
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling 0
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -331,6 +533,50 @@ float powf(float, float), sqrtf(float), cbrtf(float), hypotf(float, float), fabs
 float floorf(float), ceilf(float), roundf(float), truncf(float), fmodf(float, float);
 float fminf(float, float), fmaxf(float, float);
 long lrint(double); long long llrint(double); long lround(double); long long llround(double);
+long lrintf(float); long long llrintf(float); long lroundf(float); long long llroundf(float);
+long lrintl(long double); long long llrintl(long double);
+double nearbyint(double); float nearbyintf(float);
+double rint(double); float rintf(float);
+double trunc(double); float truncf(float);
+double remainder(double, double); float remainderf(float, float);
+double remquo(double, double, int *); double nextafter(double, double);
+double copysign(double, double); float copysignf(float, float);
+double scalbn(double, int); double scalbln(double, long);
+double logb(double); int ilogb(double); double significand(double);
+double drem(double, double); double gamma(double); double lgamma(double); double tgamma(double);
+double erf(double); double erfc(double); double j0(double); double j1(double); double y0(double); double y1(double);
+#define M_E 2.7182818284590452354
+#define M_LOG2E 1.4426950408889634074
+#define M_LOG10E 0.43429448190325182765
+#define M_LN2 0.69314718055994530942
+#define M_LN10 2.30258509299404568402
+#define M_PI 3.14159265358979323846
+#define M_PI_2 1.57079632679489661923
+#define M_PI_4 0.78539816339744830962
+#define M_1_PI 0.31830988618379067154
+#define M_2_PI 0.63661977236758134308
+#define M_2_SQRTPI 1.12837916709551257390
+#define M_SQRT2 1.41421356237309504880
+#define M_SQRT1_2 0.70710678118654752440
+#define HUGE_VAL __builtin_huge_val()
+#define HUGE_VALF __builtin_huge_valf()
+#define INFINITY __builtin_inf()
+#define NAN __builtin_nan("")
+#define fpclassify(x) __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, x)
+#define signbit(x) __builtin_signbit(x)
+#define isgreater(x, y) __builtin_isgreater(x, y)
+#define isgreaterequal(x, y) __builtin_isgreaterequal(x, y)
+#define isless(x, y) __builtin_isless(x, y)
+#define islessequal(x, y) __builtin_islessequal(x, y)
+#define islessgreater(x, y) __builtin_islessgreater(x, y)
+#define isunordered(x, y) __builtin_isunordered(x, y)
+#define isnormal(x) __builtin_isnormal(x)
+float nextafterf(float, float); float modff(float, float *);
+double fma(double, double, double); float fmaf(float, float, float); long double fmal(long double, long double, long double);
+double modf(double, double *); long double modfl(long double, long double *);
+float frexpf(float, int *); double frexp(double, int *);
+float ldexpf(float, int); double ldexp(double, int);
+float fabsf(float); double fabs(double);
 #define isnan(x) __builtin_isnan(x)
 #define isinf(x) __builtin_isinf(x)
 #define isfinite(x) __builtin_isfinite(x)
@@ -341,6 +587,7 @@ long lrint(double); long long llrint(double); long lround(double); long long llr
     "pthread.h": """#pragma once
 #include <stddef.h>
 #include <time.h>
+#include <sys/qos.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -386,6 +633,22 @@ int pthread_attr_init(pthread_attr_t *); int pthread_attr_destroy(pthread_attr_t
 int pthread_attr_setdetachstate(pthread_attr_t *, int); int pthread_attr_setstacksize(pthread_attr_t *, size_t);
 int pthread_setname_np(const char *); int pthread_getname_np(pthread_t, char *, size_t);
 int pthread_main_np(void);
+int pthread_get_qos_class_np(pthread_t, qos_class_t *, int *);
+int pthread_attr_set_qos_class_np(pthread_attr_t *, qos_class_t, int);
+int pthread_attr_get_qos_class_np(const pthread_attr_t *, qos_class_t *, int *);
+int pthread_set_qos_class_self_np(qos_class_t, int);
+qos_class_t qos_class_self(void);
+int pthread_condattr_init(pthread_condattr_t *); int pthread_condattr_destroy(pthread_condattr_t *);
+typedef struct { long __sig; char __opaque[16]; } pthread_rwlockattr_t;
+int pthread_rwlockattr_init(pthread_rwlockattr_t *); int pthread_rwlockattr_destroy(pthread_rwlockattr_t *);
+int pthread_attr_getstacksize(const pthread_attr_t *, size_t *);
+int pthread_attr_setstackaddr(pthread_attr_t *, void *);
+int pthread_attr_getdetachstate(const pthread_attr_t *, int *);
+int pthread_mutexattr_gettype(const pthread_mutexattr_t *, int *);
+int pthread_mutexattr_setpshared(pthread_mutexattr_t *, int);
+int pthread_condattr_setpshared(pthread_condattr_t *, int);
+int pthread_cond_timedwait_relative_np(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
+int sched_get_priority_max(int); int sched_get_priority_min(int);
 #ifdef __cplusplus
 }
 #endif
@@ -410,11 +673,10 @@ int dladdr(const void *, Dl_info *);
 """,
     "unistd.h": """#pragma once
 #include <stddef.h>
+#include <sys/types.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef long ssize_t; typedef int pid_t; typedef unsigned uid_t; typedef unsigned gid_t;
-typedef long off_t; typedef unsigned mode_t; typedef long useconds_t;
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
@@ -446,12 +708,40 @@ extern char **environ;
 #define _SC_PAGESIZE 29
 #define _SC_NPROCESSORS_ONLN 58
 #define _SC_PHYS_PAGES 200
+#define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_GETGR_R_SIZE_MAX 71
+#define _SC_LOGIN_NAME_MAX 72
+#define _SC_TTY_NAME_MAX 73
+#define _SC_HOST_NAME_MAX 74
+#define _SC_CLK_TCK 3
+#define _SC_OPEN_MAX 5
+#define _SC_ARG_MAX 1
+#define _SC_CHILD_MAX 2
+#define _SC_STREAM_MAX 6
+#define _SC_TZNAME_MAX 7
+#define _SC_JOB_CONTROL 8
+#define _SC_SAVED_IDS 9
+#define _SC_VERSION 10
+#define _SC_LINE_MAX 43
+#define _SC_RE_DUP_MAX 44
+#define _SC_ATEXIT_MAX 107
+#define _SC_IOV_MAX 56
+#define _SC_SEM_NSEMS_MAX 31
+#define _SC_SEM_VALUE_MAX 32
+#define _SC_MQ_OPEN_MAX 33
+#define _SC_MQ_PRIO_MAX 34
 #ifdef __cplusplus
 }
 #endif
 """,
     "fcntl.h": """#pragma once
 #include <stddef.h>
+#include <sys/types.h>
+#define AT_FDCWD (-2)
+#define AT_EACCESS 0x0010
+#define AT_SYMLINK_NOFOLLOW 0x0020
+#define AT_SYMLINK_FOLLOW 0x0040
+#define AT_REMOVEDIR 0x0080
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -470,8 +760,27 @@ extern "C" {
 #define F_GETFL 3
 #define F_SETFL 4
 #define FD_CLOEXEC 1
+#define O_SYNC 0x0080
+#define O_DSYNC 0x0080
+#define O_RSYNC 0x0080
+#define O_NOFOLLOW 0x0100
+#define O_SHLOCK 0x0010
+#define O_EXLOCK 0x0020
+#define O_ASYNC 0x0040
+#define O_FSYNC 0x0080
+#define O_NDELAY 0x0004
+#define F_DUPFD 0
+#define F_DUPFD_CLOEXEC 67
+#define F_GETOWN 5
+#define F_SETOWN 6
+#define F_GETLK 7
+#define F_SETLK 8
+#define F_SETLKW 9
+#define F_RDLCK 1
+#define F_UNLCK 2
+#define F_WRLCK 3
 int open(const char *, int, ...); int openat(int, const char *, int, ...);
-int fcntl(int, int, ...); int creat(const char *, unsigned);
+int fcntl(int, int, ...); int creat(const char *, mode_t);
 #ifdef __cplusplus
 }
 #endif
@@ -538,6 +847,45 @@ extern int *__error(void);
 #define ECONNREFUSED 61
 #define ELOOP 62
 #define ENAMETOOLONG 63
+#define ENOSYS 78
+#define EOVERFLOW 84
+#define EILSEQ 92
+#define ENOTSUP 45
+#define EOPNOTSUPP 45
+#define ETIMEDOUT2 60
+#define ELOOP2 62
+#define EPROCLIM 67
+#define EUSERS 68
+#define EDQUOT 69
+#define ESTALE 70
+#define EREMOTE 71
+#define EBADRPC 72
+#define ERPCMISMATCH 73
+#define EPROGUNAVAIL 74
+#define EPROGMISMATCH 75
+#define EPROCUNAVAIL 76
+#define ENOLCK 77
+#define EFTYPE 79
+#define EAUTH 80
+#define ENEEDAUTH 81
+#define EPWROFF 82
+#define EDEVERR 83
+#define EBADEXEC 85
+#define EBADARCH 86
+#define ESHLIBVERS 87
+#define EBADMACHO 88
+#define ECANCELED 89
+#define EIDRM 90
+#define ENOMSG 91
+#define EATTR 93
+#define EBADMSG 94
+#define EMULTIHOP 95
+#define ENODATA 96
+#define ENOLINK 97
+#define ENOSR 98
+#define ENOSTR 99
+#define EPROTO 100
+#define ETIME 101
 #define EHOSTUNREACH 65
 #define ENOTEMPTY 66
 #define EOVERFLOW 84
@@ -549,18 +897,23 @@ extern int *__error(void);
 """,
     "time.h": """#pragma once
 #include <stddef.h>
+#include <sys/_types/_time_t.h>
+#include <sys/_types/_clock_t.h>
+#include <sys/_types/_timespec.h>
+#include <sys/_types/_timeval.h>
+typedef int clockid_t;
+typedef void *timer_t;
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef long time_t; typedef unsigned long clock_t;
-struct timespec { time_t tv_sec; long tv_nsec; };
-struct timeval { long tv_sec; int tv_usec; };
 struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; long tm_gmtoff; const char *tm_zone; };
 #define CLOCKS_PER_SEC 1000000
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 6
 #define CLOCK_MONOTONIC_RAW 4
 #define CLOCK_UPTIME_RAW 8
+#define CLOCK_PROCESS_CPUTIME_ID 12
+#define CLOCK_THREAD_CPUTIME_ID 16
 time_t time(time_t *); double difftime(time_t, time_t); time_t mktime(struct tm *);
 char *ctime(const time_t *); char *asctime(const struct tm *);
 struct tm *localtime(const time_t *); struct tm *localtime_r(const time_t *, struct tm *);
@@ -569,56 +922,45 @@ size_t strftime(char *, size_t, const char *, const struct tm *);
 char *strptime(const char *, const char *, struct tm *);
 int clock_gettime(int, struct timespec *); int clock_getres(int, struct timespec *);
 int nanosleep(const struct timespec *, struct timespec *); clock_t clock(void);
+unsigned long long clock_gettime_nsec_np(int);
 void tzset(void); extern long timezone; extern int daylight; extern char *tzname[2];
 #ifdef __cplusplus
 }
 #endif
 """,
     "signal.h": """#pragma once
+#include <sys/signal.h>
 #include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef int pid_t; typedef volatile int sig_atomic_t;
-typedef unsigned int sigset_t;
-struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); };
-#define SIG_DFL ((void (*)(int))0)
-#define SIG_IGN ((void (*)(int))1)
-#define SIG_ERR ((void (*)(int))-1)
-#define SIGHUP 1
-#define SIGINT 2
-#define SIGQUIT 3
-#define SIGILL 4
-#define SIGTRAP 5
-#define SIGABRT 6
-#define SIGBUS 10
-#define SIGFPE 8
-#define SIGKILL 9
-#define SIGUSR1 30
-#define SIGSEGV 11
-#define SIGUSR2 31
-#define SIGPIPE 13
-#define SIGALRM 14
-#define SIGTERM 15
-#define SIGCHLD 20
-#define SIGCONT 19
-#define SIGSTOP 17
-#define SIGTSTP 18
-#define SIG_BLOCK 1
-#define SIG_UNBLOCK 2
-#define SIG_SETMASK 3
+int kill(pid_t, int); int raise(int);
 void (*signal(int, void (*)(int)))(int);
 int sigaction(int, const struct sigaction *, struct sigaction *);
-int kill(pid_t, int); int raise(int);
-int sigemptyset(sigset_t *); int sigfillset(sigset_t *); int sigaddset(sigset_t *, int);
-int sigdelset(sigset_t *, int); int sigismember(const sigset_t *, int);
-int sigprocmask(int, const sigset_t *, sigset_t *); int pthread_sigmask(int, const sigset_t *, sigset_t *);
-int sigsuspend(const sigset_t *);
+int sigemptyset(sigset_t *); int sigfillset(sigset_t *);
+int sigaddset(sigset_t *, int); int sigdelset(sigset_t *, int);
+int sigismember(const sigset_t *, int);
+int sigprocmask(int, const sigset_t *, sigset_t *);
+int pthread_sigmask(int, const sigset_t *, sigset_t *);
+int sigsuspend(const sigset_t *); int sigpending(sigset_t *);
+int sigwait(const sigset_t *, int *);
 #ifdef __cplusplus
 }
 #endif
 """,
     "ctype.h": """#pragma once
+#define _CTYPE_A 0x00000100
+#define _CTYPE_C 0x00000200
+#define _CTYPE_D 0x00000400
+#define _CTYPE_G 0x00000800
+#define _CTYPE_L 0x00001000
+#define _CTYPE_P 0x00002000
+#define _CTYPE_S 0x00004000
+#define _CTYPE_U 0x00008000
+#define _CTYPE_X 0x00010000
+#define _CTYPE_B 0x00020000
+#define _CTYPE_R 0x00040000
+#define _CTYPE_I 0x00080000
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -630,6 +972,9 @@ int isgraph(int), isblank(int);
 #endif
 """,
     "assert.h": """#pragma once
+#if !defined(__cplusplus) && !defined(static_assert)
+#define static_assert _Static_assert
+#endif
 #ifdef NDEBUG
 #define assert(x) ((void)0)
 #else
@@ -662,14 +1007,216 @@ extern "C" {
 #define LC_MONETARY 3
 #define LC_NUMERIC 4
 #define LC_TIME 5
-struct lconv { char *decimal_point, *thousands_sep, *grouping; };
+struct lconv { char *decimal_point, *thousands_sep, *grouping, *int_curr_symbol, *currency_symbol, *mon_decimal_point, *mon_thousands_sep, *mon_grouping, *positive_sign, *negative_sign; char int_frac_digits, frac_digits, p_cs_precedes, p_sep_by_space, n_cs_precedes, n_sep_by_space, p_sign_posn, n_sign_posn; };
 char *setlocale(int, const char *); struct lconv *localeconv(void);
 #ifdef __cplusplus
 }
 #endif
 """,
-    "wchar.h": "#pragma once\n#include <stddef.h>\ntypedef int wchar_t;\ntypedef struct { long __opaque[16]; } mbstate_t;\nsize_t wcslen(const wchar_t *);\n",
-    "inttypes.h": "#pragma once\n#include <stdint.h>\n#define PRId64 \"lld\"\n#define PRIu64 \"llu\"\n#define PRIx64 \"llx\"\n#define PRId32 \"d\"\n#define PRIu32 \"u\"\n#define PRIx32 \"x\"\n#define PRIdPTR \"ld\"\n#define PRIuPTR \"lu\"\n#define PRIxPTR \"lx\"\n#define SCNd64 \"lld\"\n",
+    # wchar.h must satisfy libc++ <cwchar>/<wchar.h> wrappers: FILE/tm/
+    # wint_t/mbstate_t/WEOF declared before their using-declarations, and
+    # wchar_t is a C++ builtin (no typedef in C++). mbstate_t comes from
+    # the fakeroot sys/_types/_mbstate_t.h to match __mbstate_t.h.
+    "wchar.h": """#pragma once
+#include <stddef.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <time.h>
+#include <sys/_types/_mbstate_t.h>
+#ifndef __cplusplus
+typedef int wchar_t;
+#endif
+typedef int wint_t;
+#define WEOF ((wint_t)-1)
+#define WCHAR_MIN (-2147483647-1)
+#define WCHAR_MAX 2147483647
+#ifdef __cplusplus
+extern "C" {
+#endif
+wint_t btowc(int); int wctob(wint_t);
+int mbsinit(const mbstate_t *);
+size_t mbrlen(const char *, size_t, mbstate_t *);
+size_t mbrtowc(wchar_t *, const char *, size_t, mbstate_t *);
+size_t wcrtomb(char *, wchar_t, mbstate_t *);
+size_t mbsrtowcs(wchar_t *, const char **, size_t, mbstate_t *);
+size_t wcsrtombs(char *, const wchar_t **, size_t, mbstate_t *);
+size_t mbstowcs(wchar_t *, const char *, size_t);
+size_t wcstombs(char *, const wchar_t *, size_t);
+int mbtowc(wchar_t *, const char *, size_t);
+int wctomb(char *, wchar_t);
+int mblen(const char *, size_t);
+size_t wcslen(const wchar_t *); size_t wcsnlen(const wchar_t *, size_t);
+wchar_t *wcscpy(wchar_t *, const wchar_t *); wchar_t *wcsncpy(wchar_t *, const wchar_t *, size_t);
+wchar_t *wcscat(wchar_t *, const wchar_t *); wchar_t *wcsncat(wchar_t *, const wchar_t *, size_t);
+int wcscmp(const wchar_t *, const wchar_t *); int wcsncmp(const wchar_t *, const wchar_t *, size_t);
+int wcscoll(const wchar_t *, const wchar_t *);
+size_t wcsxfrm(wchar_t *, const wchar_t *, size_t);
+wchar_t *wcschr(const wchar_t *, wchar_t); wchar_t *wcsrchr(const wchar_t *, wchar_t);
+wchar_t *wcspbrk(const wchar_t *, const wchar_t *); wchar_t *wcsstr(const wchar_t *, const wchar_t *);
+wchar_t *wcstok(wchar_t *, const wchar_t *, wchar_t **);
+size_t wcsspn(const wchar_t *, const wchar_t *); size_t wcscspn(const wchar_t *, const wchar_t *);
+wchar_t *wmemchr(const wchar_t *, wchar_t, size_t);
+int wmemcmp(const wchar_t *, const wchar_t *, size_t);
+wchar_t *wmemcpy(wchar_t *, const wchar_t *, size_t);
+wchar_t *wmemmove(wchar_t *, const wchar_t *, size_t);
+wchar_t *wmemset(wchar_t *, wchar_t, size_t);
+double wcstod(const wchar_t *, wchar_t **); float wcstof(const wchar_t *, wchar_t **);
+long double wcstold(const wchar_t *, wchar_t **);
+long wcstol(const wchar_t *, wchar_t **, int); unsigned long wcstoul(const wchar_t *, wchar_t **, int);
+long long wcstoll(const wchar_t *, wchar_t **, int);
+unsigned long long wcstoull(const wchar_t *, wchar_t **, int);
+wint_t fgetwc(FILE *); wchar_t *fgetws(wchar_t *, int, FILE *);
+wint_t fputwc(wchar_t, FILE *); int fputws(const wchar_t *, FILE *);
+wint_t getwc(FILE *); wint_t getwchar(void);
+wint_t putwc(wchar_t, FILE *); wint_t putwchar(wchar_t);
+wint_t ungetwc(wint_t, FILE *);
+int fwide(FILE *, int);
+int fwprintf(FILE *, const wchar_t *, ...); int wprintf(const wchar_t *, ...);
+int swprintf(wchar_t *, size_t, const wchar_t *, ...);
+int vfwprintf(FILE *, const wchar_t *, va_list); int vwprintf(const wchar_t *, va_list);
+int vswprintf(wchar_t *, size_t, const wchar_t *, va_list);
+int fwscanf(FILE *, const wchar_t *, ...); int wscanf(const wchar_t *, ...);
+int swscanf(const wchar_t *, const wchar_t *, ...);
+int vfwscanf(FILE *, const wchar_t *, va_list); int vwscanf(const wchar_t *, va_list);
+int vswscanf(const wchar_t *, const wchar_t *, va_list);
+size_t wcsftime(wchar_t *, size_t, const wchar_t *, const struct tm *);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "inttypes.h": """#pragma once
+#include <stdint.h>
+#define PRId8 "d"
+#define SCNd8 "d"
+#define PRIi8 "d"
+#define SCNi8 "d"
+#define PRIu8 "u"
+#define SCNu8 "u"
+#define PRIo8 "o"
+#define SCNo8 "o"
+#define PRIx8 "x"
+#define SCNx8 "x"
+#define PRIX8 "X"
+#define SCNX8 "X"
+#define PRId16 "d"
+#define SCNd16 "d"
+#define PRIi16 "d"
+#define SCNi16 "d"
+#define PRIu16 "u"
+#define SCNu16 "u"
+#define PRIo16 "o"
+#define SCNo16 "o"
+#define PRIx16 "x"
+#define SCNx16 "x"
+#define PRIX16 "X"
+#define SCNX16 "X"
+#define PRId32 "d"
+#define SCNd32 "d"
+#define PRIi32 "d"
+#define SCNi32 "d"
+#define PRIu32 "u"
+#define SCNu32 "u"
+#define PRIo32 "o"
+#define SCNo32 "o"
+#define PRIx32 "x"
+#define SCNx32 "x"
+#define PRIX32 "X"
+#define SCNX32 "X"
+#define PRId64 "lld"
+#define SCNd64 "lld"
+#define PRIi64 "lld"
+#define SCNi64 "lld"
+#define PRIu64 "llu"
+#define SCNu64 "llu"
+#define PRIo64 "llo"
+#define SCNo64 "llo"
+#define PRIx64 "llx"
+#define SCNx64 "llx"
+#define PRIX64 "llX"
+#define SCNX64 "llX"
+#define PRIdPTR "ld"
+#define SCNdPTR "ld"
+#define PRIdMAX "lld"
+#define SCNdMAX "lld"
+#define PRIdFAST8 "d"
+#define PRIdFAST16 "ld"
+#define PRIdFAST32 "ld"
+#define PRIdFAST64 "lld"
+#define PRIdLEAST8 "d"
+#define PRIdLEAST16 "d"
+#define PRIdLEAST32 "d"
+#define PRIdLEAST64 "lld"
+#define PRIiPTR "ld"
+#define SCNiPTR "ld"
+#define PRIiMAX "lld"
+#define SCNiMAX "lld"
+#define PRIiFAST8 "d"
+#define PRIiFAST16 "ld"
+#define PRIiFAST32 "ld"
+#define PRIiFAST64 "lld"
+#define PRIiLEAST8 "d"
+#define PRIiLEAST16 "d"
+#define PRIiLEAST32 "d"
+#define PRIiLEAST64 "lld"
+#define PRIuPTR "lu"
+#define SCNuPTR "lu"
+#define PRIuMAX "llu"
+#define SCNuMAX "llu"
+#define PRIuFAST8 "u"
+#define PRIuFAST16 "lu"
+#define PRIuFAST32 "lu"
+#define PRIuFAST64 "llu"
+#define PRIuLEAST8 "u"
+#define PRIuLEAST16 "u"
+#define PRIuLEAST32 "u"
+#define PRIuLEAST64 "llu"
+#define PRIoPTR "lo"
+#define SCNoPTR "lo"
+#define PRIoMAX "llo"
+#define SCNoMAX "llo"
+#define PRIoFAST8 "o"
+#define PRIoFAST16 "lo"
+#define PRIoFAST32 "lo"
+#define PRIoFAST64 "llo"
+#define PRIoLEAST8 "o"
+#define PRIoLEAST16 "o"
+#define PRIoLEAST32 "o"
+#define PRIoLEAST64 "llo"
+#define PRIxPTR "lx"
+#define SCNxPTR "lx"
+#define PRIxMAX "llx"
+#define SCNxMAX "llx"
+#define PRIxFAST8 "x"
+#define PRIxFAST16 "lx"
+#define PRIxFAST32 "lx"
+#define PRIxFAST64 "llx"
+#define PRIxLEAST8 "x"
+#define PRIxLEAST16 "x"
+#define PRIxLEAST32 "x"
+#define PRIxLEAST64 "llx"
+#define PRIXPTR "lX"
+#define SCNXPTR "lX"
+#define PRIXMAX "llX"
+#define SCNXMAX "llX"
+#define PRIXFAST8 "X"
+#define PRIXFAST16 "lX"
+#define PRIXFAST32 "lX"
+#define PRIXFAST64 "llX"
+#define PRIXLEAST8 "X"
+#define PRIXLEAST16 "X"
+#define PRIXLEAST32 "X"
+#define PRIXLEAST64 "llX"
+typedef struct { intmax_t quot, rem; } imaxdiv_t;
+#ifdef __cplusplus
+extern "C" {
+#endif
+intmax_t imaxabs(intmax_t); imaxdiv_t imaxdiv(intmax_t, intmax_t);
+intmax_t strtoimax(const char *, char **, int);
+uintmax_t strtoumax(const char *, char **, int);
+#ifdef __cplusplus
+}
+#endif
+""",
     "limits.h": """#pragma once
 #define CHAR_BIT 8
 #define SCHAR_MIN (-128)
@@ -755,6 +1302,27 @@ typedef struct { long rm_so; long rm_eo; } regmatch_t;
 #define REG_ICASE 2
 #define REG_NOSUB 4
 #define REG_NEWLINE 8
+#define REG_BASIC 0
+#define REG_NOMATCH 1
+#define REG_BADPAT 2
+#define REG_ECOLLATE 3
+#define REG_ECTYPE 4
+#define REG_EESCAPE 5
+#define REG_ESUBREG 6
+#define REG_EBRACK 7
+#define REG_EPAREN 8
+#define REG_EBRACE 9
+#define REG_BADBR 10
+#define REG_ERANGE 11
+#define REG_ESPACE 12
+#define REG_BADRPT 13
+#define REG_EMPTY 14
+#define REG_ASSERT 15
+#define REG_INVARG 16
+#define REG_ILLSEQ 17
+#define REG_NOTBOL 1
+#define REG_NOTEOL 2
+#define REG_STARTEND 4
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -768,15 +1336,410 @@ void regfree(regex_t *); size_t regerror(int, const regex_t *, char *, size_t);
     "ftw.h": "#pragma once\n#include <sys/stat.h>\nstruct FTW { int base; int level; };\n#define FTW_F 0\n#define FTW_D 1\n#define FTW_DNR 2\n#define FTW_NS 3\n#define FTW_SL 4\n#define FTW_PHYS 1\n#define FTW_MOUNT 2\n#define FTW_DEPTH 4\n#define FTW_CHDIR 8\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint nftw(const char *, int (*)(const char *, const struct stat *, int, struct FTW *), int, int);\nint ftw(const char *, int (*)(const char *, const struct stat *, int), int);\n#ifdef __cplusplus\n}\n#endif\n",
     "err.h": "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid err(int, const char *, ...) __attribute__((noreturn));\nvoid errx(int, const char *, ...) __attribute__((noreturn));\nvoid warn(const char *, ...);\nvoid warnx(const char *, ...);\n#ifdef __cplusplus\n}\n#endif\n",
     "sched.h": "#pragma once\n#include <time.h>\nstruct sched_param { int sched_priority; };\n#define SCHED_OTHER 0\n#define SCHED_FIFO 1\n#define SCHED_RR 2\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint sched_yield(void);\nint sched_get_priority_max(int);\nint sched_get_priority_min(int);\n#ifdef __cplusplus\n}\n#endif\n",
-    "zlib.h": """#pragma once
-#define ZLIB_VERSION "1.3.1"
-#define ZLIB_VERNUM 0x1310
+    # xlocale/langinfo/wctype: libc++ __locale_dir/support/bsd_like.h
+    # (Apple path) needs locale_t + *_l functions and nl_langinfo.
+    "xlocale.h": """#pragma once
+#include <stddef.h>
+#include <locale.h>
+#include <wchar.h>
+#include <time.h>
+typedef struct _xlocale *locale_t;
+#define LC_ALL_MASK (1 << 0)
+#define LC_COLLATE_MASK (1 << 1)
+#define LC_CTYPE_MASK (1 << 2)
+#define LC_MONETARY_MASK (1 << 3)
+#define LC_NUMERIC_MASK (1 << 4)
+#define LC_TIME_MASK (1 << 5)
+#define LC_MESSAGES_MASK (1 << 6)
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef unsigned long uLong; typedef unsigned uInt; typedef unsigned char Bytef;
-const char *zlibVersion(void); uLong crc32(uLong, const Bytef *, uInt); uLong adler32(uLong, const Bytef *, uInt);
-int compress(Bytef *, uLong *, const Bytef *, uLong); int uncompress(Bytef *, uLong *, const Bytef *, uLong);
+locale_t newlocale(int, const char *, locale_t);
+void freelocale(locale_t);
+locale_t duplocale(locale_t);
+locale_t uselocale(locale_t);
+struct lconv *localeconv_l(locale_t);
+double strtod_l(const char *, char **, locale_t);
+float strtof_l(const char *, char **, locale_t);
+long double strtold_l(const char *, char **, locale_t);
+long strtol_l(const char *, char **, int, locale_t);
+unsigned long strtoul_l(const char *, char **, int, locale_t);
+long long strtoll_l(const char *, char **, int, locale_t);
+unsigned long long strtoull_l(const char *, char **, int, locale_t);
+int toupper_l(int, locale_t); int tolower_l(int, locale_t);
+int isalpha_l(int, locale_t); int isdigit_l(int, locale_t); int isalnum_l(int, locale_t);
+int isspace_l(int, locale_t); int isupper_l(int, locale_t); int islower_l(int, locale_t);
+int isprint_l(int, locale_t); int ispunct_l(int, locale_t); int isxdigit_l(int, locale_t);
+int iscntrl_l(int, locale_t); int isgraph_l(int, locale_t); int isblank_l(int, locale_t);
+int strcoll_l(const char *, const char *, locale_t);
+size_t strxfrm_l(char *, const char *, size_t, locale_t);
+int wcscoll_l(const wchar_t *, const wchar_t *, locale_t);
+size_t wcsxfrm_l(wchar_t *, const wchar_t *, size_t, locale_t);
+size_t strftime_l(char *, size_t, const char *, const struct tm *, locale_t);
+wint_t btowc_l(int, locale_t); int wctob_l(wint_t, locale_t);
+size_t mbrtowc_l(wchar_t *, const char *, size_t, mbstate_t *, locale_t);
+size_t wcrtomb_l(char *, wchar_t, mbstate_t *, locale_t);
+size_t mbsrtowcs_l(wchar_t *, const char **, size_t, mbstate_t *, locale_t);
+size_t wcsrtombs_l(char *, const wchar_t **, size_t, mbstate_t *, locale_t);
+int snprintf_l(char *, size_t, locale_t, const char *, ...);
+int asprintf_l(char **, locale_t, const char *, ...);
+int vasprintf_l(char **, locale_t, const char *, va_list);
+#ifdef __cplusplus
+}
+#endif
+#define MB_CUR_MAX_L(loc) 4
+""",
+    "langinfo.h": """#pragma once
+#include <xlocale.h>
+typedef int nl_item;
+#define CODESET 0
+#define D_T_FMT 1
+#define D_FMT 2
+#define T_FMT 3
+#define T_FMT_AMPM 4
+#define AM_STR 5
+#define PM_STR 6
+#define DAY_1 7
+#define DAY_2 8
+#define DAY_3 9
+#define DAY_4 10
+#define DAY_5 11
+#define DAY_6 12
+#define DAY_7 13
+#define ABDAY_1 14
+#define ABDAY_2 15
+#define ABDAY_3 16
+#define ABDAY_4 17
+#define ABDAY_5 18
+#define ABDAY_6 19
+#define ABDAY_7 20
+#define MON_1 21
+#define MON_2 22
+#define MON_3 23
+#define MON_4 24
+#define MON_5 25
+#define MON_6 26
+#define MON_7 27
+#define MON_8 28
+#define MON_9 29
+#define MON_10 30
+#define MON_11 31
+#define MON_12 32
+#define ABMON_1 33
+#define ABMON_2 34
+#define ABMON_3 35
+#define ABMON_4 36
+#define ABMON_5 37
+#define ABMON_6 38
+#define ABMON_7 39
+#define ABMON_8 40
+#define ABMON_9 41
+#define ABMON_10 42
+#define ABMON_11 43
+#define ABMON_12 44
+#define RADIXCHAR 50
+#define THOUSEP 51
+#define YESEXPR 52
+#define NOEXPR 53
+#define CRNCYSTR 54
+#ifdef __cplusplus
+extern "C" {
+#endif
+char *nl_langinfo(nl_item);
+char *nl_langinfo_l(nl_item, locale_t);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "wctype.h": """#pragma once
+#include <wchar.h>
+#include <xlocale.h>
+typedef unsigned int wctype_t;
+typedef int wctrans_t;
+#ifdef __cplusplus
+extern "C" {
+#endif
+int iswalnum(wint_t); int iswalpha(wint_t); int iswblank(wint_t); int iswcntrl(wint_t);
+int iswdigit(wint_t); int iswgraph(wint_t); int iswlower(wint_t); int iswprint(wint_t);
+int iswpunct(wint_t); int iswspace(wint_t); int iswupper(wint_t); int iswxdigit(wint_t);
+int iswctype(wint_t, wctype_t); wctype_t wctype(const char *);
+wint_t towlower(wint_t); wint_t towupper(wint_t);
+wint_t towctrans(wint_t, wctrans_t); wctrans_t wctrans(const char *);
+int iswalnum_l(wint_t, locale_t); int iswalpha_l(wint_t, locale_t); int iswblank_l(wint_t, locale_t);
+int iswcntrl_l(wint_t, locale_t); int iswdigit_l(wint_t, locale_t); int iswgraph_l(wint_t, locale_t);
+int iswlower_l(wint_t, locale_t); int iswprint_l(wint_t, locale_t); int iswpunct_l(wint_t, locale_t);
+int iswspace_l(wint_t, locale_t); int iswupper_l(wint_t, locale_t); int iswxdigit_l(wint_t, locale_t);
+int iswctype_l(wint_t, wctype_t, locale_t); wctype_t wctype_l(const char *, locale_t);
+wint_t towlower_l(wint_t, locale_t); wint_t towupper_l(wint_t, locale_t);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "dirent.h": """#pragma once
+#include <stddef.h>
+#include <sys/types.h>
+#define DT_UNKNOWN 0
+#define DT_FIFO 1
+#define DT_CHR 2
+#define DT_DIR 4
+#define DT_BLK 6
+#define DT_REG 8
+#define DT_LNK 10
+#define DT_SOCK 12
+#define DT_WHT 14
+struct dirent { ino_t d_ino; unsigned short d_reclen; unsigned char d_type; unsigned char d_namlen; char d_name[1024]; };
+typedef struct __dirstream DIR;
+#ifdef __cplusplus
+extern "C" {
+#endif
+DIR *opendir(const char *); DIR *fdopendir(int);
+struct dirent *readdir(DIR *); int readdir_r(DIR *, struct dirent *, struct dirent **);
+int closedir(DIR *); void rewinddir(DIR *); long telldir(DIR *); void seekdir(DIR *, long);
+int dirfd(DIR *); int scandir(const char *, struct dirent ***, int (*)(const struct dirent *), int (*)(const struct dirent **, const struct dirent **));
+int alphasort(const struct dirent **, const struct dirent **);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "syslog.h": """#pragma once
+#define LOG_EMERG 0
+#define LOG_ALERT 1
+#define LOG_CRIT 2
+#define LOG_ERR 3
+#define LOG_WARNING 4
+#define LOG_NOTICE 5
+#define LOG_INFO 6
+#define LOG_DEBUG 7
+#define LOG_PID 0x01
+#define LOG_CONS 0x02
+#define LOG_NDELAY 0x08
+#define LOG_DAEMON (3 << 3)
+#define LOG_USER (1 << 3)
+#ifdef __cplusplus
+extern "C" {
+#endif
+void openlog(const char *, int, int); void closelog(void);
+void syslog(int, const char *, ...); int setlogmask(int);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "mach/mach_host.h": """#pragma once
+#include <mach/mach_types.h>
+#include <mach/host_info.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+mach_port_t mach_host_self(void);
+kern_return_t host_statistics(host_t, host_flavor_t, host_info_t, mach_msg_type_number_t *);
+kern_return_t host_statistics64(host_t, host_flavor_t, host_info64_t, mach_msg_type_number_t *);
+kern_return_t host_info(host_t, host_flavor_t, host_info_t, mach_msg_type_number_t *);
+kern_return_t host_page_size(host_t, vm_size_t *);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "mach/mach.h": """#pragma once
+#include <mach/mach_types.h>
+#include <mach/mach_host.h>
+#include <mach/mach_time.h>
+#include <mach/mach_traps.h>
+#include <mach/message.h>
+""",
+    "alloca.h": "#pragma once\n#include <stddef.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid *alloca(size_t);\n#ifdef __cplusplus\n}\n#endif\n",
+    "pwd.h": """#pragma once
+#include <stddef.h>
+#include <sys/types.h>
+struct passwd { char *pw_name; char *pw_passwd; uid_t pw_uid; gid_t pw_gid; long pw_change; char *pw_class; char *pw_gecos; char *pw_dir; char *pw_shell; long pw_expire; int pw_fields; };
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct passwd *getpwuid(uid_t); struct passwd *getpwnam(const char *);
+int getpwuid_r(uid_t, struct passwd *, char *, size_t, struct passwd **);
+int getpwnam_r(const char *, struct passwd *, char *, size_t, struct passwd **);
+struct passwd *getpwent(void); void setpwent(void); void endpwent(void);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "mach/vm_page_size.h": """#pragma once
+#include <mach/mach_types.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern vm_size_t vm_page_size;
+extern vm_size_t vm_kernel_page_size;
+#ifdef __cplusplus
+}
+#endif
+#define PAGE_SIZE 16384
+#define PAGE_MASK (PAGE_SIZE - 1)
+#define PAGE_SHIFT 14
+""",
+    # dispatch: minimal libdispatch surface used by tu_knl_darwin.cc
+    # (memory-pressure source + dispatch_after_f). Real libdispatch
+    # ships in libSystem; declarations only, no blocks API.
+    "dispatch/dispatch.h": """#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/qos.h>
+typedef struct dispatch_queue_s *dispatch_queue_t;
+typedef struct dispatch_source_s *dispatch_source_t;
+typedef struct dispatch_semaphore_s *dispatch_semaphore_t;
+typedef struct dispatch_group_s *dispatch_group_t;
+typedef const struct dispatch_source_type_s *dispatch_source_type_t;
+typedef unsigned long dispatch_once_t;
+typedef unsigned long long dispatch_time_t;
+typedef void (*dispatch_function_t)(void *);
+#define DISPATCH_TIME_NOW 0ULL
+#define DISPATCH_TIME_FOREVER (~0ULL)
+#define NSEC_PER_SEC 1000000000ULL
+#define USEC_PER_SEC 1000000ULL
+#define NSEC_PER_USEC 1000ULL
+#define DISPATCH_QUEUE_PRIORITY_HIGH 2
+#define DISPATCH_QUEUE_PRIORITY_DEFAULT 0
+#define DISPATCH_QUEUE_PRIORITY_LOW (-2)
+#define DISPATCH_QUEUE_PRIORITY_BACKGROUND (-32768)
+#define DISPATCH_SOURCE_TYPE_MEMORYPRESSURE ((dispatch_source_type_t)0x1)
+#define DISPATCH_MEMORYPRESSURE_NORMAL 0x01
+#define DISPATCH_MEMORYPRESSURE_WARN 0x02
+#define DISPATCH_MEMORYPRESSURE_CRITICAL 0x04
+#ifdef __cplusplus
+extern "C" {
+#endif
+dispatch_queue_t dispatch_get_global_queue(long, unsigned long);
+dispatch_queue_t dispatch_get_main_queue(void);
+dispatch_queue_t dispatch_queue_create(const char *, void *);
+dispatch_time_t dispatch_time(dispatch_time_t, long long);
+void dispatch_once_f(dispatch_once_t *, void *, dispatch_function_t);
+void dispatch_async_f(dispatch_queue_t, void *, dispatch_function_t);
+void dispatch_sync_f(dispatch_queue_t, void *, dispatch_function_t);
+void dispatch_after_f(dispatch_time_t, dispatch_queue_t, void *, dispatch_function_t);
+dispatch_source_t dispatch_source_create(dispatch_source_type_t, uintptr_t, unsigned long, dispatch_queue_t);
+void dispatch_source_set_event_handler_f(dispatch_source_t, dispatch_function_t);
+void dispatch_source_set_cancel_handler_f(dispatch_source_t, dispatch_function_t);
+void dispatch_activate(dispatch_source_t);
+void dispatch_resume(void *); void dispatch_suspend(void *);
+void dispatch_source_cancel(dispatch_source_t);
+unsigned long dispatch_source_get_data(dispatch_source_t);
+dispatch_semaphore_t dispatch_semaphore_create(long);
+long dispatch_semaphore_wait(dispatch_semaphore_t, dispatch_time_t);
+long dispatch_semaphore_signal(dispatch_semaphore_t);
+void dispatch_retain(void *); void dispatch_release(void *);
+void dispatch_main(void);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "utime.h": """#pragma once
+#include <time.h>
+struct utimbuf { time_t actime; time_t modtime; };
+#ifdef __cplusplus
+extern "C" {
+#endif
+int utime(const char *, const struct utimbuf *);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "sys/qos.h": """#pragma once
+typedef enum {
+  QOS_CLASS_USER_INTERACTIVE = 0x21,
+  QOS_CLASS_USER_INITIATED = 0x19,
+  QOS_CLASS_DEFAULT = 0x15,
+  QOS_CLASS_UTILITY = 0x11,
+  QOS_CLASS_BACKGROUND = 0x09,
+  QOS_CLASS_UNSPECIFIED = 0x00
+} qos_class_t;
+#define QOS_MIN_RELATIVE_PRIORITY (-15)
+""",
+    "zlib.h": """#pragma once
+#include <stddef.h>
+#define ZLIB_VERSION "1.3.1"
+#define ZLIB_VERNUM 0x1310
+#define Z_NULL 0
+#define Z_NO_FLUSH 0
+#define Z_PARTIAL_FLUSH 1
+#define Z_SYNC_FLUSH 2
+#define Z_FULL_FLUSH 3
+#define Z_FINISH 4
+#define Z_BLOCK 5
+#define Z_OK 0
+#define Z_STREAM_END 1
+#define Z_NEED_DICT 2
+#define Z_ERRNO (-1)
+#define Z_STREAM_ERROR (-2)
+#define Z_DATA_ERROR (-3)
+#define Z_MEM_ERROR (-4)
+#define Z_BUF_ERROR (-5)
+#define Z_VERSION_ERROR (-6)
+#define Z_NO_COMPRESSION 0
+#define Z_BEST_SPEED 1
+#define Z_BEST_COMPRESSION 9
+#define Z_DEFAULT_COMPRESSION (-1)
+#define Z_FILTERED 1
+#define Z_HUFFMAN_ONLY 2
+#define Z_RLE 3
+#define Z_FIXED 4
+#define Z_DEFAULT_STRATEGY 0
+#define Z_BINARY 0
+#define Z_TEXT 1
+#define Z_ASCII 1
+#define Z_UNKNOWN 2
+#define Z_DEFLATED 8
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef unsigned char Byte; typedef unsigned char Bytef;
+typedef unsigned int uInt; typedef unsigned int uIntf;
+typedef unsigned long uLong; typedef unsigned long uLongf;
+typedef void *voidpf; typedef void *voidp;
+typedef struct z_stream_s {
+  const Bytef *next_in; uInt avail_in; uLong total_in;
+  Bytef *next_out; uInt avail_out; uLong total_out;
+  char *msg; void *state;
+  voidpf (*zalloc)(voidpf, uInt, uInt); void (*zfree)(voidpf, voidpf); voidpf opaque;
+  int data_type; uLong adler; uLong reserved;
+} z_stream;
+typedef z_stream *z_streamp;
+typedef struct gz_header_s {
+  int text; uLong time; int xflags; int os;
+  Bytef *extra; uInt extra_len; uInt extra_max;
+  Bytef *name; uInt name_max; Bytef *comment; uInt comm_max;
+  int hcrc; int done;
+} gz_header;
+typedef gz_header *gz_headerp;
+typedef struct gzFile_s *gzFile;
+const char *zlibVersion(void); unsigned long zlibCompileFlags(void);
+uLong crc32(uLong, const Bytef *, uInt); uLong adler32(uLong, const Bytef *, uInt);
+uLong crc32_combine(uLong, uLong, long); uLong adler32_combine(uLong, uLong, long);
+int compress(Bytef *, uLongf *, const Bytef *, uLong);
+int compress2(Bytef *, uLongf *, const Bytef *, uLong, int);
+uLong compressBound(uLong);
+int uncompress(Bytef *, uLongf *, const Bytef *, uLong);
+int deflateInit_(z_streamp, int, const char *, int);
+int deflateInit2_(z_streamp, int, int, int, int, int, const char *, int);
+int deflate(z_streamp, int); int deflateEnd(z_streamp);
+int deflateReset(z_streamp); int deflateParams(z_streamp, int, int);
+int deflateBound(z_streamp, uLong); int deflateSetHeader(z_streamp, gz_headerp);
+int inflateInit_(z_streamp, const char *, int);
+int inflateInit2_(z_streamp, int, const char *, int);
+int inflate(z_streamp, int); int inflateEnd(z_streamp);
+int inflateReset(z_streamp); int inflateGetHeader(z_streamp, gz_headerp);
+#define deflateInit(strm, level) deflateInit_((strm), (level), ZLIB_VERSION, (int)sizeof(z_stream))
+#define deflateInit2(strm, level, method, windowBits, memLevel, strategy) deflateInit2_((strm), (level), (method), (windowBits), (memLevel), (strategy), ZLIB_VERSION, (int)sizeof(z_stream))
+#define inflateInit(strm) inflateInit_((strm), ZLIB_VERSION, (int)sizeof(z_stream))
+#define inflateInit2(strm, windowBits) inflateInit2_((strm), (windowBits), ZLIB_VERSION, (int)sizeof(z_stream))
+gzFile gzopen(const char *, const char *); gzFile gzdopen(int, const char *);
+int gzread(gzFile, void *, unsigned); int gzwrite(gzFile, const void *, unsigned);
+int gzclose(gzFile); int gzclose_r(gzFile); int gzclose_w(gzFile);
+int gzflush(gzFile, int); int gzseek(gzFile, long, int); long gztell(gzFile);
+int gzeof(gzFile); int gzgetc(gzFile); int gzputc(gzFile, int);
+char *gzgets(gzFile, char *, int); int gzputs(gzFile, const char *);
+int gzprintf(gzFile, const char *, ...);
+const char *gzerror(gzFile, int *); void gzclearerr(gzFile);
+int gzsetparams(gzFile, int, int); int gzbuffer(gzFile, unsigned);
+const char *zError(int);
 #ifdef __cplusplus
 }
 #endif
@@ -790,17 +1753,23 @@ def stub_dylib(out: Path, install_name: str, symbols, data_symbols=()):
     asm = out.with_suffix(".s")
     lines = [".text"]
     def norm(s):
-        return s if s.startswith("_") or s == "dyld_stub_binder" else "_" + s
+        # Entries are C/C++ symbol names; Mach-O adds one leading "_"
+        # (printf->_printf, __error->___error, _Znwm->__Znwm,
+        # _NSGetExecutablePath->__NSGetExecutablePath). Exceptions are
+        # already-Mach-O names: dyld_stub_binder and _OBJC_* classes.
+        if s == "dyld_stub_binder" or s.startswith("_OBJC"):
+            return s
+        return "_" + s
     seen = set()
     symbols = [s for s in symbols if not (norm(s) in seen or seen.add(norm(s)))]
     data_symbols = [s for s in data_symbols if norm(s) not in seen]
     for s in symbols:
-        name = s if s.startswith("_") or s == "dyld_stub_binder" else "_" + s
+        name = norm(s)
         lines.append(f".globl {name}\n{name}: ret")
     if data_symbols:
         lines.append(".data")
         for s in data_symbols:
-            name = s if s.startswith("_") else "_" + s
+            name = norm(s)
             lines.append(f".globl {name}\n{name}: .quad 0")
     asm.write_text("\n".join(lines) + "\n")
     obj = out.with_suffix(".o")
@@ -821,6 +1790,7 @@ def stub_dylib(out: Path, install_name: str, symbols, data_symbols=()):
 def main():
     sysroot = Path(sys.argv[1]).resolve()
     fakeroot = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+    llvm_src = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
     inc = sysroot / "usr/include"
     inc.mkdir(parents=True, exist_ok=True)
     # Link existing xnu fakeroot headers (open-source xnu surface).
@@ -836,17 +1806,40 @@ def main():
                     d2 = dst / sub.name
                     if not d2.exists() and not d2.is_symlink():
                         d2.symlink_to(sub)
+            elif entry.name == "mach" and entry.is_dir():
+                # real dir + per-entry links so we can add mach_host.h/mach.h
+                if dst.is_symlink():
+                    dst.unlink()
+                dst.mkdir(exist_ok=True)
+                for sub in sorted(entry.iterdir()):
+                    d2 = dst / sub.name
+                    if not d2.exists() and not d2.is_symlink():
+                        d2.symlink_to(sub)
             elif not dst.exists() and not dst.is_symlink():
                 dst.symlink_to(entry)
+    # fakeroot sys/unistd.h includes <_types/_uint64_t.h>
+    types_link = inc / "_types"
+    if not types_link.exists() and not types_link.is_symlink():
+        types_link.symlink_to("sys/_types")
+    # fakeroot lacks _uint32_t.h/_uint64_t.h (sys/unistd.h includes them)
+    for bits in (32, 64):
+        stub = inc / f"sys/_types/_uint{bits}_t.h"
+        if not stub.exists():
+            stub.write_text(
+                "#pragma once\n"
+                f"typedef unsigned {'int' if bits == 32 else 'long long'} __uint{bits}_t;\n")
     (inc / "arpa").mkdir(exist_ok=True)
     (inc / "arpa/inet.h").write_text(
-        "#pragma once\n#include <stdint.h>\n"
+        "#pragma once\n#include <sys/types.h>\n#include <sys/_endian.h>\n"
+        "#undef htons\n#undef ntohs\n#undef htonl\n#undef ntohl\n"
+        "typedef unsigned short in_port_t;\nstruct in_addr;\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
-        "uint16_t htons(uint16_t); uint16_t ntohs(uint16_t);\n"
-        "uint32_t htonl(uint32_t); uint32_t ntohl(uint32_t);\n"
+        "unsigned short htons(unsigned short); unsigned short ntohs(unsigned short);\n"
+        "unsigned int htonl(unsigned int); unsigned int ntohl(unsigned int);\n"
         "int inet_pton(int, const char *, void *);\n"
         "const char *inet_ntop(int, const void *, char *, unsigned);\n"
-        "unsigned inet_addr(const char *); char *inet_ntoa(struct in_addr);\n"
+        "unsigned int inet_addr(const char *); char *inet_ntoa(struct in_addr);\n"
+        "int inet_aton(const char *, struct in_addr *);\n"
         "#ifdef __cplusplus\n}\n#endif\n")
     # fakeroot sys/_types.h includes <sys/_pthread/_pthread_types.h>, absent there
     pt = inc / "sys/_pthread"
@@ -861,12 +1854,85 @@ def main():
     if not mach_o.exists() and clt_mach_o.is_dir():
         mach_o.symlink_to(clt_mach_o)
     for name, text in HEADERS.items():
-        (inc / name).write_text(text)
-    # Minimal C++ header dir so clang++ sanity probes pass; real libc++
-    # headers are not available on this host.
+        target = inc / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink():
+            target.unlink()
+        target.write_text(text)
     cxx = inc / "c++/v1"
     cxx.mkdir(parents=True, exist_ok=True)
-    (cxx / "version").write_text("#pragma once\n#define _LIBCPP_VERSION 190000\n")
+    libcxx_inc = llvm_src / "libcxx/include" if llvm_src else None
+    if libcxx_inc and libcxx_inc.is_dir():
+        # Real libc++ headers from the official llvm-project checkout,
+        # symlinked (not copied) so provenance stays auditable via
+        # `git -C <llvm-src> rev-parse HEAD`. Skip build-system files.
+        for entry in sorted(libcxx_inc.iterdir()):
+            if entry.name in ("CMakeLists.txt", "__config_site.in"):
+                continue
+            dst = cxx / entry.name
+            if dst.is_symlink() or dst.is_file():
+                dst.unlink()
+            elif dst.exists():
+                continue
+            dst.symlink_to(entry)
+        libcxxabi_inc = llvm_src / "libcxxabi/include"
+        if libcxxabi_inc.is_dir():
+            for name in ("cxxabi.h", "__cxxabi_config.h"):
+                src = libcxxabi_inc / name
+                if src.is_file():
+                    dst = cxx / name
+                    if dst.is_symlink() or dst.is_file():
+                        dst.unlink()
+                    dst.symlink_to(src)
+        # __config_site is normally generated by libc++ CMake from
+        # __config_site.in; generate the Apple-ABI equivalent here:
+        # ABI v1 / inline namespace __1 (matches shipped libc++.1.dylib
+        # mangling), pthread API, no vendor availability annotations
+        # (target is the newest macOS, nothing to gate), hardening off
+        # so no __libcpp_verbose_abort link surface is introduced.
+        (cxx / "__config_site").write_text(
+            "#pragma once\n"
+            "/* generated by make-gpu-sysroot.py from libcxx __config_site.in */\n"
+            "#define _LIBCPP_ABI_VERSION 1\n"
+            "#define _LIBCPP_ABI_NAMESPACE __1\n"
+            "#define _LIBCPP_ABI_NAMESPACE_LEN 3\n"
+            "#define _LIBCPP_ABI_FORCE_ITANIUM 0\n"
+            "#define _LIBCPP_ABI_FORCE_MICROSOFT 0\n"
+            "#define _LIBCPP_HAS_THREADS 1\n"
+            "#define _LIBCPP_HAS_MONOTONIC_CLOCK 1\n"
+            "#define _LIBCPP_HAS_MUSL_LIBC 0\n"
+            "#define _LIBCPP_HAS_THREAD_API_PTHREAD 1\n"
+            "#define _LIBCPP_HAS_THREAD_API_EXTERNAL 0\n"
+            "#define _LIBCPP_HAS_THREAD_API_WIN32 0\n"
+            "#define _LIBCPP_HAS_THREAD_API_C11 0\n"
+            "#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0\n"
+            "#define _LIBCPP_HAS_FILESYSTEM 1\n"
+            "#define _LIBCPP_HAS_RANDOM_DEVICE 1\n"
+            "#define _LIBCPP_HAS_LOCALIZATION 1\n"
+            "#define _LIBCPP_HAS_UNICODE 1\n"
+            "#define _LIBCPP_HAS_WIDE_CHARACTERS 1\n"
+            "#define _LIBCPP_HAS_TIME_ZONE_DATABASE 0\n"
+            "#define _LIBCPP_INSTRUMENTED_WITH_ASAN 0\n"
+            "#define _LIBCPP_HARDENING_MODE_DEFAULT _LIBCPP_HARDENING_MODE_NONE\n"
+            "#define _LIBCPP_ASSERTION_SEMANTIC_DEFAULT _LIBCPP_ASSERTION_SEMANTIC_IGNORE\n"
+            "#define _LIBCPP_LIBC_PICOLIBC 0\n"
+            "#define _LIBCPP_LIBC_NEWLIB 0\n"
+            "#define _LIBCPP_LIBC_LLVM_LIBC 0\n")
+        # Second CMake-generated header: __assert includes
+        # <__assertion_handler> (upstream copies a vendor file via
+        # LIBCXX_ASSERTION_HANDLER_FILE). Equivalent default handler
+        # routing to __libcpp_verbose_abort; with hardening NONE it is
+        # never expanded into a link dependency.
+        (cxx / "__assertion_handler").write_text(
+            "#pragma once\n"
+            "/* generated by make-gpu-sysroot.py (CMake LIBCXX_ASSERTION_HANDLER_FILE equivalent) */\n"
+            "#include <__verbose_abort>\n"
+            "#define _LIBCPP_ASSERTION_HANDLER(message) _LIBCPP_VERBOSE_ABORT(\"%s\", message)\n")
+        print(f"libc++ headers linked from {libcxx_inc}")
+    else:
+        # Minimal C++ header dir so clang++ sanity probes pass when no
+        # llvm-project checkout is supplied.
+        (cxx / "version").write_text("#pragma once\n#define _LIBCPP_VERSION 190000\n")
 
     lib = sysroot / "usr/lib"
     stub_dylib(lib / "libSystem.B.dylib", "/usr/lib/libSystem.B.dylib",
