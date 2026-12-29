@@ -102,19 +102,7 @@ jobs:
           cd unixnu-deps/UniXNU
           ./unixnu build kernel -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" 2>&1 | tee "$RUNNER_TEMP/kernel.log"
           exit "${PIPESTATUS[0]}"
-      - name: Build payload + userdata (dry-run default) + bootimg
-        if: steps.kernel.outcome == 'success'
-        continue-on-error: true
-        env:
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-        run: |
-          set -euo pipefail
-          cd unixnu-deps/UniXNU
-          ./unixnu build payload -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID" 2>&1 | tee "$RUNNER_TEMP/payload.log"
-          UD_ARGS=(--dry-run); [ "${{ inputs.build_userdata }}" = "true" ] && UD_ARGS=()
-          ./unixnu build userdata -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" "${UD_ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/userdata.log"
-          ./unixnu bootimg -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" --uefi "$GITHUB_WORKSPACE/unixnu-deps/uefi-enuma" 2>&1 | tee "$RUNNER_TEMP/bootimg.log"
-      - name: Upload logs + images (short retention images are per-device)
+      - name: Upload logs only (compile-only, no chip-id artifacts)
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
@@ -124,6 +112,3 @@ jobs:
           path: |
             ${{ runner.temp }}/*.log
             ${{ runner.temp }}/status.json
-            out/enuma/*/*/boot/boot.img
-            out/enuma/*/*/payload/payload.img
-            out/enuma/*/*/kernel/kernel.macho
