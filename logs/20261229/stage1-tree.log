@@ -1,0 +1,3 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules /home/builder/unixnu-enuma-macos/repos/UniXNU
+== tree /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree

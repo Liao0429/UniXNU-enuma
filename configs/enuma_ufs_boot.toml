@@ -31,10 +31,10 @@ archives = [
   "build-virtio-mmio-bindings.py --component RamBlock --directory build/ram-block",
   "build-enuma-ram-block-store.py",
   "component:ShengUfs",
-  "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/scripts/build-enuma-verified-block-dispatch.py",
+  "device:scripts/build-enuma-verified-block-dispatch.py",
   "build-enuma-platform-power.py --inputs build/sheng-platform-power/inputs.json",
-  "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/scripts/replace-sheng-ufs-r64.sh",
-  "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/scripts/build-enuma-verified-root-archive.py --with-probe",
+  "device:scripts/replace-sheng-ufs-r64.sh",
+  "device:scripts/build-enuma-verified-root-archive.py --with-probe",
 ]
 
 [device_tree]

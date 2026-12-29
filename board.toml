@@ -45,9 +45,9 @@ archives = [
   "build-enuma-ufs-observe.py",
   # Explicit local donor/reference/manifest hashes; absent inputs fail closed.
   "build-enuma-platform-power.py --inputs build/sheng-platform-power/inputs.json",
-  "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/scripts/replace-sheng-ufs-r64.sh",
+  "device:scripts/replace-sheng-ufs-r64.sh",  # was author-local absolute path
   # Two independently verified owner-policy reports are supplied through the environment.
-  "/mnt/d/Code/PortingiOS/enuma/UniXNU-enuma/scripts/build-enuma-verified-root-archive.py",
+  "device:scripts/build-enuma-verified-root-archive.py",  # was author-local absolute path
 ]
 
 [device_tree]
@@ -169,3 +169,246 @@ boot_partition_bytes = 201326592
 
 [package.defconfig]
 "ipados-17.7.11-21H461" = "enuma_defconfig"
+"macos-27.3-26C5035r" = "enuma_macos_defconfig"
+
+# ============================================================================
+# macOS 27.3 (26C5035r) override -- selected via `--os macos-27`
+# Added 2026-12-29 stage1, structure from pipa board.toml macOS override
+# (7HE-W0R1D/UniXNU-pipa-macos27 @ de805df) with enuma board values:
+# CSOT NT36523 2560x1600@120 panel (portrait 1600x2560 in package/display),
+# KTZ8866 backlight, NT36523 touch, 8xCS35L41+Halo audio (pipa: 4xAW88261),
+# QCA6390, PM8150B+BQ25970, 8 GiB DRAM (base dram_size 0x200000000),
+# boot slot 192 MiB (201326592 B). NOT boot-tested; driver package port
+# (PipaSwPac/display/audio/...) is stage2. See docs/macos27-stage1.md.
+# ============================================================================
+[os_overrides."macos-27.3-26C5035r"]
+remove = [
+  "payload.trust_cache_sha256",
+  "payload.adt.ipad_identity",
+  "payload.adt.packed_data_ramdisk",
+]
+
+[os_overrides."macos-27.3-26C5035r".os]
+ios_version = "27.0"
+
+[os_overrides."macos-27.3-26C5035r".components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "VerifiedRoot",
+  "VirtioMmioBlock",
+  "RamBlock",
+  "GopFramebuffer",
+  "SoftwareAES",
+  "AppleKeyStoreState",
+  "ShengHidInput",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "AdrenoFirmware",
+  "ArmSmmu4K",
+  "AirNir",
+]
+
+[os_overrides."macos-27.3-26C5035r".kernel]
+defconfig = "enuma_macos_defconfig"
+# Whole-array replace: base [kernel] keeps ipados.config for iPadOS17;
+# macOS profile has only macos.config, so fragments are replaced here.
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8250.config",
+  "os:configs/macos.config",
+]
+# Whole-array replace: base series is xnu-10063 (iPadOS17, incl. device
+# os-series XnuPrelink ABI patches); macOS is xnu-12377, device series is
+# patches/xnu-12377/series (SW-PAC trio + 4K VA, see that file).
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  # NOTE: device:patches/xnu/series deliberately omitted (pipa includes it
+  # because theirs is comment-only; enuma's holds 16 iPadOS17/xnu-10063
+  # board patches that do not apply to xnu-12377). Board macOS patches
+  # belong in patches/xnu-12377/series.
+  "device:patches/xnu-12377/series",
+]
+# Whole-table archives replace (no author-local absolute paths anywhere).
+# Script names are the pipa macOS builders = port targets for stage2;
+# enuma iPadOS17 counterparts exist but are arm64-ios17 ABI and must be
+# retargeted, not substituted as-is:
+#   build-pipa-armcpu.py     <- component ArmCpu + sleep/idle hook install
+#   build-pipa-ufs.py        <- ShengUfs r64 line (scripts/replace-sheng-ufs-r64.sh)
+#   build-link-stubs.py      <- port from pipa (package/LinkStubs.c)
+#   build-platform-power.py  <- scripts/build-enuma-platform-power.py (+inputs.json)
+#   build-verified-root-key.py <- scripts/build-enuma-verified-root-archive.py
+#   build-adreno650.py       <- package/gpu EnumaGpuAccelerator/A650Zap
+#   build-pipa-ath11k.py     <- scripts/build-enuma-ath11k-wifi.py (enuma bdwlan)
+#   build-gop-legacy-display.py <- package/display+touch+audio, PipaSwPac Tier2/3,
+#                               ShengHidInput, AppleKeyStoreState (largest port)
+# Present today: build-corecrypto-14.py, build-libpthread-kernel.py,
+# build-fileset-release-reference.py (UniXNU main scripts), component:*.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "build-pipa-armcpu.py",
+  "build-libpthread-kernel.py",
+  "build-pipa-ufs.py",
+  "build-link-stubs.py",
+  "build-platform-power.py",
+  "build-verified-root-key.py",
+  "build-adreno650.py",
+  "build-pipa-ath11k.py",
+  "build-gop-legacy-display.py",
+  "build-fileset-release-reference.py --tree .",
+]
+
+[os_overrides."macos-27.3-26C5035r".kernel.embedded_components]
+ArmCpu = "build-pipa-armcpu.py"
+RamBlock = "build-pipa-ufs.py"
+VirtioMmioBlock = "build-pipa-ufs.py"
+SoftwareAES = "build-gop-legacy-display.py"
+AppleKeyStoreState = "build-gop-legacy-display.py"
+ShengHidInput = "build-gop-legacy-display.py"
+
+[os_overrides."macos-27.3-26C5035r".payload]
+timeout = 1
+# Payload slimming: pipa macOS size_mib=224 cannot fit enuma boot slot
+# 192 MiB (201326592 B). Fixed boot.img overhead measured on enuma iPadOS
+# candidate = 2179072 B (1 header page + 531 kernel pages, docs/
+# payload-shrink-plan.md), so max integer size_mib = 189
+# (boot.img = 200359936 B, margin 966656 B; re-measure kernel segment
+# after firmware build, FD size may differ). Content must stay <=95% of
+# 189 MiB = 188.4 MiB (payload.py gate); iPadOS content was 124.6 MiB at
+# size_mib=160. Slimming levers if macOS content exceeds that, in order:
+# tools=false (below), drop camera/DP/modem drivers (defconfig already
+# CAMERA=n DP=n), move gpu addon + Data seed out of payload to userdata
+# windows, strip runtime addons. Never exceed 189 without a boot_b/
+# userdata payload relocation design.
+size_mib = 189
+tools = false
+title = "Xiaomi Pad 5 Pro 5G (enuma): macOS 27.3 (26C5035r)"
+# Generic macOS/SM8250 args copied from pipa; board args renamed pipa-* ->
+# enuma-* as the contract the stage2 driver port must parse (or alias).
+# Dropped vs pipa: enuma-kbd/enuma-pen (keyboard/pen-charger unverified on
+# enuma), pipa-fastcharge/wcd9380/sensors/sleep/venus opt-ins (add back
+# per-driver during bring-up). vsync=60 for bring-up; panel is 120 Hz,
+# raise only after display driver proves 120 Hz scanout. Command line
+# 963 bytes, under DarwinBoot 1000-byte limit.
+kernel_args = [
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "-no_slto_panic",
+  "use_contiguous_hint=0",
+  "vc-text=1",
+  "apfs-boot-shim=1",
+  "acm_fastsim=1",
+  "timebase-hz=24000000",
+  "timebase-user=1",
+  "sw-pac=canonical",
+  "sw-pac-rewrite=1",
+  "cs-lazy=1",
+  "arm64_maxoffset=0x7ffe000000",
+  "boot-payload-release=1",
+  "armcpu-edge=1",
+  "native-ufs-root=1",
+  "native-ufs-root-noverify=1",
+  "sheng-data-persist=2",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-retire=1",
+  "fb-half=2",
+  "offline-key-events=1",
+  "sheng-aks=1",
+  "offline-hid-input=1",
+  "offline-hid-home=1",
+  "vsync=60",
+  "vsync-fixed=1",
+  "smp=1",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "enuma-cpufreq=1",
+  "enuma-touch=5",
+  "enuma-buttons=1",
+  "enuma-battery=1",
+  "enuma-wifi=5",
+  "enuma-display=4",
+  "enuma-backlight=1",
+  "enuma-bt=4",
+  "enuma-audio=1",
+  "enuma-usb=5",
+  "enuma-usbc=4",
+  "enuma-thermal=1",
+  "enuma-gpu=12",
+  "gpu-addon=1",
+  "gpu-bundle-system=1",
+  "fb-gpu=1",
+  "sheng-disable-watchdogd=1",
+  "wdt=-1",
+  "ci-mps=0",
+]
+
+[os_overrides."macos-27.3-26C5035r".payload.install]
+title = "Initialize macOS Data and boot"
+confirm = "Erase macOS Data and initialize it from this installation seed?"
+confirm_titles = ["Initialize Data and boot"]
+confirm_args = ["data-reset=1"]
+
+[os_overrides."macos-27.3-26C5035r".adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+"kern.maxvnodes" = 66560
+
+[os_overrides."macos-27.3-26C5035r".adt.product.u32]
+# enuma 2560x1600 rectangular panel, no notch/rounded corners.
+"partially-occluded-display" = 0
+"has-round-cornered-mac-display" = 0
+
+[os_overrides."macos-27.3-26C5035r".payload.adt]
+# T6050 chip ID for Mac17,11 (UniXNU macos profile.toml).
+chip_id = "6050"
+# 0x170000000 = 5.75 GiB owned window, pipa-proven macOS value on same
+# SM8250; enuma DRAM is 8 GiB (0x80000000..0x280000000 span with reserved
+# holes, see dts/enuma.dts). TODO(stage2): re-derive from enuma UEFI
+# memory map; base iPadOS owned_memory_size 0xaa000000 was diagnostic only.
+owned_memory_size = "0x170000000"
+owned_memory_excluded_ranges = 64
+loader_inputs = true
+owned_memory_outside_ranges = 64
+# OS volume UUID from UniXNU profiles/os/macos-27.3-26C5035r/profile.toml [root].
+root_match_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
+macos_identity = true
+
+[os_overrides."macos-27.3-26C5035r".payload.runtime]
+tool = "scripts/build-boot-runtime.py"
+target = "macos27"
+build = "26C5035r"
+gpu_addon = true
+# Data seed: scripts/make-macos-data-seed.py (UniXNU main) must generate an
+# enuma seed and its UUID must replace CONFIG_XNU_OWNER_DATA_VOLUME_UUID
+# in configs/enuma_macos_defconfig (currently pipa placeholder). Seed
+# generation needs the macOS OS image + hdiutil-class tooling; not done
+# in stage1 (no fetch/build), tracked as external dependency.
+data_seed_tool = "scripts/make-macos-data-seed.py"
+skip_setup = false
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+# userdata ~225.8 GiB (256 GB model, stage1b estimate; LBA geometry still
+# TODO -- no [userdata] table until enuma GPT is measured on device).
+# Windows: OS ~10.9 + SystemOS ~2.4 + App ~0.05 + 1 GiB log + Data 180
+# = ~194.4 GiB <= 225.8 GiB with margin. Re-plan after GPT measurement.
+data_gib = 180
+boot_shims = true
+audio_target = "arm64e-apple-macos27.0"
+wifi_target = "macos27"
+bluetooth_target = "macos27"
+wifi_bin_prefix = "bin"
+
+[os_overrides."macos-27.3-26C5035r".bootimg]
+template = false

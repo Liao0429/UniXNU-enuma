@@ -1,0 +1,47 @@
+# Device XNU 12377 patches for Xiaomi Pad 5 Pro 5G (enuma, SM8250-AC, ARMv8.2-A, no FEAT_PAuth).
+# Copied verbatim 2026-12-29 (macOS stage1) from 7HE-W0R1D/UniXNU-pipa-macos27
+# patches/xnu-12377/ @ de805df; same silicon + same macOS 27.3/xnu-12377 target.
+# Applied AFTER arch:patches/xnu/series, soc:patches/xnu-12377/series and
+# os:patches/xnu/series (see board.toml macOS os_overrides patch_series).
+# NOTE: pipa_* symbol names are kept verbatim on purpose: the Tier2/3 SW-PAC
+# package code (pipa package/PipaSwPac.cpp + PipaSwPacPatcher) that provides
+# pipa_swpac_* must be ported as-is first; rename to enuma_* only together
+# with that package, never in the patches alone.
+#
+# Direct use (generic SM8250/macOS/SW-PAC, no pipa board values):
+#   01-03 SW-PAC trio (config/keys, canonical pointers, sleh trap hook)
+#   04 macOS 4K 512GiB user VA, 05 lockdown sysctl, 06 SMP cpu_ttep clean
+#   08 decmpfs SW-PAC verify, 09-12+17 SW-PAC CS-ready/Tier2 gates
+#   16 no GPU carveout (Adreno), 21 root volume display name,
+#   23 compressor free reserve 4K
+# Keep verbatim, port/rename with driver package (hooks inert until installer):
+#   13 sampling profiler (PipaProf.c, off by default), 14+22 core preference/pull
+#   (kern.pipa_slow_cores=0 default = no-op; enuma 4xA55+4xA77 same topology)
+#   15 platform sleep hook, 18 PSCI idle hook (NULL hook = WFI until ArmCpu
+#   port installs them; pipa build-pipa-armcpu.py is the reference)
+#   19 bluetoothd H4 PAC guard fix (needed only with os bt patch + SW-PAC)
+# Skipped:
+#   07-trace-gpubundles-open-cs.patch (565-line diagnostic trace, pipa GPU
+#   bundle names; re-add adapted only if GPU CS debugging is needed)
+01-sw-pac-config-and-keys.patch
+02-sw-pac-canonical-pointers.patch
+03-sw-pac-sleh-synchronous.patch
+04-macos-4k-512g-user-va.patch
+05-macos-lockdown-mode-state-public.patch
+06-smp-clean-cpu-ttep.patch
+08-decmpfs-swpac-verify-clean.patch
+09-swpac-skip-vmtc-revalidate.patch
+10-swpac-cs-ready-reasons.patch
+11-swpac-cs-ready-managed-pages.patch
+12-swpac-main-header-va.patch
+13-pipa-sampling-profiler.patch
+14-pipa-core-preference.patch
+15-pipa-platform-sleep.patch
+16-pipa-no-gpu-carveout.patch
+17-swpac-anonymous-pages.patch
+18-pipa-psci-idle.patch
+19-pipa-bt-h4-pacfix-swpac.patch
+21-root-volume-display-name.patch
+22-pipa-core-pull.patch
+23-compressor-free-reserve-4k.patch
+24-ptrauth-auth-null-3arg.patch

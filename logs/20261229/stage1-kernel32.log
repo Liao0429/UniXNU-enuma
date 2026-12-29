@@ -1,0 +1,139 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules /home/builder/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== kernel preflight: 17 selected components - archive inputs present
+== kernel: XNU
+== kernel: prepare storage headers
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/prepare-storage-headers.py
+== kernel: archive-01-build-corecrypto-14
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py
+== kernel: archive-02-build-corecrypto-14
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py --namespace
+== kernel: component-ArmDTPlatform
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-arm-driver.py ArmDTPlatform
+== kernel: archive-04-build-pipa-armcpu
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-armcpu.py
+== kernel: archive-05-build-libpthread-kernel
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-libpthread-kernel.py
+== kernel: archive-06-build-pipa-ufs
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ufs.py
+== kernel: archive-07-build-link-stubs
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-link-stubs.py
+== kernel: archive-08-build-platform-power
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-platform-power.py
+== kernel: archive-09-build-verified-root-key
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-verified-root-key.py
+== kernel: archive-10-build-adreno650
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-adreno650.py
+== kernel: archive-11-build-pipa-ath11k
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ath11k.py
+== kernel: archive-12-build-gop-legacy-display
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-gop-legacy-display.py
+== kernel: archive-13-build-fileset-release-reference
++ python3 /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-fileset-release-reference.py --tree .
++ bash /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-xnu-4k-baseline.sh
+== compiler/linker errors ==
+Undefined symbols for architecture arm64e:
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+      __ZN12_GLOBAL__N_110capabilityEPvS0_jP9IOServiceS0_m in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_sleep_gpu$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+  "_pipa_sleep_pdc", referenced from:
+      __ZN12_GLOBAL__N_17prepareEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      __ZN12_GLOBAL__N_17restoreEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_sleep_pdc$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+  "_pipa_sleep_sets", referenced from:
+      __ZN12_GLOBAL__N_17prepareEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      __ZN12_GLOBAL__N_17restoreEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_sleep_sets$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+  "_pipa_sleep_timer", referenced from:
+      __ZN12_GLOBAL__N_17prepareEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      __ZN12_GLOBAL__N_17restoreEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_sleep_timer$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+  "_pipa_sleep_votes", referenced from:
+      __ZN12_GLOBAL__N_17prepareEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      __ZN12_GLOBAL__N_17restoreEv in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_sleep_votes$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+     (maybe you meant: _sysctl__kern_pipa_sleep_votes)
+  "_pipa_sleep_votes_set", referenced from:
+      _sleep_votes_sysctl in libNativeLegacyDisplay.late.a(PipaProf.o)
+      l_pipa_sleep_votes_set$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaProf.o)
+  "_pipa_touch_align", referenced from:
+      _touch_align_sysctl in libNativeLegacyDisplay.late.a(PipaProf.o)
+     (maybe you meant: _sysctl__kern_pipa_touch_align)
+  "_pipa_touch_every_us", referenced from:
+      _touch_every_sysctl in libNativeLegacyDisplay.late.a(PipaProf.o)
+     (maybe you meant: _sysctl__kern_pipa_touch_every_us)
+  "_pipa_touch_frame", referenced from:
+      _native_legacy_swap_stage in libNativeLegacyDisplay.late.a(LegacyDisplayProbe.o)
+      l_pipa_touch_frame$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(LegacyDisplayProbe.o)
+  "_pipa_touch_held", referenced from:
+      _touch_held_sysctl in libNativeLegacyDisplay.late.a(PipaProf.o)
+     (maybe you meant: _sysctl__kern_pipa_touch_held)
+  "_pipa_touch_play", referenced from:
+      _play_sysctl in libNativeLegacyDisplay.late.a(PipaProf.o)
+     (maybe you meant: _sysctl__kern_pipa_touch_play)
+  "_pipa_touch_sleep", referenced from:
+      __ZN12_GLOBAL__N_19sleepWakeEPvS0_jP9IOServiceS0_m in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      __ZN12_GLOBAL__N_110capabilityEPvS0_jP9IOServiceS0_m in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+      l_pipa_touch_sleep$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(PipaPlatformSleep.o)
+  "_qcom_dsi_backlight_set_level", referenced from:
+      __ZN19NativeLegacyDisplay13setPropertiesEP8OSObject in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_qcom_dsi_backlight_set_level$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_qcom_dsi_backlight_set_nits", referenced from:
+      __ZN19NativeLegacyDisplay13setPropertiesEP8OSObject in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_qcom_dsi_backlight_set_nits$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_backlight_set_level", referenced from:
+      __ZN19NativeLegacyDisplay13setPropertiesEP8OSObject in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_backlight_set_level$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_display_standby_mmio_ready", referenced from:
+      __ZN19NativeLegacyDisplay5startEP9IOService in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay16waitDisplayAwakeEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay16displayMmioReadyEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay16notifyWakeLockedEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay20displayHardwareReadyEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_display_standby_mmio_ready$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_display_standby_notify", referenced from:
+      __ZN19NativeLegacyDisplay16notifyWakeLockedEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZZN19NativeLegacyDisplay25completeStandbyOffOffGateEyyENKUlP8OSObjectPvS2_S2_S2_E_clES1_S2_S2_S2_S2_ in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay19finalizeStopOffGateEP9IOServiceb in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZZN19NativeLegacyDisplay19finalizeStopOffGateEP9IOServicebENUlP8OSObjectPvS4_S4_S4_E0_8__invokeES3_S4_S4_S4_S4_ in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZZN19NativeLegacyDisplay13setPowerStateEmP9IOServiceENKUlP8OSObjectPvS4_S4_S4_E_clES3_S4_S4_S4_S4_ in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay27notifyStandbyIfStillBlankedEPK25OriginalLegacySwapRequest in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_display_standby_notify$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      ...
+  "_sheng_display_standby_wait_awake", referenced from:
+      __ZN19NativeLegacyDisplay22runPhysicalWakeOffGateEyyPb in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_display_standby_wait_awake$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_dpu_vblank_arm", referenced from:
+      __ZN19NativeLegacyDisplay4flipEjjPKNS_10DirectSlotE in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay9stopVsyncEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZL12armVblankForyb in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay10vsyncFiredEP8OSObjectP18IOTimerEventSource in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay13hwVblankFiredEP8OSObjectP22IOInterruptEventSourcei in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZL13installVblankP22IOInterruptEventSource in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay8armVsyncEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      ...
+  "_sheng_dpu_vblank_last_abs", referenced from:
+      __ZN19NativeLegacyDisplay13hwVblankFiredEP8OSObjectP22IOInterruptEventSourcei in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_dpu_vblank_last_abs$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_dpu_vblank_register", referenced from:
+      __ZN19NativeLegacyDisplay9stopVsyncEv in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZL13installVblankP22IOInterruptEventSource in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_dpu_vblank_register$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+  "_sheng_gpu_note_display_wait", referenced from:
+      __ZN19NativeLegacyDisplay8gpuWroteEPK25OriginalLegacySwapRequestPKNS_10DirectSlotEPNS_10E1SnapshotE in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      __ZN19NativeLegacyDisplay18kickOnceMultiLayerEPK25OriginalLegacySwapRequest in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+      l_sheng_gpu_note_display_wait$auth_ptr$ia$0 in libNativeLegacyDisplay.late.a(NativeLegacyDisplay.late.o)
+ld: symbol(s) not found for architecture arm64e
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+make[3]: *** [/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/xnu-work/makedefs/MakeInc.kernel:239: /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837//mach.development.bcm2837.unstripped.noctf] Error 1
+make[3]: Leaving directory '/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+make[2]: *** [/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/xnu-work/makedefs/MakeInc.dir:101: build_all] Error 2
+make[2]: Leaving directory '/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+make[1]: *** [/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/xnu-work/makedefs/MakeInc.top:540: build_all_bootstrap_DEVELOPMENT^ARM64^BCM2837] Error 2
+make[1]: Leaving directory '/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/xnu-work'
+make: *** [Makefile:238: build] Error 2
+make: Leaving directory '/home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/.cache/xnu-work'
+build-xnu-4k-baseline.sh: line 857: make -C .cache/xnu-work "${XNU_BUILD_TARGET:-build}" SDKROOT="${XNU_SDKROOT:-iphoneos}" ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=BCM2837 KERNEL_CONFIGS=DEVELOPMENT ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG="$XNU_ARCH_STRING" LARGE_MEMORY_DEFINE=-UARM_LARGE_MEMORY ARM64_LINK_ADDR=0xfffffff007004000 ARM64_PLKSEG_ADDR=0xfffffff004004000 DEPLOYMENT_TARGET_FLAGS="-miphoneos-version-min=$IOS_VERSION $XNU_TARGET_DEFINE" DEPLOYMENT_LINKER_FLAGS="-Wl,-ios_version_min,$IOS_VERSION" RC_DARWIN_KERNEL_VERSION="$XNU_DARWIN" RC_ProjectSourceVersion="$XNU_VERSION" BUILD_LTO=0 BOUND_CHECKS=0 ${XNU_UBSAN_MINIMAL_RUNTIME:+UBSAN_MINIMAL_RUNTIME="$XNU_UBSAN_MINIMAL_RUNTIME"} BUILD_WERROR="${XNU_BUILD_WERROR:-0}" MAKEJOBS=-j"${JOBS:-4}" CFLAGS_EXTRA="$EXTRA_CFLAGS" "${EXTRA_MAKE_ARGS[@]}" ${XNU_HOST_MAKE_ARGS[@]+"${XNU_HOST_MAKE_ARGS[@]}"} OBJROOT="$ROOT/build/xnu/ios-obj" SYMROOT="$ROOT/build/xnu/ios-sym" DSTROOT="$ROOT/build/xnu/ios-dst" failed
+unixnu: bash failed (2); full log: /home/builder/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/logs/kernel.log
