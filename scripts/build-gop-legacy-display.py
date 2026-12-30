@@ -600,6 +600,18 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
         _use_macos27_dpu=bool((ROOT/'kits/enuma/display/EnumaDpuSmmu.cpp').is_file()
             and (ROOT/'kits/enuma/usb/EnumaFrameTrace.c').is_file()
             and (ROOT/'kits/enuma/usb/EnumaFrameTrace.h').is_file())
+        # Gestures.c (pipa-gesture=<seconds>, off by default: scripted touch
+        # injection through TouchState) and FlipProbe.cpp (pipa-flip=<1..3>,
+        # off by default: DPU plane write-back / SMMU gate / red-green flip)
+        # join the macOS list when staged; both are plain C/C++ probes with no
+        # IOService subclass, compiled after _cc below (Gestures is C).
+        # Replaces the native_gestures_probe / native_flip_* failure stubs
+        # (tripwire: see weak_lines). NOTE enuma panel is 1600x2560 vs pipa
+        # 1800x2880: keep both boot args off until geometry is adapted.
+        _use_macos27_gestures=bool((ROOT/'kits/enuma/Gestures.c').is_file()
+            and (ROOT/'kits/enuma/GesturesCore.h').is_file())
+        _use_macos27_flip=bool((ROOT/'kits/enuma/FlipProbe.cpp').is_file()
+            and (ROOT/'kits/ArmSmmu4K/ArmSmmu4K.h').is_file())
         # Wire real macOS 27.3 (26C5035r) IONetworkingFamily::IOEthernetController (en0)
         # so IOTimeSyncClockManager derives its TimeSync clock ID and unblocks WindowServer.
         _use_macos27_eth=bool((ROOT/'kits/enuma/PipaEthernet.cpp').is_file() and 'com.apple.iokit.IONetworkingFamily' in kc_ents)
@@ -1289,6 +1301,8 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         _use_macos27_usb=False
         _use_macos27_bt=False
         _use_macos27_dpu=False
+        _use_macos27_gestures=False
+        _use_macos27_flip=False
     # The software AppleKeyStore (state answers and key wrapping) with its probe: plain IOService/IOUserClient subclasses of the open
     # kernel, so no family bindings. Without it macOS reads "never unlocked since boot": widgets stay empty, secd cannot store an item.
     _keystore_src=ROOT/'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
@@ -1354,13 +1368,12 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
     else:
         if not _use_keystore:
             weak_lines.append('F void native_keystore_probe(void) {}\n')
+        if not _use_macos27_gestures:
+            weak_lines.append('F void native_gestures_probe(void) {}\n')
         weak_lines.append(
-            'F void native_gestures_probe(void) {}\n'
             'F void pipa_pen_charger_probe(void) {}\n'
             'F void pipa_pen_handle_touch_frame_stub(const uint8_t *f, size_t l, uint32_t x, uint32_t y) __asm__("__Z27pipa_pen_handle_touch_framePKhmjj");\n'
             'F void pipa_pen_handle_touch_frame_stub(const uint8_t *f, size_t l, uint32_t x, uint32_t y) { (void)f; (void)l; (void)x; (void)y; }\n'
-            'F void native_flip_probe(void) {}\n'
-            'F void native_flip_frame_offered(void) {}\n'
             'F void native_adreno_arm_display_watch(uint32_t a, uint32_t b, uint32_t c, _Bool d) { (void)a; (void)b; (void)c; (void)d; }\n'
             'F void native_adreno_disarm_display_watch(void) {}\n'
             # pipa: native_adreno_fences, _fences_detail and _surface_fence come from package/GpuProbe.cpp (the display's direct scanout).
@@ -1370,6 +1383,11 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'F int native_legacy_vsync_kick(void) { return 0; }\n'
             'F unsigned native_legacy_vsync_state(uint64_t *a, uint64_t *b, unsigned *c) { (void)a; (void)b; (void)c; return 0; }\n'
         )
+        if not _use_macos27_flip:
+            weak_lines.append(
+                'F void native_flip_probe(void) {}\n'
+                'F void native_flip_frame_offered(void) {}\n'
+            )
         if not _use_macos27_hid:
             weak_lines.append('F void native_hid_input_probe(void) {}\n')
         if not _use_macos27_kbd:
@@ -1703,6 +1721,16 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         objs+=[dpu_o,trace_o]
         for src in (dpu_src,trace_src):src_hashes[str(src.relative_to(ROOT))]=sha(src)
         print('PASS: EnumaDpuSmmu (DPU SMMUv2 CB4 + vblank IRQ + DSI standby) + EnumaFrameTrace staged')
+    if _use_macos27_gestures:
+        gest_src=ROOT/'kits/enuma/Gestures.c';gest_o=fp_dir/'Gestures.o'
+        _cc(gest_src,gest_o,extra=('-I',str(ROOT/'kits/enuma')))
+        objs.append(gest_o);src_hashes[str(gest_src.relative_to(ROOT))]=sha(gest_src)
+        print('PASS: Gestures (pipa-gesture, default off) staged')
+    if _use_macos27_flip:
+        flip_src=ROOT/'kits/enuma/FlipProbe.cpp';flip_o=fp_dir/'FlipProbe.o'
+        _cxx(flip_src,flip_o,extra=('-I',str(ROOT/'kits/ArmSmmu4K'),'-I',str(ROOT/'kits/enuma')))
+        objs.append(flip_o);src_hashes[str(flip_src.relative_to(ROOT))]=sha(flip_src)
+        print('PASS: FlipProbe (pipa-flip, default off) staged')
     # Qcom* BSD protocol sources are referenced by PipaAdsp/PipaSlpi in every mode,
     # so they must compile unconditionally; the rest stays macOS27-display-only.
     _bsd_names=('QcomGlink','QcomMdt','QcomQmp','QcomRpmh','QcomSmem','QcomSmp2p')
