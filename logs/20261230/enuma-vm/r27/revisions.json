@@ -1,0 +1,9 @@
+{
+  "Adreno650": "01db67e0620fe0e70ab8cbce533cbdb1369f5922",
+  "ArmSmmu4K": "6d4441db4b850cfd5a265a5bec59ac629a8f78cd",
+  "Ath12kWifi": "7a7ea62c01535804e6da0e65ab01b5f01f6934df",
+  "GopFramebuffer": "96c183498769aadd9af774ee71588570afb9b5e3",
+  "IONetworkingFamily-188": "bb910e2b458939f6b1f53c0fa6907f258b431ea4",
+  "UniXNU": "45d3308c932cc32ee3b604900ed4e347a4ba59d1",
+  "pipa": "de805df2780dd0924fc9b055582ff31e22623b6a"
+}

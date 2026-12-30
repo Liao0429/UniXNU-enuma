@@ -1,0 +1,29 @@
+# Selected process events, in capture order
+Finished 438 updates, 0 discontinuities, 224436 bytes
+exec: pid 105 WindowServer
+exec: pid 109 loginwindow
+exec: pid 158 hidd
+exit: pid 105 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 196 WindowServer
+exec: pid 204 ReportCrashServi
+exit: pid 196 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 215 WindowServer
+exec: pid 216 ReportCrashServi
+exit: pid 215 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 225 WindowServer
+exec: pid 226 ReportCrashServi
+exit: pid 225 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 237 ReportCrashServi
+exec: pid 236 WindowServer
+exit: pid 236 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 251 WindowServer
+exec: pid 252 ReportCrashServi
+exit: pid 251 WindowServer status 0x6 reason 2:6 flags 0
+exec: pid 262 WindowServer
+exec: pid 263 ReportCrashServi
+
+# Selected public unified-log diagnostics
+Metal timeout 1 pid 105 verified WindowServer exec True
+["public diagnostic", "No suitable Metal devices present after 30 seconds."]
+Metal timeout 1 pid 204 verified WindowServer exec False
+["public diagnostic", "No suitable Metal devices present after 30 seconds."]

@@ -46,6 +46,8 @@ ath12k_candidates.extend([
     Path("/run/media/eslam/linux/mac/unixnu-deps/Ath12kWifi"),
 ])
 ath12k_dir = next((c for c in ath12k_candidates if (c / "deps/linux/drivers/net/wireless/ath/ath11k").is_dir()), None)
+if os.environ.get("ENUMA_MACOS_DRIVERS") and ath12k_dir != Path(os.environ["ENUMA_MACOS_DRIVERS"]) / "Ath12kWifi":
+    sys.exit("Pinned macOS build requires the full QCA6390 driver sources")
 
 # Always verify manifest & ABI parity first.
 check_cmd = [sys.executable, str(target), "--check"]
@@ -58,6 +60,8 @@ if check_rc != 0:
 # Build real arm64e libPipaAth11kWifi.a (+ __DATA firmware blobs) when pinned Linux ath11k sources are present.
 if ath12k_dir is not None:
     build_cmd = [sys.executable, str(target), "--ath12k", str(ath12k_dir), "--out", str(out_dir), *sys.argv[1:]]
+    if os.environ.get("ENUMA_MACOS_DRIVERS"):
+        build_cmd.extend(["-j", os.environ.get("JOBS", "4")])
     raise SystemExit(subprocess.call(build_cmd))
 
 # First-pass / CI stub archive matching active XNU target architecture.

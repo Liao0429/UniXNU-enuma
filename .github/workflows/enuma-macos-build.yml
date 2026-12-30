@@ -1,19 +1,12 @@
-# enuma macOS 27.3 自写 workflow 草案（改自 DevEslam1/UniXNU-pipa-macos27 的 macos-build.yml）
 name: macOS UniXNU enuma Build
 
 on:
   workflow_dispatch:
     inputs:
-      build_userdata:
-        description: "Also run full userdata build (~20GiB disk; default dry-run)"
-        required: false
-        default: false
+      prelink:
+        description: Run and verify full macOS kernel prelink after native link
         type: boolean
-      extra_boot_args:
-        description: "Optional extra --kernel-arg entries"
-        required: false
-        default: ""
-        type: string
+        default: false
 
 permissions:
   contents: read
@@ -23,11 +16,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
-  DEFCONFIG: enuma_macos_defconfig
-  OS_FLAG: macos-27
-  OS_PROFILE: macos-27.3-26C5035r
 
 defaults:
   run:
@@ -35,80 +26,76 @@ defaults:
 
 jobs:
   build:
-    name: Build enuma macos-27.3
+    name: Link enuma macOS 27.3
     runs-on: macos-26
     timeout-minutes: 360
     steps:
-      - name: Checkout device repo (fork) with submodules
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: device
-          submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Select Xcode 26 + brew tools
+      - name: Verify Xcode 26.6 and install build tools
         run: |
           set -euo pipefail
-          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
-            DEV_DIR="/Applications/Xcode_26.6.app/Contents/Developer"
-          else
-            CAND="$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
-            DEV_DIR="$CAND/Contents/Developer"
+          mkdir -p logs
+          exec > >(tee logs/setup.log) 2>&1
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          brew install llvm@23 lld@23 mtools dtc cmake ninja unifdef gpatch
+          llvm_bin=$(brew --prefix llvm@23)/bin
+          lld_bin=$(brew --prefix lld@23)/bin
+          patch_bin=$(brew --prefix gpatch)/libexec/gnubin
+          "$lld_bin/ld.lld" --version
+          "$llvm_bin/llvm-objcopy" --version | grep 'LLVM version 23\.'
+          "$patch_bin/patch" --version
+          printf '%s\n' "$llvm_bin" "$lld_bin" "$patch_bin" >> "$GITHUB_PATH"
+          python3 --version
+          git --version
+          uname -m
+          df -h "$GITHUB_WORKSPACE"
+          python3 -B device/scripts/tests/test_enuma_macos.py -v
+      - name: Compile and link kernel, optionally prelink
+        env:
+          PRELINK: ${{ inputs.prelink }}
+        run: |
+          set -euo pipefail
+          jobs=$(sysctl -n hw.ncpu)
+          options=(--public-firmware)
+          if [[ "$PRELINK" == true ]]; then
+            options+=(--prelink)
           fi
-          echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
-          export DEVELOPER_DIR="$DEV_DIR"
-          brew install llvm lld mtools dtc cmake unifdef lzfse blacktop/tap/ipsw || true
-          xcodebuild -version; uname -m; df -h "$GITHUB_WORKSPACE"
-      - name: Cache brew + IPSW members + fetch cache
-        uses: actions/cache@v4
+          run_build() {
+            python3 -u device/scripts/enuma_macos.py \
+              --root "$GITHUB_WORKSPACE/build" --logs "$GITHUB_WORKSPACE/logs/native$1" \
+              "${options[@]}" -j "$jobs" 2>&1 | tee "logs/console$1.log"
+          }
+          status=0
+          run_build "" || status=$?
+          # Retry only a transport error while fetching sources. Once a compiler
+          # starts, preserve its original failure and never reuse its diagnostics.
+          if (( status != 0 )) &&
+             grep -Eq 'gnutls_handshake|RemoteDisconnected|Connection reset by peer|HTTP Error 50[234]|TLS connection was non-properly terminated' logs/console.log &&
+             ! grep -Eq '^== kernel: (bootstrap|prepare storage|archive-|component-)|^Final kernel link: (linked|undefined-)' logs/console.log; then
+            echo 'Source download interrupted. Retrying once in 30 seconds.'
+            sleep 30
+            run_build "-retry"
+          else
+            exit "$status"
+          fi
+      - name: Preserve build logs even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: |
-            ~/Library/Caches/Homebrew
-            out/enuma/${{ env.OS_PROFILE }}/ipsw-cache
-          key: enuma-macos-${{ hashFiles('device/configs/enuma_macos_defconfig') }}
-          restore-keys: enuma-macos-
-      - name: Clone upstream UniXNU + Ath12kWifi + uefi-enuma (shallow, submodules)
-        run: |
-          set -euo pipefail
-          mkdir -p unixnu-deps
-          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/UniXNU/UniXNU.git unixnu-deps/UniXNU
-          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git unixnu-deps/Ath12kWifi
-          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/wh1stl3/uefi-enuma.git unixnu-deps/uefi-enuma
-      - name: defconfig + fetch + IPSW member fetch + tree (patches/submodules applied by unixnu tool)
-        id: prepare
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          cd unixnu-deps/UniXNU
-          ./unixnu defconfig "$DEFCONFIG" -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
-          ./unixnu status --json -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" | tee "$RUNNER_TEMP/status.json"
-          ./unixnu fetch  -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
-          ./unixnu ipsw info  -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
-          ./unixnu ipsw fetch -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
-          ./unixnu tree -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG"
-      - name: Build kernel (SW-PAC via CONFIG_XNU_SW_PAC in defconfig)
-        id: kernel
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          UNIXNU_ATH12K_DIR: ${{ github.workspace }}/unixnu-deps/Ath12kWifi
-        run: |
-          set -euo pipefail
-          cd unixnu-deps/UniXNU
-          ./unixnu build kernel -D "$GITHUB_WORKSPACE/device" --out "$GITHUB_WORKSPACE/out" --os "$OS_FLAG" 2>&1 | tee "$RUNNER_TEMP/kernel.log"
-          exit "${PIPESTATUS[0]}"
-      - name: Upload logs only (compile-only, no chip-id artifacts)
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: enuma-macos27-build-${{ github.run_attempt }}
+          name: enuma-macos27-logs-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 3
-          if-no-files-found: warn
+          if-no-files-found: error
           path: |
-            ${{ runner.temp }}/*.log
-            ${{ runner.temp }}/status.json
+            logs/*.log
+            logs/native*/*.log
+            logs/native*/build/**/*.log
+            logs/native*/*.json
+            logs/native*/undefined.txt

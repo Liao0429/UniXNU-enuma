@@ -45,3 +45,4 @@
 22-pipa-core-pull.patch
 23-compressor-free-reserve-4k.patch
 24-ptrauth-auth-null-3arg.patch
+25-skywalk-scalar-reference.patch

@@ -23,7 +23,8 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from kernel_target import ARCH, TRIPLE, check_object
 
 DEVICE = Path(os.environ['UNIXNU_DEVICE']).expanduser() if os.environ.get('UNIXNU_DEVICE') else ROOT
-source = next(
+drivers = os.environ.get('ENUMA_MACOS_DRIVERS')
+source = Path(drivers) / 'PipaUfs/NativeUfs.cpp' if drivers else next(
     (p for p in (DEVICE / 'drivers/PipaUfs/NativeUfs.cpp', ROOT / 'drivers/PipaUfs/NativeUfs.cpp') if p.is_file()),
     ROOT / 'drivers/PipaUfs/NativeUfs.cpp',
 )
@@ -79,7 +80,7 @@ def compile_one(src: Path, dst: Path, extra_flags: list[str]) -> None:
     res = subprocess.run(cmd, cwd=record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (out / f'{src.stem}.compile.log').write_text(res.stdout)
     if res.returncode:
-        raise SystemExit(f'{src}:\n' + res.stdout[:4000])
+        raise SystemExit(f'{src}:\n' + res.stdout)
     check_object(dst.read_bytes(), src.stem)
 
 

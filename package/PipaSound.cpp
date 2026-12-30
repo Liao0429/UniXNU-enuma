@@ -57,7 +57,7 @@ struct Answer {uint32_t opcode, token, length; uint32_t word[6];};
 IOLock *gLock;
 // The answers for one thread. The recording thread's commands carry kMicToken, so the two threads never take each other's.
 struct Queue {Answer answers[kAnswers]; unsigned head, count; uint32_t token, mark;};
-constexpr uint32_t kMicToken=<redacted>
+constexpr uint32_t kMicToken = 0x80000000u;
 Queue gPlay = {{}, 0, 0, 0, 0}, gMic = {{}, 0, 0, 0, kMicToken};
 uint32_t gWant, gServing;
 IOBufferMemoryDescriptor *gControl, *gOut, *gIn;
@@ -115,7 +115,7 @@ void finished(const Answer &a);
 // Sends a command and waits for its answer: a basic result for the opcode, or the given reply.
 bool command(const char *what, uint8_t service, uint32_t opcode, const void *payload, uint32_t length, uint16_t source, uint16_t target,
              uint32_t reply = 0, Answer *out = nullptr, Queue &q = gPlay) {
-    const uint32_t token=<redacted> << 8 & ~kMicToken) | q.mark;
+    const uint32_t token = (++q.token << 8 & ~kMicToken) | q.mark;
     const int rc = send(service, opcode, payload, length, source, target, token);
     if (rc) {IOLog("PipaSound: %s not sent (%d)\n", what, rc); return false;}
     const uint64_t end = nowMs() + 1000;

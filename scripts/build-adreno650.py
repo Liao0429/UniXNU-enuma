@@ -17,6 +17,9 @@ out = ROOT / 'build/adreno650'
 out.mkdir(parents=True, exist_ok=True)
 driver = next((p for p in (DEVICE / 'drivers/Adreno650', ROOT / 'drivers/Adreno650') if (p / 'NativeAdrenoGpuContext.cpp').is_file()), ROOT / 'drivers/Adreno650')
 smmu_dir = next((p for p in (ROOT / 'kits/ArmSmmu4K', DEVICE / 'kits/ArmSmmu4K') if list(p.glob('ArmSmmu4K*.c'))), ROOT / 'kits/ArmSmmu4K')
+if os.environ.get('ENUMA_MACOS_DRIVERS'):
+    pinned = Path(os.environ['ENUMA_MACOS_DRIVERS'])
+    driver, smmu_dir = pinned / 'Adreno650', pinned / 'ArmSmmu4K'
 sources = sorted(smmu_dir.glob('ArmSmmu4K*.c')) + [ROOT / 'kits/AdrenoPM4/AdrenoPM4.c']
 # The HFI kit and the A650 cold start that uses it.
 sources += [ROOT / 'kits/AdrenoFirmware' / (name + '.c') for name in ('AdrenoFirmware', 'AdrenoHfi', 'AdrenoHfiStartup', 'AdrenoHfiVotes')]
@@ -61,9 +64,7 @@ for source in sources:
                 '-Wno-unused-parameter', '-Wno-incompatible-sysroot', '-Wno-c99-designator',
                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-unnecessary-virtual-specifier']
-    result = subprocess.run(command, cwd=recipe['directory'], capture_output=True, text=True)
-    if result.returncode:
-        sys.exit(str(source) + ':\n' + result.stderr[-2500:])
+    subprocess.run(command, cwd=recipe['directory'], check=True)
     objects.append(obj)
 archive = out / 'libAdreno650.a'
 archive.unlink(missing_ok=True)

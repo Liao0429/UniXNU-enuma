@@ -88,9 +88,7 @@ def compile_c(src: Path, obj: Path) -> None:
         '-I', str(ROOT / 'kits/VerifiedRoot/include'),
         '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
     ])
-    res = subprocess.run(cmd, cwd=c_record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if res.returncode:
-        raise SystemExit(f'{src}:\n' + res.stdout[-3000:])
+    subprocess.run(cmd, cwd=c_record['directory'], check=True)
 
 sources = [
     ROOT / 'kits/VerifiedRoot/src/verified_root.c',

@@ -1,0 +1,19 @@
+For offline UniXNU development on Ubuntu's QEMU 8.2.2+ds-0ubuntu1.20 only.
+Limit RR work per vCPU at shift=0 to 32768 instructions (32.768 us).
+Preserve earlier deadlines, single-vCPU runs, and record/replay timing.
+No changes to guest clock frequency, XNU timeout checks or IRQ injection.
+
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -98,6 +98,10 @@ int64_t icount_percpu_budget(int cpu_count)
+     if (timeslice == 0) {
+         timeslice = limit;
+     }
+-
++
++    if (cpu_count > 1 && replay_mode == REPLAY_MODE_NONE) {
++        timeslice = MIN(timeslice, 32768);
++    }
++
+     return timeslice;
+ }

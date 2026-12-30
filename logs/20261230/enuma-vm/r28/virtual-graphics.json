@@ -1,0 +1,11 @@
+{
+  "build": "26C5035r",
+  "device": "vma2macosap",
+  "member": "kernelcache.release.vma2",
+  "source_bytes": 23308096,
+  "sha384": "4615f1d8db801a24f63c3384b883dd4e9de0cebea8cb48e29664e9b5c3ef621f8023e5748ee94d678af10f6050eb16eb",
+  "crc32": 1061784254,
+  "bytes": 82116608,
+  "sha256": "afaf59fa53f9345e092511e5e9f07b7a6c53a17ca29c596525f3837d9baa52a8",
+  "metadata_and_member_read": 25272948
+}

@@ -1,0 +1,49 @@
+--- a/clang/lib/Driver/ToolChains/Darwin.cpp
++++ b/clang/lib/Driver/ToolChains/Darwin.cpp
+@@ -3491,2 +3491,7 @@
+   if (getTriple().isArm64e()) {
++    if (DriverArgs.hasArg(options::OPT_mkernel, options::OPT_fapple_kext) &&
++        !DriverArgs.hasArg(
++            options::OPT_fptrauth_function_pointer_type_discrimination,
++            options::OPT_fno_ptrauth_function_pointer_type_discrimination))
++      CC1Args.push_back("-fptrauth-function-pointer-type-discrimination");
+     // Core platform ABI
+@@ -3646,3 +3651,11 @@
+ void Darwin::addClangCC1ASTargetOptions(
+     const llvm::opt::ArgList &Args, llvm::opt::ArgStringList &CC1ASArgs) const {
++  // This path is shared by the compiler and the integrated assembler.
++  if (getTriple().isArm64e() &&
++      Args.hasArg(options::OPT_mkernel, options::OPT_fapple_kext) &&
++      !Args.hasArg(options::OPT_fno_ptrauth_function_pointer_type_discrimination)) {
++    CC1ASArgs.push_back("-mllvm");
++    CC1ASArgs.push_back("-macho-arm64e-kernel-abi");
++  }
++
+   if (TargetVariantTriple) {
+--- a/llvm/lib/MC/MachObjectWriter.cpp
++++ b/llvm/lib/MC/MachObjectWriter.cpp
+@@ -27,2 +27,3 @@
+ #include "llvm/Support/Casting.h"
++#include "llvm/Support/CommandLine.h"
+ #include "llvm/Support/Debug.h"
+@@ -41,3 +42,7 @@
+ #define DEBUG_TYPE "mc"
+-
++
++static cl::opt<bool> Arm64eKernelABI(
++    "macho-arm64e-kernel-abi", cl::Hidden, cl::init(false),
++    cl::desc("Use the Darwin kernel arm64e ABI for Mach-O object files"));
++
+ void MachObjectWriter::reset() {
+@@ -192,8 +197,8 @@
+   // We never need to emit unversioned binaries.
+-  // And we don't support arbitrary ABI versions (or the kernel flag) yet.
++  // Darwin selects the kernel ABI for -mkernel and -fapple-kext.
+   if (TargetObjectWriter->getCPUType() == MachO::CPU_TYPE_ARM64 &&
+       Cpusubtype == MachO::CPU_SUBTYPE_ARM64E)
+     Cpusubtype = MachO::CPU_SUBTYPE_ARM64E_WITH_PTRAUTH_VERSION(
+-        /*PtrAuthABIVersion=*/0, /*PtrAuthKernelABIVersion=*/false);
++        /*PtrAuthABIVersion=*/0, /*PtrAuthKernelABIVersion=*/Arm64eKernelABI);
+-
++
+   W.write<uint32_t>(Cpusubtype);

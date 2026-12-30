@@ -1,0 +1,72 @@
+[
+  {
+    "bytes": 1454465,
+    "filename": "enuma-b54-b56.zip",
+    "files": 191,
+    "screenshots": 45,
+    "sha256": "ce554133018086d48e8f2532696954ffdf2a7c24e945aff93986b4875370f589"
+  },
+  {
+    "bytes": 1578814,
+    "filename": "enuma-b57.zip",
+    "files": 188,
+    "screenshots": 43,
+    "sha256": "bf0620e4260f833a1205cc764c7c1d3141bd3147d78500eeba77924672d69441"
+  },
+  {
+    "bytes": 1074613,
+    "filename": "enuma-b58.zip",
+    "files": 125,
+    "screenshots": 28,
+    "sha256": "87fa8d4f05a8376dc544afb6dce49f0706ebd1dfe3db582bd7bb8f14046d6853"
+  },
+  {
+    "bytes": 1104465,
+    "filename": "enuma-b59.zip",
+    "files": 146,
+    "screenshots": 27,
+    "sha256": "424e1819fdb780a8e91fb2f21b5d18cf90c530461e5bc91c67f9939e9de06149"
+  },
+  {
+    "bytes": 1780199,
+    "filename": "enuma-b60.zip",
+    "files": 241,
+    "screenshots": 43,
+    "sha256": "edc562a271b2500e6a61a004c1cb6c21adf64a1ff49115630f077582ffd23009"
+  },
+  {
+    "bytes": 13550508,
+    "filename": "enuma-r25-r26-b47-b51.zip",
+    "files": 2364,
+    "screenshots": 48,
+    "sha256": "5bd44d0078bb7a8295063002935353a1feb871e60a463b72709d8ab707374cf2"
+  },
+  {
+    "bytes": 1792043,
+    "filename": "enuma-r27-b52-b53.zip",
+    "files": 1230,
+    "screenshots": 28,
+    "sha256": "adfbfdbb2f3e79670ede9681e72290a367e5d162d1338f3e32ebfe230d804f4a"
+  },
+  {
+    "bytes": 31076642,
+    "filename": "enuma-setup-r24-v2.zip",
+    "files": 1182,
+    "screenshots": 0,
+    "sha256": "552b5ae75bd6a823b0ca548f2f2b9a5612a822396e4429062e08e8e1c1b7a853"
+  },
+  {
+    "bytes": 19881,
+    "filename": "enuma-volume-check-gop.zip",
+    "files": 23,
+    "screenshots": 0,
+    "sha256": "c0164d5cebf7248e675edd04f8342ff48685da776e731f8e94e8fe8c55f74c60"
+  },
+  {
+    "bytes": 84543,
+    "filename": "enuma-r28-pvg-logs.zip",
+    "files": 44,
+    "jobs": 20,
+    "sha256": "2943c15cb5e51b1142e9e5f854fe0308bc3a704df360115dc3faace966b2df3a"
+  }
+]
