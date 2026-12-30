@@ -1,5 +1,7 @@
 # UniXNU-enuma
 
+> **macOS 27.3 VM branch** — [Progress, evidence and reproduction notes](tools/enuma-macos-vm/README.md). R27 linked and reached macOS userspace. WindowServer aborted before the first desktop frame. The separate VirtualMac GPU experiment failed prelink in R28. Neither result qualifies the tablet for deployment.
+
 iPadOS 17.7.11 (`21H461`, `arm64`, 4 KiB page) port for **Xiaomi Pad 5 Pro 5G (`enuma` / Qualcomm SM8250-AC / Snapdragon 870)**.
 
 > **Using an AI assistant?** Start at [`llms.txt`](llms.txt) and [`docs/llm-build-and-flash.md`](docs/llm-build-and-flash.md) for repository layout, IPSW/OTA extraction, building, and safe flashing.

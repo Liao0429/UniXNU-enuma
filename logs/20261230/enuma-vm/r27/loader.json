@@ -1,0 +1,8 @@
+{
+  "native_cpu_subtype": "0xc0000002",
+  "collection_cpu_subtype": "0xc0000002",
+  "mixed_abi_warnings": 0,
+  "parser_exit": 0,
+  "loader_parser_passed": true,
+  "boot_verified": false
+}

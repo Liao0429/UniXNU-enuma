@@ -14,7 +14,10 @@ components = ["XnuPrelink"]
 inputs = ["board.toml", "configs/enuma_ufs_boot.toml", "dts/enuma.dts", "UniXNU-sm8250-common@166235ec"]
 configuration = ["schema_version = 2", "os_profile = ipados-17.7.11-21H461", "size_mib = 172", "enuma-camera=2", "vt-direct=1"]
 procedure = ["Validate format-2 board metadata, DTB inputs, and component dependency coverage via porting-record.py and bk check inputs."]
-findings = ["Board configuration, SM8250-AC DTS overlays, and iPad7,1 (21H461) identity parameters boot stably to persistent desktop."]
+findings = [
+  "Board configuration, SM8250-AC DTS overlays, and iPad7,1 (21H461) identity parameters boot stably to persistent desktop.",
+  "The legacy IPSW override is scoped to its own OS profile. Host resolution of enuma_macos_defconfig with --os macos-27 selects Mac17,11 / k114cap / 26C5035r, arm64e and SW-PAC. No macOS device boot was tested.",
+]
 completion = ["Board boots reproducibly to SpringBoard with full hardware identity and zero prelink errors."]
 limits = ["Some legacy ramdisk fields remain in board.toml for compatibility with the upstream template; active UFS builds use configs/enuma_ufs_boot.toml and profiles/enuma/profile.json."]
 next_action = ["Align board.toml relative unixnu path and consolidate legacy ramdisk defaults once Layer 2 CI packaging is wired."]
@@ -197,12 +200,16 @@ result = "NativeMetal 6fef6f2 pm4_a650_test PASS; App Store static screenshot co
 [[area]]
 id = "network"
 status = "device-verified"
-paths = ["package/wifi/*", "package/bluetooth/*"]
+paths = ["package/wifi/*", "package/bluetooth/*", "drivers/PipaAth11kWifi/*", "package/PipaWifiPcie.cpp"]
 components = ["ArmDTPlatform"]
 inputs = ["QCA6390 Wi-Fi/BT", "40 MiB COH_WB O(1) slab", "proprietary-files.txt"]
 configuration = ["QCA6390 PCIe0", "40 MiB slab pool", "BT UART + AirPods audio support"]
 procedure = ["Bring up QCA6390 Wi-Fi over PCIe with O(1) slab DMA buffers and QCA6390 Bluetooth HCI stack for audio/AirPods."]
-findings = ["Wi-Fi delivers ~350-410 Mbps TCP throughput with zero txdrop/cb6_fsr faults; BT st=2 lext=501 drop=0 verified with audio routing."]
+findings = [
+  "Wi-Fi delivers ~350-410 Mbps TCP throughput with zero txdrop/cb6_fsr faults; BT st=2 lext=501 drop=0 verified with audio routing.",
+  "For macOS, Ath12kWifi 7a7ea62 matches the board ABI. Compiling the shared worker's three missing sources resolves 16 internal references in the arm64e QCA6390 archive. This is build evidence only.",
+  "Explicitly initialize the optional rx_packet_ex callback and pci_mrrs to their existing zero defaults for Clang's missing-field check.",
+]
 completion = ["Wi-Fi association, sustained TCP throughput, App Store/iCloud networking, and Bluetooth audio all verified on device."]
 limits = ["AirDrop/AWDL remain future ecosystem enhancements (ISSUES.md #34)."]
 next_action = ["Maintain zero-regression monitoring during ongoing Wave 2/3 testing."]
@@ -217,12 +224,15 @@ result = "BT st=2 drop=0; Wi-Fi active with cb6_fsr=0x400 and zero packet drops.
 [[area]]
 id = "audio"
 status = "device-verified"
-paths = ["package/audio/*"]
+paths = ["package/audio/*", "package/PipaSound.cpp"]
 components = ["ArmDTPlatform"]
 inputs = ["8x Cirrus Logic CS35L41", "Halo DSP", "Bolero TX Macro DMIC"]
 configuration = ["Q30/Q12 120/200 Hz HPF", "-6 dBFS soft limiter", "TDM 4-way audio_spin rotation"]
 procedure = ["Drive 8x CS35L41 smart amps with Halo DSP firmware, HPF/DRC excursion guard, 4-way channel rotation, and DMIC capture."]
-findings = ["AUDIO 8/8 HALO active on device; EnumaAudioGuard and EnumaAudioSpin pass 18/18 ASan+UBSan host tests and follow orientation commands accurately."]
+findings = [
+  "AUDIO 8/8 HALO active on device; EnumaAudioGuard and EnumaAudioSpin pass 18/18 ASan+UBSan host tests and follow orientation commands accurately.",
+  "The macOS compile restores two redacted queue sequence expressions from pipa de805df. This does not validate a CS35L41 audio path on macOS.",
+]
 completion = ["8-speaker output and DMIC input operate reliably on device with zero DSP faults."]
 limits = ["Final subjective ear verification for resonant distortion (#4) and stereo rotation direction (#17) remain open in ISSUES.md."]
 next_action = ["Collect user ear-check feedback on HPF cutoff and audio_spin polarity."]
@@ -269,7 +279,16 @@ components = ["XnuPrelink", "DarwinBoot"]
 inputs = ["profiles/enuma/profile.json", "profiles/enuma/overlay-manifest.json", "scripts/assemble_rootfs_overlay.py"]
 configuration = ["payload size_mib = 172", "bootimg-0.bin <= 176 MiB", "4 KiB Mach-O signing", "owner-trust-nativemetal.bundle"]
 procedure = ["Assemble kernel, NGPUADD2 userland addon, 7,645-entry shader cache, and owner trustcache via buildkit into out/current/bootimg-0.bin."]
-findings = ["Clean repeatable image is 174.09 MiB <= 176 MiB soft cap with 14.01 MiB free inside the FAT32 payload volume."]
+findings = [
+  "Clean repeatable image is 174.09 MiB <= 176 MiB soft cap with 14.01 MiB free inside the FAT32 payload volume.",
+  "The macOS-only workflow stages pinned sources and external firmware, runs the native kernel build with --skip-prelink, and retains raw per-stage logs. Its link result excludes bootstrap and RELEASE reference diagnostics. This host check does not validate a boot image.",
+  "Keep the explicit macOS donor from 668c262 isolated from the legacy DMG hashes. Report LC_DYLD_CHAINED_FIXUPS imports separately from native undefined symbols. Optional --prelink runs XnuPrelink after the native audit. Check prelink.log, prelink.json and prelink-audit.json independently of link.json. No payload or boot qualification is implied.",
+  "The 1263473 fallback definitions for absent drivers stay disabled in pinned mode. An Ubuntu VM run with the pinned drivers and Mac17,11 26C5035r donor resolved all 73 positive roots (4 exclusions), 91 closure members and 83 fileset entries including the kernel. The 139 unpaired donor targets did not cause unresolved references in this closure.",
+  "After prelink, use DarwinBoot's unmodified Test/test-kernel-parser.py. Linux LLVM 58c46bae defaults to user arm64e CPU subtype even for -mkernel. Apply scripts/enuma-llvm-arm64e.patch to that LLVM checkout alongside llvm-xnu-builtin-type.patch, build a separate toolchain, select its prefix via UNIXNU_TOOLCHAIN and use a fresh object tree. The kernel compiler must select function pointer type discrimination and the matching kernel ABI. Compare loader.log and loader.json with the independent link and prelink reports.",
+  "The Linux cross-compiler and its libcc_kext follow the profile's arm64e iOS 27.0 kernel ABI with XNU_TARGET_OS_OSX. Adreno650 01db67e matches the board copy except for 16 redacted C++ lines in six files, before applying pipa's driver patch.",
+  "Only the RELEASE comparison recipe from pipa de805df's UniXNU patch is applied. Its reference hooks are separate from the native board implementations in PipaSwPac.o and PipaSwPacPatcher.o.",
+  "With ENUMA_MACOS_DRIVERS the build uses pipa's ArmCpu and PipaUfs patches on verified base blobs, and Linux includes the matching compiler-rt unsigned division objects. providers.json identifies the strong archive members checked alongside the native Mach-O.",
+]
 completion = ["Reproducible buildkit pipeline outputs verified bootimg-0.bin with Layer 1 zero-proprietary CI gate."]
 limits = ["Layer 2 GitHub Actions package.yml still needs alignment with buildkit and external IPSW/OTA inputs (tracked in D14)."]
 next_action = ["Verify zero-growth packaging when adding Camera Phase 3 C5/C6/C7 binaries."]
@@ -291,12 +310,16 @@ result = "23/23 host C11 ASan+UBSan unit tests pass with -Wall -Wextra -Werror (
 [[area]]
 id = "diagnostics"
 status = "device-verified"
-paths = ["package/usb/*", "scripts/enuma-usb-ctl.py", "scripts/enuma_autotest.py"]
+paths = ["package/usb/*", "package/BootRamoops.c", "scripts/enuma-usb-ctl.py", "scripts/enuma_autotest.py", "patches/xnu-12377/series", "patches/xnu-12377/25-skywalk-scalar-reference.patch"]
 components = ["ArmDTPlatform"]
 inputs = ["USB CDC COM4", "RamoopsLogLib 0xB03F0000", "EnumaFrameTrace"]
 configuration = ["COM4 autotest + BIN1 CRC32", "COM4 cam/gpu/vm/ufs/batt/orient/snap/uefi-log"]
 procedure = ["Expose non-blocking USB CDC control plane for telemetry, screenshots, orientation overrides, automated swipe benchmarks, and crash recovery snapshots."]
-findings = ["All telemetry, screenshot capture, orientation switches, and 4-track frame tracing work reliably across long soak runs."]
+findings = [
+  "All telemetry, screenshot capture, orientation switches, and 4-track frame tracing work reliably across long soak runs.",
+  "QEMU virt only: the initial macOS kernel stopped at boot_progress_start + 0x2ac. A line-table build with identical text mapped this to the SPMI read in prepare_warm_fastboot. Skip the board logger, reserved memory and restart controller when /arm-io/device_type is exactly qemu-virt. Firmware and tablet behavior have not been tested on enuma macOS.",
+  "macOS 27.3 DEVELOPMENT: the Skywalk IPv6 self-test stopped at i=40 with the correct in-memory mask and SIMD result. A standalone ARM64 comparison reproduced it on both pinned Clang 24 builds but not Clang 18. Isolating only the reference exposed the 80-byte scalar error at i=64. Limit the Clang 24 workaround to these two scalar loops. Keep NEON and all self-tests enabled.",
+]
 completion = ["Full headless on-device verification and regression tracking operate over COM4."]
 limits = ["COM4 uefi-log requires updated SILICIUM_UEFI.fd to populate live early-boot snapshots (ISSUES.md #21)."]
 next_action = ["Extend COM4 cam telemetry to report C5 stream seq, AE exposure/gain, and C6 daemon status in Wave 3."]
@@ -327,3 +350,36 @@ reference = "package/baseband/test_baseband.c"
 command = "bash scripts/run_host_c_tests.sh"
 revision = "c65cbf475d64a500cfbbf7db89c17fe5e486da11"
 result = "test_baseband passes with -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined."
+
+[[area]]
+id = "macos-vm"
+status = "implemented"
+paths = [
+  "tools/enuma-macos-vm/*",
+  "logs/20261230/enuma-vm/*",
+  "docs/交接说明-mac项目.md",
+  # git diff --name-only quotes non-ASCII names before porting-record.py matches paths.
+  '"docs/*-mac*.md"',
+]
+components = ["XnuPrelink", "DarwinBoot"]
+inputs = ["macOS 27.3 build 26C5035r", "QEMU virt ARM64", "Externally supplied matching firmware and system volumes"]
+configuration = ["enuma_macos_defconfig", "Read-only OS, SystemOS and App with an independent writable APFS Data store"]
+procedure = ["Review the archived link audits, QEMU process events and graphics diagnostics with tools/enuma-macos-vm/verify-snapshot.py."]
+findings = [
+  "R27 recorded zero native undefined symbols and zero unresolved prelink references. It passed the DarwinBoot parser.",
+  "B60 reached loginwindow and WindowServer. WindowServer reported no suitable Metal devices after 30 seconds. Six processes aborted with no swaps.",
+  "R28 used the matching VirtualMac2,1 collection. Its prelink rejected the native IOHIDDevice::handleOpen adapter target.",
+]
+completion = ["Acceptance requires visible frames and an observable response to input in the macOS desktop. This remains open."]
+limits = ["Historical VM results use the a10e682 device base plus local changes. The integration onto 68fdec6 has not been rebuilt or tested on the tablet."]
+next_action = ["Validate the virtual collection's driver bindings separately from the tablet profile before testing the graphics transport."]
+
+[[area.evidence]]
+kind = "source"
+reference = "tools/enuma-macos-vm/README.md"
+result = "Public diagnostic extracts, dependency revisions, verification commands and the limits of the virtual experiment."
+
+[[area.evidence]]
+kind = "source"
+reference = "logs/20261230/enuma-vm/b60/summary.json"
+result = "No desktop frame was submitted. Only the test Data backend recorded writes."

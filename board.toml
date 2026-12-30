@@ -54,7 +54,8 @@ archives = [
 source = "device:dts/enuma.dts"
 include_dirs = ["soc:dts"]
 
-[ipsw]
+# 只覆盖原目标。顶层 [ipsw] 会覆盖 macOS profile 的下载地址和 BuildIdentity。
+[os_overrides."ipados-17.7.11-21H461".ipsw]
 url = "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/122-77166/DCA6CFE8-90E9-4B92-880D-3DE171798E40/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw"
 product = "iPad7,1"
 version = "17.7.11"
@@ -64,7 +65,7 @@ chip_id = 0x8011
 board_id = 12
 fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache"]
 
-[ipsw.sha256]
+[os_overrides."ipados-17.7.11-21H461".ipsw.sha256]
 "044-76040-038.dmg" = "3f99b859c9728379110b66657c7b15285bcb1925ad8b5726542e2cdcf8b1028d"
 "044-76034-038.dmg" = "b4908cde41d23e6bc05e6af51a2c9eeb00cf0f863a6a18b1600c96a3fd70414f"
 
@@ -191,10 +192,8 @@ remove = [
 [os_overrides."macos-27.3-26C5035r".os]
 ios_version = "27.0"
 
-# macOS IPSW override: base [ipsw] is iPadOS 17.7.11; without this the
-# prelink step fetches the iPadOS kernelcache and fails the macOS pin
-# (d1003b51...) from profiles/os/macos-27.3-26C5035r. Values mirror that
-# profile [ipsw]; pipa has no base [ipsw] so it inherits the profile.
+# Keep the explicit Mac17,11 override from 668c262. The legacy IPSW and
+# its two DMG hashes are scoped separately above to avoid a nested merge.
 [os_overrides."macos-27.3-26C5035r".ipsw]
 url = "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
 product = "Mac17,11"

@@ -91,6 +91,9 @@ extern int snprintf(char *, unsigned long, const char *, ...);
 extern int printf(const char *, ...);
 extern int strncmp(const char *, const char *, unsigned long);
 extern unsigned long strlcpy(char *, const char *, unsigned long);
+typedef const struct OpaqueDTEntry *EnumaDTEntry;
+extern int SecureDTLookupEntry(EnumaDTEntry, const char *, EnumaDTEntry *);
+extern int SecureDTGetProperty(EnumaDTEntry, const char *, const void **, unsigned int *);
 struct msgbuf {int msg_magic, msg_size, msg_bufx, msg_bufr; char *msg_bufc;};
 extern struct msgbuf *msgbufp;
 extern unsigned long vm_kernel_slide;
@@ -1823,7 +1826,19 @@ void boot_progress_panic_hook(void) {
 
 void boot_progress_init(void) {line("", "boot_progress_init (stages kept until the ramoops zone is mapped)");}
 
+// UniXNU's QEMU entry fixture has no reserved ramoops area, SPMI or reset controller.
+static int enuma_qemu_virt(void) {
+  static const char type[] = "qemu-virt";
+  EnumaDTEntry io = 0;
+  const void *value = 0;
+  unsigned int length = 0;
+  return SecureDTLookupEntry(0, "/arm-io", &io) == 1 &&
+         SecureDTGetProperty(io, "device_type", &value, &length) == 1 &&
+         value && length == sizeof type && __builtin_memcmp(value, type, sizeof type) == 0;
+}
+
 void boot_progress_start(void) {
+  if (enuma_qemu_virt()) return;
   volatile u8 *mapped = (volatile u8 *)ml_io_map(ZONE_BASE, ZONE_SIZE);
   if (!mapped) return;
   keep_start();

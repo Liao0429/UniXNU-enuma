@@ -8,6 +8,7 @@ with dynamic armcpu_spi_ipi_base = min(1008, capped_interrupts - 8) (= 952 on
 SM8250), compiles with -Werror, audits the object, and writes build/armcpu/libArmCpu.a.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,8 @@ import sys
 from kernel_target import TRIPLE, check_object
 
 ROOT = Path(__file__).resolve().parents[1]
-src_orig = ROOT / 'drivers/ArmCpu/ArmCpu.cpp'
+drivers = Path(os.environ.get('ENUMA_MACOS_DRIVERS') or ROOT / 'drivers')
+src_orig = drivers / 'ArmCpu/ArmCpu.cpp'
 if not src_orig.is_file():
     sys.exit(f'build-pipa-armcpu: missing {src_orig}')
 
@@ -84,7 +86,7 @@ command.extend([
 result = subprocess.run(command, cwd=record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 (out / 'compile.log').write_text(result.stdout)
 if result.returncode:
-    raise SystemExit(result.stdout[-3500:])
+    raise SystemExit(result.stdout)
 check_object(destination.read_bytes(), 'ArmCpu')
 archive = out / 'libArmCpu.a'
 archive.unlink(missing_ok=True)

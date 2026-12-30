@@ -296,7 +296,7 @@ def build_fw_blobs_obj(cc: str, target: str, out_dir: Path, embed_fw: bool = Fal
     asm_path = out_dir / "pipa_wifi_fw_blobs.S"
     obj_path = out_dir / "pipa_wifi_fw_blobs.o"
     asm_path.write_text("\n".join(asm) + "\n", encoding="utf-8")
-    subprocess.run([cc, f"--target={target}", "-c", str(asm_path), "-o", str(obj_path)], check=True)
+    subprocess.run([cc, f"--target={target}", "-mkernel", "-c", str(asm_path), "-o", str(obj_path)], check=True)
     return obj_path, sizes
 
 
@@ -420,8 +420,8 @@ def run_build(ath12k_dir: Path, out_dir: Path, cc: str, ar: str, target: str, jo
 
     def compile_one(item: tuple[str, str, Path, Path, list[str]]) -> tuple[str, str, Path, int, str]:
         prefix, rel, _src, obj, cmd = item
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        return prefix, rel, obj, res.returncode, res.stderr
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return prefix, rel, obj, res.returncode, res.stdout
 
     failed: list[tuple[str, str, str]] = []
     objs: list[Path] = []
@@ -432,16 +432,16 @@ def run_build(ath12k_dir: Path, out_dir: Path, cc: str, ar: str, target: str, jo
             if rc != 0:
                 failed.append((prefix, rel, err))
             else:
+                if err:
+                    print(f"  {prefix}:{rel}:\n{err}", file=sys.stderr, end="" if err.endswith("\n") else "\n")
                 objs.append(obj)
 
     if failed:
         failed.sort()
         print(f"FAIL: {len(failed)}/{len(tasks)} translation units failed to compile:", file=sys.stderr)
         for prefix, rel, err in failed:
-            first_errs = [ln for ln in err.splitlines() if "error:" in ln][:3]
             print(f"  {prefix}:{rel}:", file=sys.stderr)
-            for ln in first_errs or err.splitlines()[:3]:
-                print(f"    {ln}", file=sys.stderr)
+            print(err, file=sys.stderr, end="" if err.endswith("\n") else "\n")
         return 1
 
     # Assemble QCA6390 firmware symbols in __DATA,__data (0-byte placeholders unless --embed-fw is set)

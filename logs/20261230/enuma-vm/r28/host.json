@@ -1,0 +1,36 @@
+{
+  "cpu_vulkan": {
+    "apiVersion": "1.4.318",
+    "deviceName": "llvmpipe (LLVM 20.1.2, 128 bits)",
+    "deviceType": "PHYSICAL_DEVICE_TYPE_CPU",
+    "driverInfo": "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)",
+    "driverName": "llvmpipe"
+  },
+  "guest_rendering_verified": false,
+  "job_exit_codes": {
+    "p3-pvg-capability-01": 0,
+    "p3-pvg-compiler-01": 0,
+    "p3-pvg-deps-01": 0,
+    "p3-pvg-history-01": 0,
+    "p3-pvg-host-build-01": 101,
+    "p3-pvg-host-build-02": 101,
+    "p3-pvg-host-build-03": 101,
+    "p3-pvg-host-build-04": 1,
+    "p3-pvg-host-build-05": 0,
+    "p3-pvg-qemu-source-01": 0,
+    "p3-pvg-qemu-source-02": 0,
+    "p3-pvg-r28": 1,
+    "p3-pvg-rust-manifest-01": 0,
+    "p3-pvg-src-01": 0,
+    "p3-pvg-translation-01": 0,
+    "p3-pvg-upstream-01": 0,
+    "p3-pvg-vulkan-01": 0,
+    "p3-reims-src-01": 0,
+    "p3-virtual-kc-01": 0,
+    "p3-virtual-manifest-01": 0
+  },
+  "library_sha256": {
+    "libreims_vgpu_c.a": "956fd53ef7cdffe51771291e01d9abdd831740c64352d93052280980d169e201",
+    "libreims_vgpu_c.so": "5e0d202ce0ba7515597ae1aeff1ad9cc232ca0c5ebd0635d0bb739eff543a268"
+  }
+}

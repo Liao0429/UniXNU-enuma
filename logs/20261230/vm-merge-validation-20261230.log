@@ -1,0 +1,9 @@
+VM branch cherry-pick onto main a290a19 (F57), NAS validation 2026-12-30
+- cherry-pick e025dd6 + a6c8d0d; only conflict drivers/PipaAth11kWifi/tools/sources.txt kept main F57 version (3 AWDL sources present)
+- Gestures/FlipProbe retained in scripts/build-gop-legacy-display.py
+- unit tests: python3.12 -m unittest scripts.tests.test_enuma_macos: Ran 17 tests OK
+- NAS kernel build (nice10 ionice-c3 -j3): archives 01-12 pass incl archive-11 ath11k, archive-12 gop-legacy-display
+- archive-13 fileset RELEASE reference FAILS: invalid operand for instruction, RC=1 (also with 25-skywalk removed from series locally; restored after)
+- VM scripts likely require pinned/patched LLVM (scripts/enuma-llvm-arm64e.patch); not yet staged on NAS
+- F57 artifacts preserved untouched: kernel.macho 146014208 sha256 512913f7c2031c18298bddc949dd40af0a1d7c5c8473c84122764c6a34a934b7; boot.img sha256 d487bf6076ec0078eae038adeb7693be15506f406a29fac2aac9c5057ae9e927
+- no tablet flash, no partition change, LineageOS data untouched; workflow file excluded from push (App lacks workflows permission)

@@ -15,11 +15,15 @@ IPSW.
 """
 import hashlib
 import json
+import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
 import sys
 ROOT=Path(__file__).resolve().parents[1];OUT=ROOT/'build/native-legacy-display';OUT.mkdir(parents=True,exist_ok=True)
+_pinned=Path(os.environ['ENUMA_MACOS_DRIVERS']) if os.environ.get('ENUMA_MACOS_DRIVERS') else None
+_smmu_dir=_pinned/'ArmSmmu4K' if _pinned else ROOT/'kits/ArmSmmu4K'
 sys.path.insert(0,str(ROOT/'kits/XnuPrelink'))
 from native_prelink import macho,backed_offset,exports
 def run(cmd,**kw):return subprocess.check_output([str(x) for x in cmd],timeout=90,**kw)
@@ -30,7 +34,6 @@ def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 # (PIPA_DISPLAY_REFERENCE overrides it). The addresses the audit and the bindings take from that candidate hold for this
 # board's kernel only if the original IOMobileGraphicsFamily lies at the same addresses with the same bytes here, apart from
 # the __DATA_CONST words that prelinking bound to kernel exports, which must name the same symbols in both kernels.
-import os,shutil
 FAMILY='com.apple.iokit.IOMobileGraphicsFamily'
 reference_tree=Path(os.environ.get('PIPA_DISPLAY_REFERENCE') or ROOT.parents[1]/'qemu/tree')
 # A reference tree built before UniXNU renamed NativePrelink to XnuPrelink keeps its candidates under build/native-prelink.
@@ -45,7 +48,7 @@ _zap_fw=Path(os.environ.get('PIPA_ZAP_FIRMWARE') or ROOT/'.cache/firmware/gpu/a6
 _touch_fw=Path(os.environ.get('PIPA_TOUCH_FIRMWARE') or ROOT/'.cache/firmware/touch/novatek_nt36532_m82_fw_tm.bin')
 _have_full_inputs=(reference_candidate.exists() and reference_observation.exists() and board_kernel.exists()
                    and _gmu_fw.is_file() and _sqe_fw.is_file() and _zap_fw.is_file() and _touch_fw.is_file())
-if not _have_full_inputs:
+if _pinned or not _have_full_inputs:
     # First-pass / CI build (analogous to build-platform-power.py when no reference kernel or
     # proprietary GPU/touch firmware blobs are staged yet): compile all owned SM8250 peripheral
     # drivers and 3-tier SW-PAC modules against real XNU Kernel.framework headers with -Werror
@@ -129,6 +132,8 @@ if not _have_full_inputs:
                    if (p/'NativeLegacyDisplay.cpp').is_file()
                    and 'NATIVE_LEGACY_MACOS' in (p/'NativeLegacyDisplay.cpp').read_text(errors='ignore')),None)
     _use_macos27_display=bool(_is_macos27 and _kc_path and _gop_dir)
+    if _pinned and (not _use_macos27_display or _gop_dir!=_pinned/'GopFramebuffer'):
+        sys.exit('Pinned macOS build requires the 26C5035r kernelcache and patched GopFramebuffer')
     if _use_macos27_display:
         kc_data=_kc_path.read_bytes()
         def _fileset_entries(blob):
@@ -382,10 +387,11 @@ public:
                 asm_text+=f'.globl {nm}\n{nm}:\n bti c\n b {nm}.original\n'
         bind_s=fp_dir/'original-bindings.S';addr_s=fp_dir/'original-addresses.S'
         bind_s.write_text(asm_text);addr_s.write_text(asm_addr)
-        clang_bin=r['arguments'][0]
         target_flag=next((a for a in r['arguments'] if a.startswith('--target=')),'--target=arm64e-apple-ios27.0')
+        # Use the same arm64e kernel ABI for the assembly and the C/C++ objects.
+        asm_cmd=[r['arguments'][0],target_flag,'-mkernel','-c']
         for s_in,o_out in ((bind_s,fp_dir/'original-bindings.o'),(addr_s,fp_dir/'original-addresses.o')):
-            run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+            run([*asm_cmd,s_in,'-o',o_out])
             objs.append(o_out)
         # Compile NativeGOPPresenter.cpp (late-init) and LegacyDisplayProbe.cpp
         gop_src=_gop_dir/'NativeGOPPresenter.cpp'
@@ -479,9 +485,9 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             gpu_src=ROOT/'kits/enuma/GpuProbe.cpp'
             gpu_o=fp_dir/'GpuProbe.o'
             _cxx(gpu_src,gpu_o,extra=(
-                '-I',str(device_dir/'drivers/Adreno650'),
+                '-I',str(_pinned/'Adreno650' if _pinned else device_dir/'drivers/Adreno650'),
                 '-I',str(ROOT/'drivers/Adreno650'),
-                '-I',str(ROOT/'kits/ArmSmmu4K'),
+                '-I',str(_smmu_dir),
                 '-I',str(ROOT/'kits/AdrenoFirmware'),
                 '-I',str(ROOT/'kits/AdrenoPM4'),
             ))
@@ -580,7 +586,7 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
                 abind_s=fp_dir/'accel-bindings.S';aaddr_s=fp_dir/'accel-addresses.S'
                 abind_s.write_text(atxt);aaddr_s.write_text(aaddr)
                 for s_in,o_out in ((abind_s,fp_dir/'accel-bindings.o'),(aaddr_s,fp_dir/'accel-addresses.o')):
-                    run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                    run([*asm_cmd,s_in,'-o',o_out])
                     objs.append(o_out)
                 objs.append(accel_lo)
                 _use_macos27_accel=True
@@ -705,7 +711,7 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             ebind_s=fp_dir/'eth-bindings.S';eaddr_s=fp_dir/'eth-addresses.S'
             ebind_s.write_text(etxt);eaddr_s.write_text(eaddr)
             for s_in,o_out in ((ebind_s,fp_dir/'eth-bindings.o'),(eaddr_s,fp_dir/'eth-addresses.o')):
-                run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                run([*asm_cmd,s_in,'-o',o_out])
                 objs.append(o_out)
             objs.append(eth_lo)
             src_hashes[str(eth_src.relative_to(ROOT))]=sha(eth_src)
@@ -791,7 +797,7 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             abind_s=fp_dir/'aes-bindings.S'; aaddr_s=fp_dir/'aes-addresses.S'
             abind_s.write_text(atxt); aaddr_s.write_text(aaddr)
             for s_in,o_out in ((abind_s,fp_dir/'aes-bindings.o'),(aaddr_s,fp_dir/'aes-addresses.o')):
-                run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                run([*asm_cmd,s_in,'-o',o_out])
                 objs.append(o_out)
             objs.append(aes_lo)
             aes_probe_src=ROOT/'kits/enuma/SoftwareAesProbe.cpp'
@@ -800,7 +806,7 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             objs.append(aes_probe_o)
             src_hashes[str(aes_probe_src.relative_to(ROOT))]=sha(aes_probe_src)
             print('PASS: 26C5035r NativeAES (IOCryptoAcceleratorFamily::IOAESAccelerator, size 0x120, 285 slots, PAC diversities verified) staged')
-        # Wire Xiaomi Pad 6 (pipa) Novatek NT36532 SPI touchscreen + PM8150 SPMI buttons on macOS 27.3.
+        # The pinned enuma build supplies the K81 NT36523 image for a link test only.
         _touch_fw_p=next((p for p in (
             Path(os.environ['PIPA_TOUCH_FIRMWARE']) if os.environ.get('PIPA_TOUCH_FIRMWARE') else None,
             ROOT/'.cache/firmware/touch/novatek_nt36532_m82_fw_tm.bin',
@@ -1005,7 +1011,7 @@ public:
             hbind_s=fp_dir/'hid-bindings.S';haddr_s=fp_dir/'hid-addresses.S'
             hbind_s.write_text(htxt);haddr_s.write_text(haddr)
             for s_in,o_out in ((hbind_s,fp_dir/'hid-bindings.o'),(haddr_s,fp_dir/'hid-addresses.o')):
-                run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                run([*asm_cmd,s_in,'-o',o_out])
                 objs.append(o_out)
             objs.append(hid_lo)
             hid_probe_src=ROOT/'kits/enuma/HidInputProbe.cpp'
@@ -1165,7 +1171,7 @@ public:
             ubind_s=fp_dir/'usb-xhci-bindings.S';uaddr_s=fp_dir/'usb-xhci-addresses.S'
             ubind_s.write_text(utxt);uaddr_s.write_text(uaddr)
             for s_in,o_out in ((ubind_s,fp_dir/'usb-xhci-bindings.o'),(uaddr_s,fp_dir/'usb-xhci-addresses.o')):
-                run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                run([*asm_cmd,s_in,'-o',o_out])
                 objs.append(o_out)
             objs.append(usb_lo)
             src_hashes[str(usb_src.relative_to(ROOT))]=sha(usb_src)
@@ -1285,7 +1291,7 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             bbind_s=fp_dir/'bt-serial-bindings.S';baddr_s=fp_dir/'bt-serial-addresses.S'
             bbind_s.write_text(btxt);baddr_s.write_text(baddr)
             for s_in,o_out in ((bbind_s,fp_dir/'bt-serial-bindings.o'),(baddr_s,fp_dir/'bt-serial-addresses.o')):
-                run([clang_bin,target_flag,'-c',s_in,'-o',o_out])
+                run([*asm_cmd,s_in,'-o',o_out])
                 objs.append(o_out)
             objs.append(bt_lo)
             src_hashes[str(bt_src.relative_to(ROOT))]=sha(bt_src)
@@ -1334,8 +1340,13 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         '#define W __attribute__((weak))\n',
         '#define F\n',
     ]
-    _bt_rampatch_p=next((p for p in (ROOT/'.cache/firmware/bt/htbtfw20.tlv',Path('/run/media/eslam/linux/mac/unixnu-pipa-macos27/.cache/firmware/bt/htbtfw20.tlv')) if p.is_file()),None)
-    _bt_nvm_p=next((p for p in (ROOT/'.cache/firmware/bt/htnv20.bin',Path('/run/media/eslam/linux/mac/unixnu-pipa-macos27/.cache/firmware/bt/htnv20.bin')) if p.is_file()),None)
+    _bt_root=Path(os.environ.get('ENUMA_BT_FIRMWARE') or ROOT/'.cache/firmware/bt')
+    _bt_rampatch_p=_bt_root/'htbtfw20.tlv'
+    _bt_nvm_p=_bt_root/'htnv20.bin'
+    if not (_bt_rampatch_p.is_file() and _bt_nvm_p.is_file()):
+        _bt_rampatch_p=_bt_nvm_p=None
+    if _pinned and not (_use_macos27_gpu and _use_macos27_accel and _use_macos27_touch and _use_macos27_bt and _bt_rampatch_p):
+        sys.exit('Pinned macOS build requires GpuProbe, IOAccelerator, touch, Bluetooth and their firmware inputs')
     if not _use_macos27_display:
         weak_lines.append(
             'W volatile uint32_t native_legacy_stage = 0;\n'
@@ -1476,6 +1487,8 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
     )
     _ath11k_a=ROOT/'build/pipa-ath11k-wifi/libPipaAth11kWifi.a'
     _use_pipa_ath11k=bool(_ath11k_a.is_file() and _ath11k_a.stat().st_size>65536)
+    if _pinned and not _use_pipa_ath11k:
+        sys.exit('Pinned macOS build requires the compiled ath11k archive')
     if not _use_pipa_ath11k:
         weak_lines.append(
             'struct lx_platform; struct nw_board; struct nw_wifi_events; struct nw_wifi_status; struct nw_control_transport;\n'
@@ -1536,20 +1549,16 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'F int pipa_sleep_ddr(int v) { (void)v; return -3; }\n'
             'F int pipa_sleep_gpu(int v) { (void)v; return -3; }\n'
         )
-    # NativeLegacyDisplay weak_import hooks with no macOS-listed provider yet
-    # (EnumaBacklight/EnumaGpuStage1 are iPadOS-listed only; EnumaDpuSmmu joins
-    # the macOS list above when staged). Correct signatures, failure returns so
-    # callers take fallbacks: vblank_register -1, mmio_ready/wait_awake false,
-    # backlight unsupported. NOTE: standby_notify existing sets
-    # gPhysicalStandbyOff in the caller.
-    if not _use_macos27_dpu:
+    # The staged DPU supplies the vblank and standby callbacks. Only legacy
+    # builds without the DPU need the first-pass display fallbacks.
+    if not _use_macos27_dpu and not _pinned:
         weak_lines.append(
             'F int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; return -1; }\n'
             'F void sheng_dpu_vblank_arm(_Bool en) { (void)en; }\n'
             'F uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }\n'
             'F void sheng_display_standby_notify(_Bool off) { (void)off; }\n'
         )
-    else:
+    elif _use_macos27_dpu:
         # EnumaDpuSmmu weak_imports these optional notify hooks; their providers
         # (EnumaTouchDriver/EnumaSlpiProbe) are not macOS-listed yet, and a
         # static kernel link requires every weak_import to resolve. Strong
@@ -1558,7 +1567,8 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'F void enuma_touch_wake(void) {}\n'
             'F void enuma_slpi_standby_notify(_Bool standby) { (void)standby; }\n'
         )
-    weak_lines.append(
+    # The pinned build links the board and compiler-rt providers.
+    weak_lines.append('' if _pinned else
         'F _Bool sheng_display_standby_mmio_ready(void) { return 0; }\n'
         'F _Bool sheng_display_standby_wait_awake(void) { return 0; }\n'
         'F void sheng_gpu_note_display_wait(void) {}\n'
@@ -1700,7 +1710,7 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             c_o=fp_dir/(c_src.stem+'.o')
             _cc(c_src,c_o,extra=_touch_includes)
             objs.append(c_o)
-        print(f'PASS: 26C5035r Novatek NT36532 touch ({_touch_fw_p.name}, {len(tblob)} B) + SPMI Buttons staged')
+        print(f'PASS: 26C5035r Novatek touch ({_touch_fw_p.name}, {len(tblob)} B) + SPMI Buttons staged')
     if _use_macos27_display and _bt_rampatch_p and _bt_nvm_p:
         for stem,sym,fw_p in (('BtRampatchFw','pipa_bt_rampatch',_bt_rampatch_p),('BtNvmFw','pipa_bt_nvm',_bt_nvm_p)):
             bblob=fw_p.read_bytes()
@@ -1798,6 +1808,9 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
     run(['xcrun','ar','rcs',archive,*objs])
     (OUT/'build-report.json').write_text(json.dumps({
         'mode':'macos-27.3-gop-display' if _use_macos27_display else 'first-pass-ci',
+        'gpu_probe':_use_macos27_gpu, 'touch':_use_macos27_touch, 'bluetooth':_use_macos27_bt,
+        'gpu_accelerator':_use_macos27_accel, 'bluetooth_firmware':bool(_bt_rampatch_p and _use_macos27_display),
+        'objects':[p.name for p in objs],
         'archive_sha256':sha(archive),
         'source_sha256':src_hashes,
         'original_code_modified':False,

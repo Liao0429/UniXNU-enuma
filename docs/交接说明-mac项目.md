@@ -1,5 +1,7 @@
 # 交接说明 — mac 项目
 
+> **2026-12-30 · 独立分支 `codex/enuma-macos27-vm`**　请先看[虚拟机进展与证据](../tools/enuma-macos-vm/README.md)。R27 预链接通过。B60 已进入 macOS 用户空间，WindowServer 等待 Metal 设备超时，桌面仍未显示。R28 是换用 VirtualMac 驱动的另一次实验，预链接失败。以下记录保留原项目的硬件移植进度，不能用来判断这台虚拟机已进入桌面。
+
 > 这是交接给下一个 agent / 其他协作者的说明，只交接 mac 项目。接手先读本文件，不要重复已完成工作。
 
 ## 项目目标
@@ -11,7 +13,7 @@
 ## 仓库与协作者
 - 主仓：https://github.com/Liao0429/UniXNU-enuma （公开）
 - 参考仓：https://github.com/Liao0429/UniXNU-pipa-macos27
-- 协作者：AL-IS-01 已邀请 Write 权限（2026-12-29），等对方接受邀请后可直接 push
+- 协作者：AL-IS-01 已于 2026-12-30 接受 Write 邀请，虚拟机工作使用独立分支。
 - 其他用户：Fork + Pull Request 即可，廖大人审核合并
 
 ## 已同步完成（2026-12-29）
@@ -23,12 +25,14 @@
 - 密钥扫描干净，固件二进制不进仓
 - GitHub App 授权本身正常（所有仓库+代码读写）；push 曾 403 真因：App 缺 `workflows` 权限，含 workflow 文件整包被拒
 
-## 剩下要同步的（接手立刻做）
+## 2026-12-29 同步计划（历史记录）
+
+以下工作流和首跑记录对应当时的主分支。网页同步及首跑结果见下文 15:20 和 17:28 的记录。当前分支采用手动触发，默认仅做原生链接，完整预链接使用 `prelink` 选项。请勿用旧版工作流覆盖本分支。
 1. **workflow 1 文件**：`.github/workflows/enuma-macos-build.yml` 本地新版（只编译内核、artifact 只传日志，114 行）在 `~/workspace/unixnu-push-20261229/src/.github/workflows/enuma-macos-build.yml`，与远程旧版不同，App 推不了。浏览器登录 Liao0429 网页编辑覆盖提交，或 AL-IS-01 接受邀请后由他 push。commit message: `ci: compile-only workflow, logs artifact only`
 2. **Actions 首跑**：https://github.com/Liao0429/UniXNU-enuma/actions → “macOS UniXNU enuma Build” → Run workflow，build_userdata=false。runner 曾容量失败，间隔重试。报 run 链接和日志结果。
 3. 上面两步在 2026-12-29 15:19 已派浏览器任务执行，接手先查结果，不要重复提交冲突版本。
 
-## 编译进度
+## NAS 第 33 轮编译记录
 - 13 archive 全过，参考内核链接通过
 - 最终内核链接未定义符号：78 → **20**（logs/20261229/stage1-kernel33.log）
   - pipa_sleep_*/llcc/rpmh_dump 10 个：定义在 GpuProbe，需更新 Adreno650 头文件，本地两仓没有，要上游同步或 enuma 适配
@@ -52,7 +56,7 @@
 - push 包：`~/workspace/unixnu-push-20261229/src/`，清单 paths.txt
 - NAS：`~/unixnu-enuma-macos/`，python 用 `~/.local/bin/python3.12`
 
-## 接力话术（复制给其他 AI/用户）
+## 第 33 轮交接摘录（已被后续记录更新）
 项目：小米平板5 Pro 5G（enuma，骁龙870）移植 macOS，仓库 https://github.com/Liao0429/UniXNU-enuma ，最新 commit c31d95f（386 文件含脱敏日志）。
 现状：kernel 13 archive 全过，最终链接剩 20 未定义符号（睡眠/LLCC 10、背光 2、显示 8）。
 待办：workflow 文件网页覆盖提交 + Actions 首跑只编译；符号逐组消，每轮报实测数字。
@@ -78,4 +82,4 @@
 - kernel42 skip-prelink native-only 成功 PRELINK_RC=0，kernel.macho sha256 fdca0b68...
 - 廖大人指令：全程自主推进，线刷前叫他；**保住现在 LineageOS 数据，不想重装，不分区不清数据，他不点头不动**
 - 专调估时：能刷验证 2-4 天，轻日用 2-4 周，完全日用 1-2 个月（估时非承诺）
-- workflow 文件 App 缺 workflows 权限推不了，走网页编辑；AL-IS-01 协作者邀请待接受，截至 16:14 无新推送
+- 当时 GitHub App 缺少 workflows 权限，协作者邀请仍待接受。2026-12-30 已接受邀请，独立分支的进度见文首。

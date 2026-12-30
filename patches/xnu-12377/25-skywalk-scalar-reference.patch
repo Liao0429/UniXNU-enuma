@@ -1,0 +1,50 @@
+Keep Skywalk's two scalar byte-mask comparisons scalar on arm64 Clang 24.
+
+The pinned LLVM build and its private kernel compiler both miscompare
+the IPv6 mask at byte 40. Isolating only the test reference then exposes
+the 80-byte scalar mismatch at byte 64. Both pass with loop vectorization
+off, and Clang 18 also passes at -O2. Keep the NEON implementations, test
+loops, development assertions and optimization of other code unchanged.
+
+--- a/bsd/skywalk/core/skywalk.c
++++ b/bsd/skywalk/core/skywalk.c
+@@ -984,10 +984,13 @@
+ skywalk_memcmp_mask_ref(const uint8_t *__sized_by(n)src1,
+     const uint8_t *__sized_by(n)src2, const uint8_t *__sized_by(n)byte_mask,
+     size_t n)
+ {
+-	uint32_t result = 0;
+-	for (size_t i = 0; i < n; i++) {
+-		result |= (src1[i] ^ src2[i]) & byte_mask[i];
+-	}
+-	return result;
++	uint32_t result = 0;
++#if defined(__clang__) && __clang_major__ == 24 && defined(__arm64__)
++#pragma clang loop vectorize(disable)
++#endif
++	for (size_t i = 0; i < n; i++) {
++		result |= (src1[i] ^ src2[i]) & byte_mask[i];
++	}
++	return result;
+ }
+--- a/bsd/skywalk/core/skywalk_common.h
++++ b/bsd/skywalk/core/skywalk_common.h
+@@ -924,10 +924,13 @@
+ __sk_memcmp_mask_scalar(const uint8_t *__counted_by(n)src1,
+     const uint8_t *__counted_by(n)src2,
+     const uint8_t *__counted_by(n)byte_mask, size_t n)
+ {
+-	uint32_t result = 0;
+-	for (size_t i = 0; i < n; i++) {
+-		result |= (src1[i] ^ src2[i]) & byte_mask[i];
+-	}
+-	return result;
++	uint32_t result = 0;
++#if defined(__clang__) && __clang_major__ == 24 && defined(__arm64__)
++#pragma clang loop vectorize(disable)
++#endif
++	for (size_t i = 0; i < n; i++) {
++		result |= (src1[i] ^ src2[i]) & byte_mask[i];
++	}
++	return result;
+ }

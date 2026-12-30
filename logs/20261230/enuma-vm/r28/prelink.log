@@ -1,0 +1,6 @@
+# Selected diagnostics from the virtual GPU prelink attempt
+Retained every shared dependency. Physical-only roots ['com.apple.driver.AppleARMWatchdogTimer', 'com.apple.driver.AppleCredentialManager', 'com.apple.driver.ApplePMGR', 'com.apple.driver.AppleUSBXDCI']
+Additional virtual dependencies ['com.apple.driver.AppleCallbackPowerSource', 'com.apple.driver.AppleParavirtGPUIOGPUFamily', 'com.apple.driver.AppleVPCredentialManager', 'com.apple.driver.AppleVPKeyStore', 'com.apple.driver.AppleVirtIO', 'com.apple.driver.AppleVirtualPlatform', 'com.apple.iokit.AppleParavirtIOSurface', 'com.apple.iokit.AppleVirtIOStorage']
+Virtual closure members 95 new exclusions 0
+by name: 3220 functions, 280 data of 3548 kext-facing targets; 48 unpaired, 0 conflicts
+ValueError: Original target is not retained executable code: __ZN11IOHIDDevice10handleOpenEP9IOServicejPv.original -> 0xfffffff00aba8820; rebuild adapters without native-slide compensation

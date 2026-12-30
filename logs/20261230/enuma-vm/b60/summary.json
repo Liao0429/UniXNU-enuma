@@ -1,0 +1,66 @@
+{
+  "console_sha256": "0bb0921d92383a414059a80fcd14ae9c7cd6484df770af7616a0e8bb8128711c",
+  "counters": {
+    "display_swaps": 0,
+    "enuma_vm_hid_reports": 8,
+    "native_data_persist_errors": 0,
+    "native_legacy_client_calls": 30,
+    "native_legacy_client_status": 0,
+    "native_legacy_frame_count": 0,
+    "native_legacy_retired_frames": 0,
+    "native_legacy_transfer_calls": 0,
+    "native_virtio_input_events": 20
+  },
+  "data_store_attached": true,
+  "desktop_verified": false,
+  "exit": 4,
+  "firmware_handoff": true,
+  "kernel_output": true,
+  "kernel_sha256": "36307a5cb8cc026aebdf346405b45e3adc3bd05e10180e4b7f2a9151c91520aa",
+  "keyboard_to_uefi": true,
+  "last_sample_source": "lab/boot/b60/telemetry-1798601618890116624.json",
+  "last_sample_utc": "2026-12-30T03:33:38Z",
+  "media": {
+    "mediaApp": {
+      "failed_rd_operations": 0,
+      "failed_wr_operations": 0,
+      "flush_operations": 0,
+      "rd_bytes": 2245632,
+      "rd_operations": 513,
+      "wr_bytes": 0,
+      "wr_operations": 0
+    },
+    "mediaOS": {
+      "failed_rd_operations": 0,
+      "failed_wr_operations": 0,
+      "flush_operations": 0,
+      "rd_bytes": 301237248,
+      "rd_operations": 25590,
+      "wr_bytes": 0,
+      "wr_operations": 0
+    },
+    "mediaSystemOS": {
+      "failed_rd_operations": 0,
+      "failed_wr_operations": 0,
+      "flush_operations": 0,
+      "rd_bytes": 3120006144,
+      "rd_operations": 135219,
+      "wr_bytes": 0,
+      "wr_operations": 0
+    },
+    "store": {
+      "failed_rd_operations": 0,
+      "failed_wr_operations": 0,
+      "flush_operations": 587,
+      "rd_bytes": 100590592,
+      "rd_operations": 2614,
+      "wr_bytes": 653602816,
+      "wr_operations": 8637
+    }
+  },
+  "metal_timeout_screenshot_sha256": "99343d51868f31a48e3440a4057cde45c853d112ea00dfbbc70a703a59bffae2",
+  "reboot_message": false,
+  "status": "inspect-mount-and-userspace-logs",
+  "system_images_attached": true,
+  "tablet_qualified": false
+}

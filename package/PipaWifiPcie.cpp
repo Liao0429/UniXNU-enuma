@@ -611,6 +611,7 @@ const nw_wifi_events kWifiEvents = {
     wifiEvRxFlush,
     wifiEvRxPacket,
     wifiEvLinkUpdate,
+    nullptr, // rx_packet_ex is optional. Keep the existing packet reader.
 };
 
 int txMbufRead(void *context, size_t offset, void *destination, size_t length) {
@@ -1459,6 +1460,7 @@ nw_board gBoard = {
     boardMsiTarget,
     boardMapPhys,
     0,
+    0, // pci_mrrs keeps the driver's default.
 };
 
 void formatRows(unsigned phyPolls, const char *status) {

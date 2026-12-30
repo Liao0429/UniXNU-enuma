@@ -1,0 +1,105 @@
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -283,6 +283,11 @@
+         tool('xcodebuild', 'the kernel step builds with the Xcode iphoneos SDK')
+     env.update(xnu_env(ctx))
+     env.update(version_env(modules, ctx))
++    if platform.system() == 'Linux' and env.get('UNIXNU_XNU_TARGET') == 'macosx':
++        # Keep the iOS kernel ABI selected by kernel_target.py. An explicit
++        # -target from the Linux wrapper wins over -miphoneos-version-min.
++        env['DARWIN_TRIPLE'] = f"{env['UNIXNU_XNU_ARCH']}-apple-ios{env['UNIXNU_IOS_VERSION']}"
++        env['UNIXNU_SDK_VERSION'] = env['UNIXNU_IOS_VERSION']
+     if ctx.schema_version == 2:
+         env['UNIXNU_PATCH_LIST'] = str(patches.prepare(ctx, modules, env=env))
+         generated = ctx.tree / 'build/generated'
+@@ -316,6 +321,10 @@
+                 for directory in ('Headers', 'PrivateHeaders')
+             ):
+                 raise
++    elif platform.system() == 'Linux':
++        # The source may have been refreshed while bootstrap records survived.
++        run(['python3', ctx.tree / 'scripts/linux/prepare-xnu.py', 'source'], cwd=ctx.tree, env=env,
++            log_file=ctx.logs / 'linux-source.log')
+     # Revalidate the selected source and regenerate headers on every archive build.
+     # A pre-existing directory can belong to a different OS profile/revision.
+     if (ctx.tree / 'refer/IOStorageFamily').is_dir():
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -10,4 +10,5 @@
+ """
+ from pathlib import Path
++import os
+ import shutil
+ import subprocess
+@@ -105,27 +106,35 @@
+
+ def build_cc_kext():
+-    # The profile half of compiler-rt's cc_kext recipe (cmake/Modules/CompilerRTDarwinUtils.cmake: PROFILE_SOURCES,
+-    # -mkernel, KERNEL_USE). The builtins half is left out: the kernel link needs none of it. KERNEL_USE selects the
+-    # kernel headers (Kernel.framework); inttypes.h, stdio.h and gethostuuid.h come from Libc and Libsyscall, as they
+-    # do from an SDK's usr/include.
++    # enuma sound timestamps require compiler-rt's unsigned 128-bit division.
++    # Keep the profiling and builtin objects on the same ABI as the kernel.
++    triple = os.environ.get('DARWIN_TRIPLE', 'arm64-apple-ios17.0')
++    arch = triple.split('-', 1)[0]
+     out = FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'
+-    if out.is_file():
++    marker = out.with_suffix('.target')
++    target = f'{LLVM_COMMIT}:{triple}:profile+udivti3'
++    if out.is_file() and marker.is_file() and marker.read_text() == target:
+         return
+     src = ROOT / '.cache/linux'
+     fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+-          'compiler-rt/lib/profile', 'compiler-rt/include/profile')
++          'compiler-rt/lib/profile', 'compiler-rt/include/profile', 'compiler-rt/lib/builtins')
+     fetch(src / 'Libc', 'https://github.com/apple-oss-distributions/Libc.git', LIBC_COMMIT, 'include')
+     rt = src / 'llvm-project/compiler-rt'
++    if not (rt / 'lib/builtins/udivti3.c').is_file():
++        # An earlier sparse checkout at this same commit had just the profiler.
++        subprocess.run(['git', '-C', rt.parent, 'sparse-checkout', 'add', 'compiler-rt/lib/builtins'], check=True)
+     objects = src / 'cc_kext'
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+-    for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++    inputs = [rt / f'lib/profile/{name}.c' for name in PROFILE_SOURCES]
++    inputs.extend(rt / f'lib/builtins/{name}.c' for name in ('udivti3', 'udivmodti4'))
++    for source in inputs:
++        subprocess.run(['xcrun', 'clang', '-target', triple, '-arch', arch, '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',
+-                        '-c', rt / f'lib/profile/{name}.c', '-o', objects / f'{name}.o'], check=True)
+-    subprocess.run(['xcrun', 'libtool', '-static', '-o', out, *(objects / f'{n}.o' for n in PROFILE_SOURCES)],
++                        '-c', source, '-o', objects / f'{source.stem}.o'], check=True)
++    subprocess.run(['xcrun', 'libtool', '-static', '-o', out, *(objects / f'{p.stem}.o' for p in inputs)],
+                    check=True)
++    marker.write_text(target)
+     info(f'libcc_kext.a: {out}')
+
+--- a/scripts/build-fileset-release-reference.py
++++ b/scripts/build-fileset-release-reference.py
+@@ -137,5 +137,5 @@
+         f'RC_DARWIN_KERNEL_VERSION={os.environ.get("UNIXNU_XNU_DARWIN", "25.5.0")}',
+         f'RC_ProjectSourceVersion={os.environ.get("UNIXNU_XNU_VERSION", "12377.121.6")}',
+-        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',
++        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j'+os.environ.get('JOBS','4'),
+         f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100',
+         f'CFLAGS_EXTRA={flags}',
+@@ -145,6 +145,16 @@
+         'XNU_EXTERNAL_KERNEL_ARCHIVES='+' '.join(map(str,archives+forced)),
+         f'OBJROOT={output}/{mode}-obj',f'SYMROOT={output}/{mode}-sym',f'DSTROOT={output}/{mode}-dst']
++    if sys.platform == 'linux':
++        # Match the Linux host setup in build-xnu-4k-baseline.sh. XNU's
++        # makefiles otherwise read macOS-only hw.* values from sysctl.
++        clt = Path(env['CLT_PREFIX'])
++        env.update(PLATFORM='iPhoneOS', HOST_CC=str(clt / 'bin/xnu-host-cc'), MIGCOM=str(clt / 'libexec/migcom'))
++        cpus = len(os.sched_getaffinity(0))
++        memory = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
++        args.extend(['TIGHTBEAMC=tightbeamc-not-supported', 'BUILD_DSYM=0', f'MEMORY_SIZE={memory}',
++                     f'SYSCTL_HW_PHYSICALCPU={cpus}', f'SYSCTL_HW_LOGICALCPU={cpus}',
++                     f'LD_KERNEL_LIBS={sdk}/usr/local/lib/kernel/libcc_kext.a'])
+     (output/f'{mode}-command.json').write_text(json.dumps(args,indent=2)+'\n')
+     with (output/f'{mode}-build.log').open('w') as log:
+         result = subprocess.run(args,cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
+     print('RELEASE reference exit',result.returncode,'log',output/f'{mode}-build.log',flush=True)
