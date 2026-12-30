@@ -153,7 +153,7 @@ FRAMEWORKS = {
     "Metal": (False, "MTLCreateSystemDefaultDevice MTLCopyAllDevices _OBJC_CLASS_$_MTLDevice _OBJC_CLASS_$_MTLCommandQueue".split()),
     "IOSurface": (False, "IOSurfaceCreate IOSurfaceLock IOSurfaceUnlock IOSurfaceGetBaseAddress IOSurfaceGetWidth IOSurfaceGetHeight IOSurfaceGetBytesPerRow IOSurfaceGetAllocSize IOSurfaceGetPixelFormat IOSurfaceGetID IOSurfaceLookup IOSurfaceIncrementUseCount IOSurfaceDecrementUseCount".split()),
     "IOGPU": (True, "IOGPUCreateCommandQueue IOGPUNewCommandBuffer".split()),
-    "CoreFoundation": (False, []),
+    "CoreFoundation": (False, "CFDictionaryApplyFunction CFDictionaryGetTypeID CFDictionaryGetValue CFGetTypeID CFPropertyListCreateWithStream CFReadStreamClose CFReadStreamCreateWithFile CFReadStreamOpen CFRelease CFStringGetCString CFStringGetTypeID CFURLCreateFromFileSystemRepresentation".split()),  # absentd (2026-12-30)
 }
 
 FRAMEWORK_HEADERS = {

@@ -1,0 +1,113 @@
+=== payload gpu start 2026-12-30T06:12:50+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== compiler/linker errors ==
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicBridge.mm:7:9: fatal error: 'AVFoundation/AVFoundation.h' file not found
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicEmeController.mm:17:10: fatal error: 'spawn.h' file not found
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicFairPlayController.mm:9:9: fatal error: 'AVFoundation/AVFoundation.h' file not found
+ 43571 |         for (id<MTLResource> r in arr) [e useResource:r usage:usage stages:stages];
+       |         ^                         ~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:43591:9: warning: collection expression type 'NSMutableArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 43591 |         for (id<MTLHeap> h in arr) [e useHeap:h stages:stages];
+       |         ^                     ~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:43605:9: warning: collection expression type 'NSMutableArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 43605 |         for (id<MTLResidencySet> rs in arr) [e useResidencySet:rs];
+       |         ^                              ~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:43740:5: warning: collection expression type 'NSArray<NMV2DeferredRenderCommandEncoder *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 43740 |     for (NMV2DeferredRenderCommandEncoder *sub in subs) {
+       |     ^                                             ~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:44040:45: warning: conditional expression between different enumeration types ('(unnamed enum at ~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Metal.framework/Headers/Metal.h:13:1)' and '(unnamed enum at ~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Metal.framework/Headers/Metal.h:233:1)') is deprecated [-Wdeprecated-anon-enum-enum-conversion]
+ 44040 |     const MTLPixelFormat rgbMtlFmt = isP010 ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA8Unorm;
+       |                                             ^ ~~~~~~~~~~~~~~~~~~~~~~~~~   ~~~~~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49511:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49511 |             for (NSString *fnName in fnNames) {
+       |             ^                        ~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50228:5: warning: collection expression type 'NSArray<NMV2Function *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50228 |     for (NMV2Function *cf in functions) {
+       |     ^                        ~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50320:5: warning: collection expression type 'NSArray<id<MTLFunction>> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50320 |     for (id item in rawFuncs) {
+       |     ^               ~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50367:5: warning: collection expression type 'NSArray<MTLFunctionStitchingGraph *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50367 |     for (MTLFunctionStitchingGraph *g in graphs) {
+       |     ^                                    ~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50428:5: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50428 |     for (id item in (functions ?: @[])) {
+       |     ^               ~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50481:5: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50481 |     for (id item in imageFilterFunctions) {
+       |     ^               ~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49118:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49118 |             for (NSString *entry in entries) {
+       |             ^                       ~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49244:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49244 |             for (NSString *name in sortedKeys) {
+       |             ^                      ~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49310:9: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49310 |         for (NSString *name in sortedKeys) {
+       |         ^                      ~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49999:13: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49999 |             for (MTLFunctionStitchingFunctionNode *dep in (node.controlDependencies ?: @[])) {
+       |             ^                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50006:13: warning: collection expression type 'NSArray<id<MTLFunctionStitchingNode>> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50006 |             for (id arg in args) {
+       |             ^              ~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50057:5: warning: collection expression type 'NSArray<NMV2Function *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50057 |     for (NMV2Function *cf in functions) {
+       |     ^                        ~~~~~~~~~
+172 warnings generated.
+ld: warning: passed two min versions (27.0, 27.0) for platform macOS. Using 27.0.
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/rust-pac-rewrite.py ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-v2-work/NativeAdrenoMetal.map rust-objs
+PASS: Rust indirect branches routed through PAC trampolines: 515 blr, 58 br (tail-calls), 48 jump-table br preserved (24 objects; audit=48 jt / 58 br / 515 blr)
++ /opt/unixnu-linux/CommandLineTools/usr/bin/strip -x ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+/opt/unixnu-linux/CommandLineTools/usr/bin/strip: warning: changes being made to the file will invalidate the code signature in: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+[cctools-port]: generating fake signature for '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal.strip'
++ ~/unixnu-enuma-macos/toolchain-user/bin/codesign --force --sign - --pagesize 4096 --identifier org.blu-sharky.NativeAdrenoMetal ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle
++ ~/unixnu-enuma-macos/toolchain-user/bin/codesign --verify --strict ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle
+PASS - built & verified NativeAdrenoMetalV2 bundle at ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle (CDHash=d565a76da0e9b92dc64f358ce854bfd170286b5c, air_cache_entries=0)
+644        628 GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist
+755   16912192 GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+644       1027 GPUBundles/NativeAdrenoMetal.bundle/Contents/Resources/gpu-build.json
+644          2 GPUBundles/NativeAdrenoMetal.publish
+644        369 Library/LaunchAgents/org.unixnu.ShaderCache.register.plist
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-szh8j6x5/gpuaddon.bin: 5 files, 3818776 bytes
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-szh8j6x5/boot-shims.bin: 6 files
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-szh8j6x5/absent-addon.bin: 7 files
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicBridge.mm:7:9: fatal error: 'AVFoundation/AVFoundation.h' file not found
+    7 | #import <AVFoundation/AVFoundation.h>
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 error generated.
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicEmeController.mm:17:10: fatal error: 'spawn.h' file not found
+   17 | #include <spawn.h>
+      |          ^~~~~~~~~
+1 error generated.
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicFairPlayController.mm:9:9: fatal error: 'AVFoundation/AVFoundation.h' file not found
+    9 | #import <AVFoundation/AVFoundation.h>
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 error generated.
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/build.py", line 125, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/build.py", line 33, in main
+    subprocess.run(
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['xcrun', '--sdk', 'macosx', 'clang++', '-std=c++17', '-target', 'arm64e-apple-macos27.0', '-isysroot', '~/unixnu-enuma-macos/gpu-sdk-test/sysroot', '-dynamiclib', '-install_name', '/usr/lib/libunixnu_music_bridge.dylib', '-Os', '-fobjc-arc', '-fvisibility=hidden', '-fstack-protector-strong', '-Wall', '-Wextra', '-Werror', '-Wl,-no_inits', '-Wl,-fatal_warnings', '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicBridge.mm', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicEmeController.mm', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/MusicFairPlayController.mm', '-o', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-szh8j6x5/music-bridge/lib/libunixnu_music_bridge.dylib']' returned non-zero exit status 1.
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 913, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 742, in main
+    script('music-bridge/build.py', music, 'macos27', '--pagesize', str(pagesize))
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 32, in script
+    run(sys.executable, ROOT / 'scripts' / name, *args, **kwargs)
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 28, in run
+    subprocess.run([str(part) for part in command], check=True, **kwargs)
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['~/unixnu-enuma-macos/toolchain-user/bin/python3', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/music-bridge/build.py', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-szh8j6x5/music-bridge', 'macos27', '--pagesize', '4096']' returned non-zero exit status 1.
+unixnu: ~/unixnu-enuma-macos/toolchain-user/bin/python3 failed (1); full log: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/logs/runtime.log
+PAYLOAD_GPU_RC=1

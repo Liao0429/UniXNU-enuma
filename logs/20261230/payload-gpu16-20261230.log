@@ -1,0 +1,116 @@
+=== payload gpu start 2026-12-30T06:20:35+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== compiler/linker errors ==
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:79:8: error: expected identifier or '('
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:100:8: error: expected identifier or '('
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:278:8: error: expected identifier or '('
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:279:8: error: expected identifier or '('
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:280:8: error: expected identifier or '('
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/unixnu-power-bridge.m:18:9: fatal error: 'IOKit/ps/IOPSKeys.h' file not found
+ 44040 |     const MTLPixelFormat rgbMtlFmt = isP010 ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA8Unorm;
+       |                                             ^ ~~~~~~~~~~~~~~~~~~~~~~~~~   ~~~~~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49511:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49511 |             for (NSString *fnName in fnNames) {
+       |             ^                        ~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50228:5: warning: collection expression type 'NSArray<NMV2Function *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50228 |     for (NMV2Function *cf in functions) {
+       |     ^                        ~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50320:5: warning: collection expression type 'NSArray<id<MTLFunction>> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50320 |     for (id item in rawFuncs) {
+       |     ^               ~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50367:5: warning: collection expression type 'NSArray<MTLFunctionStitchingGraph *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50367 |     for (MTLFunctionStitchingGraph *g in graphs) {
+       |     ^                                    ~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50428:5: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50428 |     for (id item in (functions ?: @[])) {
+       |     ^               ~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50481:5: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50481 |     for (id item in imageFilterFunctions) {
+       |     ^               ~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49118:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49118 |             for (NSString *entry in entries) {
+       |             ^                       ~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49244:13: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49244 |             for (NSString *name in sortedKeys) {
+       |             ^                      ~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49310:9: warning: collection expression type 'NSArray<NSString *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49310 |         for (NSString *name in sortedKeys) {
+       |         ^                      ~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:49999:13: warning: collection expression type 'NSArray *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 49999 |             for (MTLFunctionStitchingFunctionNode *dep in (node.controlDependencies ?: @[])) {
+       |             ^                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50006:13: warning: collection expression type 'NSArray<id<MTLFunctionStitchingNode>> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50006 |             for (id arg in args) {
+       |             ^              ~~~~
+~/unixnu-enuma-macos/repos/UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm:50057:5: warning: collection expression type 'NSArray<NMV2Function *> *' may not respond to 'countByEnumeratingWithState:objects:count:'
+ 50057 |     for (NMV2Function *cf in functions) {
+       |     ^                        ~~~~~~~~~
+172 warnings generated.
+ld: warning: passed two min versions (27.0, 27.0) for platform macOS. Using 27.0.
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/rust-pac-rewrite.py ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-v2-work/NativeAdrenoMetal.map rust-objs
+PASS: Rust indirect branches routed through PAC trampolines: 515 blr, 58 br (tail-calls), 48 jump-table br preserved (24 objects; audit=48 jt / 58 br / 515 blr)
++ /opt/unixnu-linux/CommandLineTools/usr/bin/strip -x ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+/opt/unixnu-linux/CommandLineTools/usr/bin/strip: warning: changes being made to the file will invalidate the code signature in: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+[cctools-port]: generating fake signature for '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal.strip'
++ ~/unixnu-enuma-macos/toolchain-user/bin/codesign --force --sign - --pagesize 4096 --identifier org.blu-sharky.NativeAdrenoMetal ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle
++ ~/unixnu-enuma-macos/toolchain-user/bin/codesign --verify --strict ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle
+PASS - built & verified NativeAdrenoMetalV2 bundle at ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-metal-plugin-macos27/NativeAdrenoMetal.bundle (CDHash=d565a76da0e9b92dc64f358ce854bfd170286b5c, air_cache_entries=0)
+644        628 GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist
+755   16912192 GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+644       1027 GPUBundles/NativeAdrenoMetal.bundle/Contents/Resources/gpu-build.json
+644          2 GPUBundles/NativeAdrenoMetal.publish
+644        369 Library/LaunchAgents/org.unixnu.ShaderCache.register.plist
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-5njiv_31/gpuaddon.bin: 5 files, 3818776 bytes
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-5njiv_31/boot-shims.bin: 6 files
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-5njiv_31/absent-addon.bin: 7 files
+In file included from ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/unixnu-power-bridge.m:16:
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:79:8: error: expected identifier or '('
+   79 | extern "C" NSString *NSTemporaryDirectory(void);
+      |        ^
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:100:8: error: expected identifier or '('
+  100 | extern "C" NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory directory, NSSearchPathDomainMask domainMask, BOOL expandTilde);
+      |        ^
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:278:8: error: expected identifier or '('
+  278 | extern "C" SEL NSSelectorFromString(NSString *aSelectorName);
+      |        ^
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:279:8: error: expected identifier or '('
+  279 | extern "C" NSString *NSStringFromSelector(SEL aSelector);
+      |        ^
+~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:280:8: error: expected identifier or '('
+  280 | extern "C" Class NSClassFromString(NSString *aClassName);
+      |        ^
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/unixnu-power-bridge.m:18:9: fatal error: 'IOKit/ps/IOPSKeys.h' file not found
+   18 | #import <IOKit/ps/IOPSKeys.h>
+      |         ^~~~~~~~~~~~~~~~~~~~~
+~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/unixnu-power-bridge.m:18:9: note: did not find header 'ps/IOPSKeys.h' in framework 'IOKit' (loaded from '~/unixnu-enuma-macos/gpu-sdk-test/sysroot/System/Library/Frameworks')
+6 errors generated.
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/build.py", line 134, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/build.py", line 74, in main
+    subprocess.run(cmd, check=True)
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['xcrun', '--sdk', 'macosx', 'clang', '-isysroot', '~/unixnu-enuma-macos/gpu-sdk-test/sysroot', '-fobjc-arc', '-fstack-protector-strong', '-Wall', '-Wextra', '-Werror', '-Wl,-fatal_warnings', '-target', 'arm64e-apple-macos27.0', '-Wl,-no_inits', '-O2', '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'IOKit', '-framework', 'SystemConfiguration', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/unixnu-power-bridge.m', '-o', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-5njiv_31/power-bridge/bin/unixnu-power-bridge']' returned non-zero exit status 1.
+Traceback (most recent call last):
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 917, in <module>
+    main()
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 789, in main
+    addon, power_bridge_report = build_power_bridge_runtime(addon, work, out, request['target'], pagesize=pagesize)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 516, in build_power_bridge_runtime
+    script('power-bridge/build.py', power_bridge, target, '--pagesize', str(pagesize))
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 32, in script
+    run(sys.executable, ROOT / 'scripts' / name, *args, **kwargs)
+  File "~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py", line 28, in run
+    subprocess.run([str(part) for part in command], check=True, **kwargs)
+  File "~/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['~/unixnu-enuma-macos/toolchain-user/bin/python3', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/power-bridge/build.py', '~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/prepare-5njiv_31/power-bridge', 'macos27', '--pagesize', '4096']' returned non-zero exit status 1.
+unixnu: ~/unixnu-enuma-macos/toolchain-user/bin/python3 failed (1); full log: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/logs/runtime.log
+PAYLOAD_GPU_RC=1
