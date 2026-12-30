@@ -354,7 +354,13 @@ result = "test_baseband passes with -std=c11 -Wall -Wextra -Werror -fsanitize=ad
 [[area]]
 id = "macos-vm"
 status = "implemented"
-paths = ["tools/enuma-macos-vm/*", "logs/20261230/enuma-vm/*"]
+paths = [
+  "tools/enuma-macos-vm/*",
+  "logs/20261230/enuma-vm/*",
+  "docs/交接说明-mac项目.md",
+  # git diff --name-only quotes non-ASCII names before porting-record.py matches paths.
+  '"docs/*-mac*.md"',
+]
 components = ["XnuPrelink", "DarwinBoot"]
 inputs = ["macOS 27.3 build 26C5035r", "QEMU virt ARM64", "Externally supplied matching firmware and system volumes"]
 configuration = ["enuma_macos_defconfig", "Read-only OS, SystemOS and App with an independent writable APFS Data store"]
