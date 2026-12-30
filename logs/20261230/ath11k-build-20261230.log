@@ -1,0 +1,5 @@
+ath11k landed 2026-12-30
+Ath12kWifi 7a7ea62 fetch verified CHECK_RC=0 PREPARE_RC=0
+libPipaAth11kWifi.a 116 objects 1928360 bytes ABI PASS
+kernel link+prelink RC=0 undefined=0 kernel.macho 146014208 sha256 512913f7c2031c18298bddc949dd40af0a1d7c5c8473c84122764c6a34a934b7
+F stubs 84->57 gated; firmware NAS-only; no flash/partition

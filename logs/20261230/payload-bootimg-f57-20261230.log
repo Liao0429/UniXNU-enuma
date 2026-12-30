@@ -1,0 +1,60 @@
+=== payload gpu start 2026-12-30T16:33:24+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ ~/unixnu-enuma-macos/toolchain-user/bin/python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-boot-runtime.py --request ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/runtime/request.json
+== runtime: Data UUID E730F698-2695-498F-955A-1AE2B6AEE7ED; preserved seed sha256 f377765ada7bc8536e9c824506e01225aa236c9576b59f73c54b8cfc36fd116d
+== payload
+== kernel args: debug=0x14e kt_fixed_zones=120 -no_slto_panic use_contiguous_hint=0 vc-text=1 apfs-boot-shim=1 acm_fastsim=1 timebase-hz=24000000 timebase-user=1 sw-pac=canonical sw-pac-rewrite=1 cs-lazy=1 arm64_maxoffset=0x7ffe000000 boot-payload-release=1 armcpu-edge=1 native-ufs-root=1 native-ufs-root-noverify=1 sheng-data-persist=2 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-phase=4 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-retire=1 fb-half=2 offline-key-events=1 sheng-aks=1 offline-hid-input=1 offline-hid-home=1 vsync=60 vsync-fixed=1 smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=1 enuma-cpufreq=1 enuma-touch=5 enuma-buttons=1 enuma-battery=1 enuma-wifi=5 enuma-display=4 pipa-backlight=4 enuma-bt=4 enuma-audio=1 enuma-usb=5 enuma-usbc=4 enuma-thermal=1 enuma-gpu=12 gpu-addon=1 gpu-bundle-system=1 fb-gpu=1 sheng-disable-watchdogd=1 wdt=-1 ci-mps=0
++ /usr/bin/dtc -I dts -O dtb -o ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/device-tree/hardware.dtb -i ~/unixnu-enuma-macos/work-enuma/socs/sm8250/dts ~/unixnu-enuma-macos/work-enuma/dts/enuma.dts
+== payload: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (189 MiB)
+== next: run ./unixnu bootimg to pack this payload into the boot image
+PAYLOAD_GPU_RC=0
+=== bootimg start 2026-12-30T16:36:16+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== ramdisk: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (use --ramdisk none for an empty one)
+== bootimg
+== bootimg: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/boot/boot.img (200376320 bytes)
+BOOTIMG_RC=0
+=== bootimg end 2026-12-30T16:36:19+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== kernel preflight: 17 selected components - archive inputs present
+== kernel: XNU
+== kernel: prepare storage headers
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/prepare-storage-headers.py
+== kernel: archive-01-build-corecrypto-14
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py
+== kernel: archive-02-build-corecrypto-14
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py --namespace
+== kernel: component-ArmDTPlatform
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-arm-driver.py ArmDTPlatform
+== kernel: archive-04-build-pipa-armcpu
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-armcpu.py
+== kernel: archive-05-build-libpthread-kernel
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-libpthread-kernel.py
+== kernel: archive-06-build-pipa-ufs
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ufs.py
+== kernel: archive-07-build-link-stubs
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-link-stubs.py
+== kernel: archive-08-build-platform-power
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-platform-power.py
+== kernel: archive-09-build-verified-root-key
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-verified-root-key.py
+== kernel: archive-10-build-adreno650
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-adreno650.py
+== kernel: archive-11-build-pipa-ath11k
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ath11k.py
+== kernel: archive-12-build-gop-legacy-display
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-gop-legacy-display.py
+== kernel: archive-13-build-fileset-release-reference
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-fileset-release-reference.py --tree .
++ bash ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-xnu-4k-baseline.sh
+== kernel: prelink
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/kits/XnuPrelink/emit_prelink.py --kernel ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf --prelinked ~/unixnu-enuma-macos/out-stage1/ipsw/26C5035r/kernelcache.decompressed --slide=0 --root com.apple.AppleFSCompression.AppleFSCompressionTypeZlib --root com.apple.AppleFSCompression.AppleFSCompressionTypeDataless --root com.apple.driver.AppleARMPlatform --root com.apple.driver.AppleARMWatchdogTimer --root com.apple.driver.AppleAudioClockLibs --root com.apple.driver.AppleCredentialManager --root com.apple.driver.AppleEffaceableStorage --root com.apple.driver.AppleIISController --root com.apple.driver.AppleM2ScalerCSCDriver --root com.apple.driver.AppleMobileFileIntegrity --root com.apple.driver.ApplePMGR --root com.apple.driver.IODARTFamily --root com.apple.filesystems.apfs --root com.apple.filesystems.hfs.kext --root com.apple.iokit.CoreAnalyticsFamily --root com.apple.iokit.IOAVFamily --root com.apple.iokit.IOAudio2Family --root com.apple.iokit.IOCECFamily --root com.apple.iokit.IOCryptoAcceleratorFamily --root com.apple.iokit.IOGPUFamily --root com.apple.iokit.IOHDCPFamily --root com.apple.iokit.IOMobileGraphicsFamily --root com.apple.iokit.IOReportFamily --root com.apple.iokit.IOSlowAdaptiveClockingFamily --root com.apple.iokit.IOStorageFamily --root com.apple.iokit.IOSurface --root com.apple.kec.Libm --root com.apple.kec.corecrypto --root com.apple.kext.AppleMatch --root com.apple.kext.CoreTrust --root com.apple.security.AppleImage4 --root com.apple.security.sandbox --root com.apple.security.quarantine --root com.apple.AppleSystemPolicy --root com.apple.iokit.IOHIDFamily --root com.apple.iokit.IOTimeSyncFamily --root com.apple.plugin.IOgPTPPlugin --root com.apple.driver.AppleDiskImages2 --root com.apple.driver.DiskImages --root com.apple.driver.DiskImages.FileBackingStore --root com.apple.driver.DiskImages.KernelBacked --root com.apple.driver.DiskImages.RAMBackingStore --root com.apple.driver.DiskImages.ReadWriteDiskImage --root com.apple.driver.DiskImages.UDIFDiskImage --root com.apple.driver.AppleMultitouchDriver --root com.apple.iokit.IONetworkingFamily --root com.apple.iokit.IOUSBDeviceFamily --root com.apple.driver.AppleUSBXDCI --root com.apple.driver.AppleUSBDeviceMux --root com.apple.iokit.IOUSBHostFamily --root com.apple.driver.usb.AppleUSBXHCI --root com.apple.driver.usb.AppleUSBHub --root com.apple.driver.usb.AppleUSBHostCompositeDevice --root com.apple.driver.usb.IOUSBHostHIDDevice --root com.apple.iokit.IOUSBMassStorageDriver --root com.apple.iokit.IOSCSIArchitectureModelFamily --root com.apple.iokit.IOSCSIBlockCommandsDevice --root com.apple.iokit.IOBluetoothFamily --root com.apple.iokit.IO80211Family --root com.apple.iokit.EndpointSecurity --root com.apple.driver.AppleHIDKeyboard --root com.apple.driver.AppleTopCaseHIDEventDriver --root com.apple.driver.AppleInputDeviceSupport --root com.apple.iokit.IOGraphicsFamily --root com.apple.driver.driverkit.serial --root com.apple.UVCService --root com.apple.driver.AppleFDEKeyStore --root com.apple.filesystems.lifs --root com.apple.kec.Compression --root com.apple.kext.triggers --root com.apple.filesystems.smbfs --root com.apple.driver.FairPlayIOKit --root com.apple.driver.AppleTopCaseDriverV2 --root !com.apple.driver.AppleOnboardSerial --root !com.apple.driver.AppleSMC --root !com.apple.driver.AppleSEPManager --root !com.apple.driver.IOSlaveProcessor --early-security-init com.apple.driver.AppleMobileFileIntegrity=0xfffffe0009840dd4 --page-size 4096 --output ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/kernel/.prelink-z3f1mkpi/kernel.macho
+== kernel: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/kernel/kernel.macho sha256 512913f7c2031c18298bddc949dd40af0a1d7c5c8473c84122764c6a34a934b7

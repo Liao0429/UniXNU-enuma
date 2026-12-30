@@ -1,0 +1,10 @@
+2026-12-30 ath11k inventory (read-only, NAS ~/unixnu-enuma-macos)
+baseline F-stubs=84 kernel=145784832 link+prelink RC=0 undefined=0
+ath11k F-stubs=27 (groupA gated=17 groupB unconditional=10) target 84->57
+archive build/pipa-ath11k-wifi/libPipaAth11kWifi.a absent, gate>65536B false
+drivers/PipaAth11kWifi 112KiB 6 src files; package/wifi adapters present
+Ath12kWifi workspace absent everywhere; no unixnu-deps; URL/commit unpinned
+firmware qca6390 blobs present under firmware/non-hlos (names only, not staged, not in git)
+.cache/firmware/ath11k/QCA6390/hw2.0 absent
+rebuild not run: inventory output failed execution-risk check; owner approval needed before running/cloning/building external source
+tablet untouched, no partition change, TV undisturbed (load ~0.8)
