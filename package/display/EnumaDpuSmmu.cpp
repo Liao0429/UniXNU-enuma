@@ -21,7 +21,11 @@
 
 #include "EnumaFrameTrace.h"
 
-extern "C" volatile uint32_t native_ufs_dpu_state = 0u;
+// Weak: NativeUfs (drivers/PipaUfs) already provides the DPU SMMU mapper and
+// this state word in the macOS list; its strong definitions win. This file's
+// macOS contribution is the vblank IRQ + DSI standby below. enuma_dpu_smmu_init
+// stays boot-arg gated (sheng-dpu-scanout>=2) and uncalled on macOS.
+extern "C" __attribute__((weak)) volatile uint32_t native_ufs_dpu_state = 0u;
 extern "C" volatile uint32_t enuma_dpu_smmu_diag[6] = {0u, 0u, 0u, 0u, 0u, 0u};
 // [0]=registered, [1]=armed, [2]=vblank_irqs, [3]=stray_masked, [4]=init_en, [5]=init_st, [6]=cur_en, [7]=attach_rc
 extern "C" volatile uint32_t enuma_dpu_vblank_diag[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
@@ -316,7 +320,7 @@ extern "C" void enuma_dpu_smmu_init(void)
     native_ufs_dpu_state = 0x80000000u | cb;
 }
 
-extern "C" uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, unsigned count)
+extern "C" __attribute__((weak)) uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, unsigned count)
 {
     if (!g_dpu.ready || slot >= kNumSlots || !pages || count == 0u || count > kPagesPerSlot)
         return 0u;

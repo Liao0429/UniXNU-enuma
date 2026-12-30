@@ -445,6 +445,22 @@ extern "C" int pipa_backlight_set_brightness(uint32_t brightness) {
     return rc;
 }
 
+// NativeLegacyDisplay brightness hooks (IOMFBBrightnessLevel, signed 16.16 nits):
+// enuma and pipa share the KTZ8866 @ 0x11 on QUPv3 wrap1 SE3 (i2c11, GPIO 60/61),
+// so this driver is the real provider; the failure stubs in
+// build-gop-legacy-display.py are deleted (duplicate-symbol tripwire).
+// Returns 0 on success, negative errno-style code when hardware is not ready
+// (pipa-backlight stage < 4), matching pipa_backlight_set_brightness.
+extern "C" int sheng_backlight_set_level(int32_t level_q16) {
+    return pipa_backlight_set_brightness(ktz_level_for_nits(level_q16));
+}
+extern "C" int qcom_dsi_backlight_set_level(int32_t level_q16) {
+    return pipa_backlight_set_brightness(ktz_level_for_nits(level_q16));
+}
+extern "C" int qcom_dsi_backlight_set_nits(int32_t nits_q16) {
+    return pipa_backlight_set_brightness(ktz_level_for_nits(nits_q16));
+}
+
 extern "C" int pipa_backlight_set_percent(unsigned percent) {
     return pipa_backlight_set_brightness(ktz_percent_to_raw(percent));
 }

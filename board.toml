@@ -354,7 +354,7 @@ kernel_args = [
   "enuma-battery=1",
   "enuma-wifi=5",
   "enuma-display=4",
-  "enuma-backlight=1",
+  "pipa-backlight=4",  # KTZ8866 same chip/bus as pipa; parser is pipa-backlight (stage 4 = full control)
   "enuma-bt=4",
   "enuma-audio=1",
   "enuma-usb=5",
@@ -408,11 +408,19 @@ build = "26C5035r"
 # GPU native-metal plugin build blocker (mesa linker/sysroot macosx, kernel51); NOT a
 # bootable-GPU claim -- restore true once SDK/plugin route is fixed. Backup: board.toml.bak-20261230-doubleoff
 gpu_addon = true
-# Data seed: scripts/make-macos-data-seed.py (UniXNU main) must generate an
-# enuma seed and its UUID must replace CONFIG_XNU_OWNER_DATA_VOLUME_UUID
-# in configs/enuma_macos_defconfig (currently pipa placeholder). Seed
-# generation needs the macOS OS image + hdiutil-class tooling; not done
-# in stage1 (no fetch/build), tracked as external dependency.
+# Data seed: formal template seed generated on Linux 2026-12-30 with
+# scripts/make-macos-data-seed-linux.py --template-dir (apfs-fuse read-only
+# mount of the decrypted OS image; docs/data-seed-template-20261230.md).
+# 180 GiB logical, 24572016 B packed, volume UUID
+# E730F698-2695-498F-955A-1AE2B6AEE7ED == CONFIG_XNU_OWNER_DATA_VOLUME_UUID
+# in configs/enuma_macos_defconfig (no kernel rebuild), apfsck PASS,
+# byte-identical rebuild. Swapped into runtime/data.dbr 2026-12-30:
+# payload content 174,639,843 B, FAT free 22,738,944 B of 189 MiB,
+# boot.img 200,376,320 B (slot margin 950,272 B); runtime/inputs.json
+# pins the formal seed SHA-256 f377765a...d116d. data_seed_tool/skip_setup below keep the UniXNU
+# runtime.py Mac-tool call contract (OS OUTPUT --gib [--skip-setup]);
+# the Linux seed already carries skip-setup files, and skip_setup=true
+# would additionally request a lab auto-login user -- do not flip it.
 data_seed_tool = "scripts/make-macos-data-seed.py"
 skip_setup = false
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]

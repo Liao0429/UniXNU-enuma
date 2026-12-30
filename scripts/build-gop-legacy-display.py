@@ -462,7 +462,18 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             ROOT/'.cache/firmware/gpu/a650_zap.elf',
             Path('/run/media/eslam/linux/woa/pipa_firmware/gpu/a650_zap.elf'),
         ) if p and p.is_file()),None)
-        _use_macos27_gpu=bool(_gmu_p and _sqe_p and _zap_p and (ROOT/'kits/enuma/GpuProbe.cpp').is_file())
+        # GpuProbe.cpp (pipa latest) needs the NativeAdreno recovery API
+        # (NativeAdrenoRecovery/NativeAdrenoRestart, ring peekCompleted/restart)
+        # that the staged drivers/Adreno650 fork does not have yet (35 compile
+        # errors, 2026-12-30); Adreno740 has it but its CP init is a7xx, so it
+        # cannot be substituted for A650. Gate on the header capability: with
+        # GMU/SQE(0x112)/zap staged this auto-enables once Adreno650 syncs.
+        _adreno650_submit_h=next((p for p in (device_dir/'drivers/Adreno650/NativeAdrenoSubmit.h',
+            ROOT/'drivers/Adreno650/NativeAdrenoSubmit.h') if p.is_file()),None)
+        _gpu_api_ok=bool(_adreno650_submit_h and 'NativeAdrenoRecovery' in _adreno650_submit_h.read_text(errors='ignore'))
+        _use_macos27_gpu=bool(_gmu_p and _sqe_p and _zap_p and _gpu_api_ok and (ROOT/'kits/enuma/GpuProbe.cpp').is_file())
+        if _gmu_p and _sqe_p and _zap_p and not _gpu_api_ok:
+            print('NOTE: GPU firmware staged (GMU/SQE/zap) but GpuProbe held: drivers/Adreno650 lacks NativeAdrenoRecovery API')
         _use_macos27_accel=False
         if _use_macos27_gpu:
             gpu_src=ROOT/'kits/enuma/GpuProbe.cpp'
@@ -581,6 +592,14 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
             _cxx(mdss_src,mdss_o)
             objs.append(mdss_o)
             src_hashes[str(mdss_src.relative_to(ROOT))]=sha(mdss_src)
+        # EnumaDpuSmmu (SM8250 MDSS DPU SMMUv2 CB4 + INTF1 vblank IRQ + DSI standby,
+        # iPadOS-listed in UniXNU-enuma profiles/enuma/binding_board.py) joins the
+        # macOS list when its sources are staged; compiled after _cc below because
+        # its EnumaFrameTrace dependency is C. Replaces the sheng_dpu_vblank_* and
+        # sheng_display_standby_notify failure stubs (tripwire: see weak_lines).
+        _use_macos27_dpu=bool((ROOT/'kits/enuma/display/EnumaDpuSmmu.cpp').is_file()
+            and (ROOT/'kits/enuma/usb/EnumaFrameTrace.c').is_file()
+            and (ROOT/'kits/enuma/usb/EnumaFrameTrace.h').is_file())
         # Wire real macOS 27.3 (26C5035r) IONetworkingFamily::IOEthernetController (en0)
         # so IOTimeSyncClockManager derives its TimeSync clock ID and unblocks WindowServer.
         _use_macos27_eth=bool((ROOT/'kits/enuma/PipaEthernet.cpp').is_file() and 'com.apple.iokit.IONetworkingFamily' in kc_ents)
@@ -1269,6 +1288,7 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         _use_macos27_kbd=False
         _use_macos27_usb=False
         _use_macos27_bt=False
+        _use_macos27_dpu=False
     # The software AppleKeyStore (state answers and key wrapping) with its probe: plain IOService/IOUserClient subclasses of the open
     # kernel, so no family bindings. Without it macOS reads "never unlocked since boot": widgets stay empty, secd cannot store an item.
     _keystore_src=ROOT/'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
@@ -1486,22 +1506,31 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             'F int pipa_sleep_gpu(int v) { (void)v; return -3; }\n'
         )
     # NativeLegacyDisplay weak_import hooks with no macOS-listed provider yet
-    # (EnumaDpuSmmu/EnumaBacklight/EnumaGpuStage1 are iPadOS-listed only).
-    # Weak, correct signatures, failure returns so callers take fallbacks:
-    # vblank_register -1, mmio_ready/wait_awake false, backlight unsupported.
-    # NOTE: standby_notify existing sets gPhysicalStandbyOff in the caller;
-    # transitional until EnumaDpuSmmu.cpp joins the macOS list.
+    # (EnumaBacklight/EnumaGpuStage1 are iPadOS-listed only; EnumaDpuSmmu joins
+    # the macOS list above when staged). Correct signatures, failure returns so
+    # callers take fallbacks: vblank_register -1, mmio_ready/wait_awake false,
+    # backlight unsupported. NOTE: standby_notify existing sets
+    # gPhysicalStandbyOff in the caller.
+    if not _use_macos27_dpu:
+        weak_lines.append(
+            'F int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; return -1; }\n'
+            'F void sheng_dpu_vblank_arm(_Bool en) { (void)en; }\n'
+            'F uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }\n'
+            'F void sheng_display_standby_notify(_Bool off) { (void)off; }\n'
+        )
+    else:
+        # EnumaDpuSmmu weak_imports these optional notify hooks; their providers
+        # (EnumaTouchDriver/EnumaSlpiProbe) are not macOS-listed yet, and a
+        # static kernel link requires every weak_import to resolve. Strong
+        # no-ops keep the caller's &-check semantics; delete when staged.
+        weak_lines.append(
+            'F void enuma_touch_wake(void) {}\n'
+            'F void enuma_slpi_standby_notify(_Bool standby) { (void)standby; }\n'
+        )
     weak_lines.append(
-        'F int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) { (void)cb; (void)ctx; return -1; }\n'
-        'F void sheng_dpu_vblank_arm(_Bool en) { (void)en; }\n'
-        'F uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }\n'
-        'F void sheng_display_standby_notify(_Bool off) { (void)off; }\n'
         'F _Bool sheng_display_standby_mmio_ready(void) { return 0; }\n'
         'F _Bool sheng_display_standby_wait_awake(void) { return 0; }\n'
         'F void sheng_gpu_note_display_wait(void) {}\n'
-        'F int qcom_dsi_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
-        'F int sheng_backlight_set_level(int32_t v) { (void)v; return -536870201; }\n'
-        'F int qcom_dsi_backlight_set_nits(int32_t v) { (void)v; return -536870201; }\n'
         # Next layer (kernel36): providers absent in first-pass/CI configuration
         # (GpuProbe, ath11k real stack, NativeUfs, surface plane provider).
         # Weak failure-return stubs; strong providers replace them when staged.
@@ -1531,11 +1560,18 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         'F int nw_wifi_m3_state(void) { return 0; }\n'
         'F uint32_t pipa_dpu_enable(void) { return 0; }\n'
         'W volatile uint32_t pipa_dpu_variant = 0;\n'
-        'F const uint32_t *pipa_gpu_hang_record(unsigned n) { (void)n; return 0; }\n'
-        'F int pipa_gpu_restart_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
-        'F int pipa_gpu_restart_test(unsigned w) { (void)w; return -19; }\n'
-        'W int pipa_gpu_smmu_private(int on, uint32_t *v) { (void)on; if (v) *v=0; return -19; }\n'
-        'F int pipa_gpu_vm_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
+    )
+    if not _use_macos27_gpu:
+        # GpuProbe.cpp provides these when staged (GMU/SQE/zap firmware present);
+        # keeping the stubs then would duplicate-symbol (intended tripwire).
+        weak_lines.append(
+            'F const uint32_t *pipa_gpu_hang_record(unsigned n) { (void)n; return 0; }\n'
+            'F int pipa_gpu_restart_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
+            'F int pipa_gpu_restart_test(unsigned w) { (void)w; return -19; }\n'
+            'W int pipa_gpu_smmu_private(int on, uint32_t *v) { (void)on; if (v) *v=0; return -19; }\n'
+            'F int pipa_gpu_vm_report(char *b, size_t n) { if (b && n) b[0]=0; return -19; }\n'
+        )
+    weak_lines.append(
         # Final board layer from nm sweep (kernel37): ArmCpu sleep words, ath11k
         # debug mask, Adreno fence/readonly hooks, DPU UBWC hooks, legacy rects.
         'W volatile int32_t armcpu_osi_rc[2];\n'
@@ -1549,16 +1585,11 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         ' { (void)a; (void)b; (void)c; (void)d; return 0; }\n'
         'W volatile uint32_t native_adreno_coherent_imports = 0;\n'
         'W volatile uint32_t native_adreno_coherent_maps[2];\n'
-        'F _Bool native_adreno_fences(uint32_t *a, uint32_t *b) { (void)a; (void)b; return 0; }\n'
-        'F _Bool native_adreno_fences_detail(uint32_t *a, uint32_t *b, uint32_t *c)'
-        ' { (void)a; (void)b; (void)c; return 0; }\n'
         'W volatile uint32_t native_adreno_readonly_mode = 0;\n'
         'W volatile uint64_t native_adreno_readonly_stats[5];\n'
         'W volatile uint64_t native_adreno_readonly_thread[6];\n'
         'F _Bool native_adreno_ring_done_lockfree(uint32_t a[2], uint32_t *b) { (void)a; (void)b; return 0; }\n'
         'F void native_adreno_scanout_released(void) {}\n'
-        'F _Bool native_adreno_surface_fence(uint64_t a, uint64_t b, uint64_t c, void *i)'
-        ' { (void)a; (void)b; (void)c; (void)i; return 0; }\n'
         'F _Bool native_dpu_query_ubwc_surface(uint64_t a, uint32_t *b, uint32_t *c, uint32_t *d, uint32_t *e)'
         ' { (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }\n'
         'F _Bool native_dpu_retain_ubwc_companion(uint64_t a, void **b, uint32_t *c, uint32_t *d, uint32_t *e, uint32_t *f)'
@@ -1585,6 +1616,15 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
         ' if (r >= d) { r -= d; q |= (unsigned __int128)1 << i; } }\n'
         '    return q; }\n'
     )
+    if not _use_macos27_gpu:
+        # GpuProbe.cpp provides the display scanout fences when staged.
+        weak_lines.append(
+            'F _Bool native_adreno_fences(uint32_t *a, uint32_t *b) { (void)a; (void)b; return 0; }\n'
+            'F _Bool native_adreno_fences_detail(uint32_t *a, uint32_t *b, uint32_t *c)'
+            ' { (void)a; (void)b; (void)c; return 0; }\n'
+            'F _Bool native_adreno_surface_fence(uint64_t a, uint64_t b, uint64_t c, void *i)'
+            ' { (void)a; (void)b; (void)c; (void)i; return 0; }\n'
+        )
     if not _use_macos27_mdss:
         weak_lines.append(
             'W char native_mdss_rows[31][120];\n'
@@ -1655,6 +1695,14 @@ static_assert(sizeof(IORS232SerialStreamSync) == 0x98, "26C5035r IORS232SerialSt
             )
             _cc(bfw_c,bfw_o);objs.append(bfw_o)
         print(f'PASS: 26C5035r QCA6390 BT firmware ({_bt_rampatch_p.name} {_bt_rampatch_p.stat().st_size} B + {_bt_nvm_p.name} {_bt_nvm_p.stat().st_size} B) staged')
+    if _use_macos27_dpu:
+        dpu_src=ROOT/'kits/enuma/display/EnumaDpuSmmu.cpp';dpu_o=fp_dir/'EnumaDpuSmmu.o'
+        _cxx(dpu_src,dpu_o,extra=('-I',str(ROOT/'kits/enuma/usb'),'-I',str(ROOT/'kits/enuma/display')))
+        trace_src=ROOT/'kits/enuma/usb/EnumaFrameTrace.c';trace_o=fp_dir/'EnumaFrameTrace.o'
+        _cc(trace_src,trace_o,extra=('-I',str(ROOT/'kits/enuma/usb'),))
+        objs+=[dpu_o,trace_o]
+        for src in (dpu_src,trace_src):src_hashes[str(src.relative_to(ROOT))]=sha(src)
+        print('PASS: EnumaDpuSmmu (DPU SMMUv2 CB4 + vblank IRQ + DSI standby) + EnumaFrameTrace staged')
     # Qcom* BSD protocol sources are referenced by PipaAdsp/PipaSlpi in every mode,
     # so they must compile unconditionally; the rest stays macOS27-display-only.
     _bsd_names=('QcomGlink','QcomMdt','QcomQmp','QcomRpmh','QcomSmem','QcomSmp2p')

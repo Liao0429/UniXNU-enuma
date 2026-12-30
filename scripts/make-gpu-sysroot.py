@@ -243,13 +243,32 @@ mach_port_t mach_task_self(void);
     "Metal": {"Metal.h": """#pragma once
 #include <Foundation/Foundation.h>
 typedef NSUInteger MTLPixelFormat;
+/* Values verified 2026-12-30 vs apple/metal-cpp MTLPixelFormat.hpp
+   (commit 8cdde68). Gaps are real: BC4=140, BC6H=150, EAC_RGBA8=178,
+   ASTC sRGB=186.., LDR=204.., HDR=222.., Depth32Float_Stencil8=260.
+   Do not renumber sequentially. */
 enum {
-  MTLPixelFormatInvalid = 0,
-  MTLPixelFormatBGRA8Unorm = 80,
-  MTLPixelFormatBGRA8Unorm_sRGB = 81,
-  MTLPixelFormatRGB10A2Unorm = 90,
-  MTLPixelFormatBGR10A2Unorm = 94,
-  MTLPixelFormatRGBA16Float = 115,
+  MTLPixelFormatInvalid = 0, MTLPixelFormatBGRA8Unorm = 80, MTLPixelFormatBGRA8Unorm_sRGB = 81, MTLPixelFormatRGB10A2Unorm = 90,
+  MTLPixelFormatBGR10A2Unorm = 94, MTLPixelFormatRGBA16Float = 115, MTLPixelFormatBGRA10_XR = 552, MTLPixelFormatBGRA10_XR_sRGB = 553,
+  MTLPixelFormatBGR10_XR = 554, MTLPixelFormatBGR10_XR_sRGB = 555, MTLPixelFormatRGBA8Unorm = 70, MTLPixelFormatRGBA8Unorm_sRGB = 71,
+  MTLPixelFormatBC1_RGBA = 130, MTLPixelFormatBC1_RGBA_sRGB = 131, MTLPixelFormatBC2_RGBA = 132, MTLPixelFormatBC2_RGBA_sRGB = 133,
+  MTLPixelFormatBC3_RGBA = 134, MTLPixelFormatBC3_RGBA_sRGB = 135, MTLPixelFormatBC4_RUnorm = 140, MTLPixelFormatBC4_RSnorm = 141,
+  MTLPixelFormatBC5_RGUnorm = 142, MTLPixelFormatBC5_RGSnorm = 143, MTLPixelFormatBC6H_RGBFloat = 150, MTLPixelFormatBC6H_RGBUfloat = 151,
+  MTLPixelFormatBC7_RGBAUnorm = 152, MTLPixelFormatBC7_RGBAUnorm_sRGB = 153, MTLPixelFormatETC2_RGB8 = 180, MTLPixelFormatETC2_RGB8_sRGB = 181,
+  MTLPixelFormatETC2_RGB8A1 = 182, MTLPixelFormatETC2_RGB8A1_sRGB = 183, MTLPixelFormatEAC_RGBA8 = 178, MTLPixelFormatEAC_RGBA8_sRGB = 179,
+  MTLPixelFormatEAC_R11Unorm = 170, MTLPixelFormatEAC_R11Snorm = 172, MTLPixelFormatEAC_RG11Unorm = 174, MTLPixelFormatEAC_RG11Snorm = 176,
+  MTLPixelFormatASTC_4x4_LDR = 204, MTLPixelFormatASTC_5x4_LDR = 205, MTLPixelFormatASTC_5x5_LDR = 206, MTLPixelFormatASTC_6x5_LDR = 207,
+  MTLPixelFormatASTC_6x6_LDR = 208, MTLPixelFormatASTC_8x5_LDR = 210, MTLPixelFormatASTC_8x6_LDR = 211, MTLPixelFormatASTC_8x8_LDR = 212,
+  MTLPixelFormatASTC_10x5_LDR = 213, MTLPixelFormatASTC_10x6_LDR = 214, MTLPixelFormatASTC_10x8_LDR = 215, MTLPixelFormatASTC_10x10_LDR = 216,
+  MTLPixelFormatASTC_12x10_LDR = 217, MTLPixelFormatASTC_12x12_LDR = 218, MTLPixelFormatASTC_4x4_sRGB = 186, MTLPixelFormatASTC_5x4_sRGB = 187,
+  MTLPixelFormatASTC_5x5_sRGB = 188, MTLPixelFormatASTC_6x5_sRGB = 189, MTLPixelFormatASTC_6x6_sRGB = 190, MTLPixelFormatASTC_8x5_sRGB = 192,
+  MTLPixelFormatASTC_8x6_sRGB = 193, MTLPixelFormatASTC_8x8_sRGB = 194, MTLPixelFormatASTC_10x5_sRGB = 195, MTLPixelFormatASTC_10x6_sRGB = 196,
+  MTLPixelFormatASTC_10x8_sRGB = 197, MTLPixelFormatASTC_10x10_sRGB = 198, MTLPixelFormatASTC_12x10_sRGB = 199, MTLPixelFormatASTC_12x12_sRGB = 200,
+  MTLPixelFormatASTC_4x4_HDR = 222, MTLPixelFormatASTC_5x4_HDR = 223, MTLPixelFormatASTC_5x5_HDR = 224, MTLPixelFormatASTC_6x5_HDR = 225,
+  MTLPixelFormatASTC_6x6_HDR = 226, MTLPixelFormatASTC_8x5_HDR = 228, MTLPixelFormatASTC_8x6_HDR = 229, MTLPixelFormatASTC_8x8_HDR = 230,
+  MTLPixelFormatASTC_10x5_HDR = 231, MTLPixelFormatASTC_10x6_HDR = 232, MTLPixelFormatASTC_10x8_HDR = 233, MTLPixelFormatASTC_10x10_HDR = 234,
+  MTLPixelFormatASTC_12x10_HDR = 235, MTLPixelFormatASTC_12x12_HDR = 236, MTLPixelFormatDepth32Float = 252, MTLPixelFormatStencil8 = 253,
+  MTLPixelFormatDepth32Float_Stencil8 = 260, MTLPixelFormatX32_Stencil8 = 261,
 };
 typedef NSUInteger MTLResourceOptions;
 enum { MTLResourceStorageModeShared = 0 };
@@ -1987,7 +2006,11 @@ def main():
             (headers_dst / f"{name}.h").write_text(
                 f"#pragma once\n/* minimal stub header for configure probes */\n")
         for extra_name, extra_text in FRAMEWORK_HEADERS.get(name, {}).items():
-            (headers_dst / extra_name).write_text(extra_text)
+            # Preserve hand-expanded headers (e.g. sysroot Metal.h is a
+            # superset of this minimal template); overwriting on rerun
+            # would silently lose verified enum/API surface.
+            if not (headers_dst / extra_name).exists():
+                (headers_dst / extra_name).write_text(extra_text)
         stub_dylib(ver / name,
                    f"/System/Library/{'PrivateFrameworks' if private else 'Frameworks'}/{name}.framework/{name}",
                    syms or [f"{name}StubSymbol"])

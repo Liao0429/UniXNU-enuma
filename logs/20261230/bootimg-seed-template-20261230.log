@@ -1,0 +1,7 @@
+=== bootimg start 2026-12-30T10:23:30+08:00 ===
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== ramdisk: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/payload/payload.img (use --ramdisk none for an empty one)
+== bootimg
+== bootimg: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/boot/boot.img (200376320 bytes)
+BOOTIMG_RC=0
+=== bootimg end 2026-12-30T10:23:32+08:00 ===

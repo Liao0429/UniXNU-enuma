@@ -1,0 +1,14 @@
+NOTE: GPU firmware staged (GMU/SQE/zap) but GpuProbe held: drivers/Adreno650 lacks NativeAdrenoRecovery API
+PASS: 26C5035r PipaEthernetController (400 slots) and PipaWifiInterface (346 slots) staged, 220 family bindings, every PAC diversity verified
+PASS: 26C5035r NativeAES (IOCryptoAcceleratorFamily::IOAESAccelerator, size 0x120, 285 slots, PAC diversities verified) staged
+PASS: 26C5035r PipaKeyboardHid (IOHIDFamily::IOHIDDevice, size 0xd0, 334 slots, PAC diversities verified) staged
+PASS: 26C5035r PipaMacHidInput (IOHIDFamily::IOHIDDevice, size 0xd0, 334 slots, PAC diversities verified) staged
+PASS: 26C5035r PipaUsbXhci (AppleUSBXHCI, size 0xf88, 427 slots, PAC diversities verified) staged
+PASS: 26C5035r PipaBluetoothSerial (IOSerialFamily::IORS232SerialStreamSync, size 0x98, 301/301 PAC diversities verified) staged
+PASS: AppleKeyStore state service staged
+amplifier tuning: 0 B
+PASS: 26C5035r Novatek NT36532 touch (novatek_nt36523_k81_fw01.bin, 196608 B) + SPMI Buttons staged
+PASS: 26C5035r QCA6390 BT firmware (htbtfw20.tlv 188564 B + htnv20.bin 5733 B) staged
+PASS: EnumaDpuSmmu (DPU SMMUv2 CB4 + vblank IRQ + DSI standby) + EnumaFrameTrace staged
+PASS: PipaBluetoothTty (/dev/cu.BLTH), audio DSP protocol code staged
+macOS 27.3 (26C5035r) GopFramebuffer display + board archive built (74 objects, 483-slot NativeLegacyDisplay + NativeGOPPresenter + LegacyDisplayProbe  + MdssProbe -> ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/native-legacy-display/libNativeLegacyDisplay.late.a)

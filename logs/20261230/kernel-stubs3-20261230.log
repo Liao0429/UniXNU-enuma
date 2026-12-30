@@ -1,0 +1,39 @@
+unixnu: on Linux the kernel step uses the toolchain of scripts/linux/setup-toolchain.py; --skip-setup and seed-data-grow need macOS hdiutil
+== submodules ~/unixnu-enuma-macos/repos/UniXNU
+== submodules: kits/ArmSmmu4K has local changes, not updated
+== tree ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree
+== kernel preflight: 17 selected components - archive inputs present
+== kernel: XNU
+== kernel: prepare storage headers
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/prepare-storage-headers.py
+== kernel: archive-01-build-corecrypto-14
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py
+== kernel: archive-02-build-corecrypto-14
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-corecrypto-14.py --namespace
+== kernel: component-ArmDTPlatform
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-arm-driver.py ArmDTPlatform
+== kernel: archive-04-build-pipa-armcpu
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-armcpu.py
+== kernel: archive-05-build-libpthread-kernel
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-libpthread-kernel.py
+== kernel: archive-06-build-pipa-ufs
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ufs.py
+== kernel: archive-07-build-link-stubs
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-link-stubs.py
+== kernel: archive-08-build-platform-power
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-platform-power.py
+== kernel: archive-09-build-verified-root-key
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-verified-root-key.py
+== kernel: archive-10-build-adreno650
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-adreno650.py
+== kernel: archive-11-build-pipa-ath11k
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-pipa-ath11k.py
+== kernel: archive-12-build-gop-legacy-display
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-gop-legacy-display.py
+== kernel: archive-13-build-fileset-release-reference
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-fileset-release-reference.py --tree .
++ bash ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/scripts/build-xnu-4k-baseline.sh
+== kernel: prelink
+== ipsw: remote https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw
++ python3 ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/kits/XnuPrelink/emit_prelink.py --kernel ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf --prelinked ~/unixnu-enuma-macos/out-stage1/ipsw/26C5035r/kernelcache.decompressed --slide=0 --root com.apple.AppleFSCompression.AppleFSCompressionTypeZlib --root com.apple.AppleFSCompression.AppleFSCompressionTypeDataless --root com.apple.driver.AppleARMPlatform --root com.apple.driver.AppleARMWatchdogTimer --root com.apple.driver.AppleAudioClockLibs --root com.apple.driver.AppleCredentialManager --root com.apple.driver.AppleEffaceableStorage --root com.apple.driver.AppleIISController --root com.apple.driver.AppleM2ScalerCSCDriver --root com.apple.driver.AppleMobileFileIntegrity --root com.apple.driver.ApplePMGR --root com.apple.driver.IODARTFamily --root com.apple.filesystems.apfs --root com.apple.filesystems.hfs.kext --root com.apple.iokit.CoreAnalyticsFamily --root com.apple.iokit.IOAVFamily --root com.apple.iokit.IOAudio2Family --root com.apple.iokit.IOCECFamily --root com.apple.iokit.IOCryptoAcceleratorFamily --root com.apple.iokit.IOGPUFamily --root com.apple.iokit.IOHDCPFamily --root com.apple.iokit.IOMobileGraphicsFamily --root com.apple.iokit.IOReportFamily --root com.apple.iokit.IOSlowAdaptiveClockingFamily --root com.apple.iokit.IOStorageFamily --root com.apple.iokit.IOSurface --root com.apple.kec.Libm --root com.apple.kec.corecrypto --root com.apple.kext.AppleMatch --root com.apple.kext.CoreTrust --root com.apple.security.AppleImage4 --root com.apple.security.sandbox --root com.apple.security.quarantine --root com.apple.AppleSystemPolicy --root com.apple.iokit.IOHIDFamily --root com.apple.iokit.IOTimeSyncFamily --root com.apple.plugin.IOgPTPPlugin --root com.apple.driver.AppleDiskImages2 --root com.apple.driver.DiskImages --root com.apple.driver.DiskImages.FileBackingStore --root com.apple.driver.DiskImages.KernelBacked --root com.apple.driver.DiskImages.RAMBackingStore --root com.apple.driver.DiskImages.ReadWriteDiskImage --root com.apple.driver.DiskImages.UDIFDiskImage --root com.apple.driver.AppleMultitouchDriver --root com.apple.iokit.IONetworkingFamily --root com.apple.iokit.IOUSBDeviceFamily --root com.apple.driver.AppleUSBXDCI --root com.apple.driver.AppleUSBDeviceMux --root com.apple.iokit.IOUSBHostFamily --root com.apple.driver.usb.AppleUSBXHCI --root com.apple.driver.usb.AppleUSBHub --root com.apple.driver.usb.AppleUSBHostCompositeDevice --root com.apple.driver.usb.IOUSBHostHIDDevice --root com.apple.iokit.IOUSBMassStorageDriver --root com.apple.iokit.IOSCSIArchitectureModelFamily --root com.apple.iokit.IOSCSIBlockCommandsDevice --root com.apple.iokit.IOBluetoothFamily --root com.apple.iokit.IO80211Family --root com.apple.iokit.EndpointSecurity --root com.apple.driver.AppleHIDKeyboard --root com.apple.driver.AppleTopCaseHIDEventDriver --root com.apple.driver.AppleInputDeviceSupport --root com.apple.iokit.IOGraphicsFamily --root com.apple.driver.driverkit.serial --root com.apple.UVCService --root com.apple.driver.AppleFDEKeyStore --root com.apple.filesystems.lifs --root com.apple.kec.Compression --root com.apple.kext.triggers --root com.apple.filesystems.smbfs --root com.apple.driver.FairPlayIOKit --root com.apple.driver.AppleTopCaseDriverV2 --root !com.apple.driver.AppleOnboardSerial --root !com.apple.driver.AppleSMC --root !com.apple.driver.AppleSEPManager --root !com.apple.driver.IOSlaveProcessor --early-security-init com.apple.driver.AppleMobileFileIntegrity=0xfffffe0009840dd4 --page-size 4096 --output ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/kernel/.prelink-p977obcj/kernel.macho
+== kernel: ~/unixnu-enuma-macos/out-stage1/enuma/macos-27.3-26C5035r/enuma_macos/kernel/kernel.macho sha256 5fe3a6d68945412da61d6aed424fc9bd3aa72d43a7fa51ad91bc926acbefd694
